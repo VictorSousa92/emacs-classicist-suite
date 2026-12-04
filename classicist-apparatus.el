@@ -53,6 +53,18 @@
 (require 'seq)
 (require 'subr-x)
 
+;; THE BASE'S OWN CHOOSERS, which is how a reader picks Plato from a list
+;; rather than knowing that he is 0059.  `classicist--browse-database' uses
+;; these two for `bg' and the import asks the same way, so the two flows feel
+;; alike and neither invents a prompt of its own.
+(declare-function diogenes--select-author-num "diogenes-user-interface"
+                  (options &optional author-regex))
+(declare-function diogenes--select-work-num "diogenes-user-interface"
+                  (options author))
+(declare-function diogenes--get-work-labels "diogenes-perl-interface"
+                  (options author-and-work))
+(defvar classicist-query-corpora)
+
 (defgroup classicist-apparatus nil
   "A critical apparatus beside the text."
   :group 'classicist
@@ -263,13 +275,7 @@ is worse than none.
 BOOK BECAUSE ARISTOTLE COMES A BOOK TO A FILE: the Nicomachean Ethics is ten
 of them and nothing in their text says which is which.  Empty for a work that
 is not divided, or whose paste covers the whole."
-  (interactive
-   (list (read-string "Corpus (tlg, phi): " "tlg")
-         (read-string "Author number: ")
-         (read-string "Work number: ")
-         (read-string "Book (empty if none): ")
-         (read-string "The text printed (e.g. Bywater 1894): ")
-         (read-string "Whose apparatus (e.g. Bywater): ")))
+  (interactive (classicist-apparatus--ask))
   (let ((buffer (get-buffer-create "*apparatus*")))
     (with-current-buffer buffer
       (erase-buffer)
@@ -285,6 +291,44 @@ is not divided, or whose paste covers the whole."
                     apparatus)))
     (pop-to-buffer buffer)
     (message "Paste the apparatus, then C-c C-c")))
+
+(defun classicist-apparatus--ask ()
+  "Ask which work an apparatus is for, and whose it is.
+
+CHOSEN FROM LISTS AND NOT TYPED.  A reader should not have to know that the
+Nicomachean Ethics is `tlg 0086 025\='; the corpus comes from
+`classicist-query-corpora\=' and the author and work from the base\='s own
+choosers, which complete on the corpus\='s own names -- the same two the
+browser uses for `bg\='.
+
+THE BOOK IS ASKED LAST AND PLAINLY, because what counts as one differs: a
+book of the Ethics, a Stephanus page of a dialogue, nothing at all for a
+work that is not divided.  Where the corpus names the work\='s levels, the
+outermost is offered as the prompt\='s hint, since that is what a book is."
+  (let* ((corpus (cdr (assoc (completing-read
+                              "Corpus: "
+                              (mapcar #'car classicist-query-corpora)
+                              nil t)
+                             classicist-query-corpora)))
+         (options (list :type corpus))
+         (author (diogenes--select-author-num options))
+         (work (diogenes--select-work-num options author))
+         (labels (ignore-errors
+                   (diogenes--get-work-labels options (list author work))))
+         ;; THE OUTERMOST LEVEL IS WHAT A BOOK IS, where the corpus says: the
+         ;; Ethics counts ("book" "Bekker page" "line") and a reader pasting
+         ;; one file of ten is naming the first of those.
+         (level (and labels (string-trim (car labels))))
+         (book (read-string
+                (if level
+                    (format "Which %s (empty for the whole work): " level)
+                  "Book (empty if none): ")))
+         (edition (read-string "The text printed (e.g. Bywater 1894): "))
+         (apparatus (read-string "Whose apparatus (e.g. Bywater): "
+                                 (when (string-match "\\`\\([A-Z][a-z]+\\)"
+                                                     edition)
+                                   (match-string 1 edition)))))
+    (list corpus author work book edition apparatus)))
 
 (defun classicist-apparatus-import-cancel ()
   "Give up this paste."
