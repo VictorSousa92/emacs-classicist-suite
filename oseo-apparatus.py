@@ -1644,6 +1644,12 @@ def main(argv=None):
     conv = conventions(texts)
 
     entries, covered = [], set()
+    # THE TLG WORDS a rewritten note has taken in, as indices: a departure
+    # among them is the note's to state.  `ἄλλο ὅ βTW Burnet: ἄλλο Heindorf'
+    # took in Burnet's ὃ at the lemma's edge, and `post ἄλλο add. ὃ Burnet'
+    # said it again -- the OCT's side had no word to mark, and a lone short
+    # word is not matched by the note's words.
+    tlg_covered = set()
     found = moved = rewritten = 0
     left_out_record = []
     # EACH NOTE'S GREEK, normalised, by the TLG line it is filed on: a
@@ -1721,6 +1727,7 @@ def main(argv=None):
                     if smart is not None:
                         rewritten += 1
                         covered.update(range(i, i + len(first)))
+                        tlg_covered.update(range(j1, j2))
         elif end:
             ep, es, el, ew = end
             to_key = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
@@ -1737,6 +1744,7 @@ def main(argv=None):
                     j1, j2 = span
                     printed = " ".join(w for w, _, _ in aligned.b[j1:j2])
                     smart = "%s] %s" % (printed, note)
+                    tlg_covered.update(range(j1, j2))
                     key, ok = aligned.b[j1][2], True
                     rewritten += 1
         note_words_at.setdefault(key, []).append(
@@ -1771,7 +1779,8 @@ def main(argv=None):
             # the store records every difference, and the bar decides what to
             # show -- it leaves covered ones out.
             is_covered = (i2 > i1 and all(k in covered for k in range(i1, i2))) \
-                or (i2 == i1 and i1 in covered and i1 - 1 in covered)
+                or (i2 == i1 and i1 in covered and i1 - 1 in covered) \
+                or (j2 > j1 and all(k in tlg_covered for k in range(j1, j2)))
             # OR A NOTE AT THAT PLACE PRINTS ITS WORDS, in order: `ante ἀλλά
             # praebent καὶ θαυμαστόν γε οὐδέν βTW: del. Robinson' already says
             # what Burnet prints at 283b6, and the departure repeated it.  A

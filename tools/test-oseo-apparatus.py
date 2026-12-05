@@ -688,6 +688,15 @@ class Whole(unittest.TestCase):
               "μακάριε,")])
         self.assertNotIn(":covered nil", store)
 
+    def test_a_word_the_rewritten_note_took_in(self):
+        # 263d5: the note, read against Burnet, already says he prints ὃ
+        store = self.store_for(
+            [("0263d0005-", "εἴ τι ἄλλο τις φαίνεται")],
+            [("0263d0005-", "d 5 ἄλλο Heindorf: ἄλλο ὅ %s%s%s" % (AB, T, W))],
+            [("263.d.5", "εἴ τι ἄλλο ὃ τις φαίνεται")])
+        self.assertIn("ἄλλο ὅ βTW Burnet: ἄλλο Heindorf", store)
+        self.assertNotIn(":covered nil", store)
+
     def test_a_lone_short_word_is_still_a_departure(self):
         # καί is in notes everywhere: a note with one does not cover it
         store = self.store_for(
