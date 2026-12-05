@@ -107,6 +107,17 @@ class Texts(unittest.TestCase):
                                  ((263, "b", 4), "τί δέ;")])
         self.assertEqual(lines[1][1], "τί δέ;")
 
+    def test_a_level_more_is_cut_back(self):
+        # from 266 on the Statesman came as 127.268.e.6: four levels for three
+        rows = [((268, "e", 5), "a"), ((268, "e", 6), "b"),
+                ((127, 268, "e", 6), "c"), ((127, 269, "a", 1), "d")]
+        rows[1] = ((268, "e", 4), "b")
+        out, cut = oa.trim_levels(rows)
+        self.assertEqual(cut, 2)
+        self.assertEqual([k for k, _ in out],
+                         [(268, "e", 5), (268, "e", 4), (268, "e", 6),
+                          (269, "a", 1)])
+
     def test_a_neighbour_named_with_its_occurrence(self):
         al = oa.Aligned([((257, "a", 1), "καὶ σὺ καὶ ἐγώ")], [])
         self.assertEqual(al.word_on_line(2, (257, "a", 1)), "καὶ2")

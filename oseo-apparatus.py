@@ -354,6 +354,28 @@ def join_hyphens(lines):
     return [(k, t) for k, t in out]
 
 
+def trim_levels(rows):
+    """ROWS, (KEY, TEXT), with every key cut back to the usual length.
+
+    DIOGENES SOMETIMES SENDS A LEVEL MORE: the Statesman from 266 on came as
+    `127.268.e.6', four levels where the work has three.  Filed under such a
+    key a note matched no line of the browser, and the bar was empty from
+    there to the end.  The usual length is the one most lines have; a longer
+    key keeps its last that many.  Returns (ROWS, HOW MANY WERE CUT)."""
+    lengths = {}
+    for key, _ in rows:
+        lengths[len(key)] = lengths.get(len(key), 0) + 1
+    if not lengths:
+        return rows, 0
+    usual = max(lengths, key=lambda n: lengths[n])
+    out, cut = [], 0
+    for key, text in rows:
+        if len(key) > usual:
+            key, cut = key[-usual:], cut + 1
+        out.append((key, text))
+    return out, cut
+
+
 def read_tlg(path):
     rows = []
     with open(path, encoding="utf-8") as f:
@@ -1318,8 +1340,10 @@ def main(argv=None):
     oct_lines = apply_corrections(join_hyphens(oct_lines), corrections,
                                   unapplied)
     aligned = None
+    levels_cut = 0
     if args.tlg:
-        tlg = join_hyphens(read_tlg(args.tlg))
+        tlg, levels_cut = trim_levels(read_tlg(args.tlg))
+        tlg = join_hyphens(tlg)
         if not any(words(t) for _, t in tlg[:50]):
             sys.exit("the TLG text has no Greek in it -- beta code?")
         aligned = Aligned(oct_lines, tlg)
@@ -1492,6 +1516,9 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if aligned and levels_cut:
+        summary += ("; %d TLG lines came with a level more than the work "
+                    "has, and were cut back" % levels_cut)
     # AN ANSWER THAT MATCHED NOTHING IS SAID, never dropped: the reader
     # asked for that correction and has not got it.
     if unapplied:

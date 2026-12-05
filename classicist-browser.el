@@ -1324,11 +1324,28 @@ If it is incomplete, buffer it and prepend it when called again."
 		   (concat classicist--browser-output-buffer str))
 	     nil))))
 
+(defun classicist--browser-trim-citation (cit)
+  "CIT cut back to as many levels as the work names, from the left.
+
+DIOGENES SOMETIMES SENDS A LEVEL MORE.  The Statesman\\='s TLG citation is
+Stephanus page, section and line, and from 268e6 on every line came as
+\\=`(127 268 e 6)\\=': a fourth level, valued 127, in front.  Probably a
+byte misread -- 127 is the most seven bits hold -- but whatever its cause it
+is no level of the work, and everything that files by citation saw it: the
+margin, the apparatus bar, the notes.  So a citation with more levels than
+`classicist--browser-labels\\=' names keeps the last that many.  Where the
+labels are not known, it is left as it came."
+  (let ((n (length classicist--browser-labels)))
+    (if (and (> n 0) (consp cit) (> (length cit) n))
+        (last cit n)
+      cit)))
+
 (defun classicist--browser-filter (proc string)
   (when (buffer-live-p (process-buffer proc))
     (when-let* ((data (classicist--browser-read-output string)))
      (with-current-buffer (process-buffer proc)
        (seq-let (cit header &rest lines) data
+	 (setq cit (classicist--browser-trim-citation cit))
 	 ;; NOTHING THERE is a boundary and not an error.  Diogenes answers a
 	 ;; request that runs past the start or the end of a work with a header
 	 ;; and no lines, and a `error' here reached the reader as
@@ -1378,6 +1395,7 @@ If it is incomplete, buffer it and prepend it when called again."
 	   (setq classicist--browser-page-lines (length lines)))
 	 (let ((pos (point)))
 	   (dolist (alist lines)
+	     (setcar alist (classicist--browser-trim-citation (car alist)))
 	     (when classicist-browser-show-citations
 	       (insert (classicist--browser-format-citation (car alist))))
 	     (insert (propertize (format "%s\n" (cdr alist))
