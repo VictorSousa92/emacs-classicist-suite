@@ -1573,6 +1573,9 @@ def main(argv=None):
     entries, covered = [], set()
     found = moved = rewritten = 0
     left_out_record = []
+    # EACH NOTE'S GREEK, normalised, by the TLG line it is filed on: a
+    # departure a note already prints is not shown twice.
+    note_words_at = {}
     # THE READER'S LEMMATA for notes the page lost them from: {cite, note,
     # lemma}.  An empty lemma is an answer too -- leave the note as it is.
     lemmata_given = {(c["cite"], c["note"]): c["lemma"] for c in corrections
@@ -1663,6 +1666,8 @@ def main(argv=None):
                     smart = "%s] %s" % (printed, note)
                     key, ok = aligned.b[j1][2], True
                     rewritten += 1
+        note_words_at.setdefault(key, []).append(
+            [n for _, n in words(unglue(note))])
         three = len(key) == 3 and isinstance(key[1], str)
         entries.append({
             "cite": cite(key),
@@ -1694,6 +1699,27 @@ def main(argv=None):
             # show -- it leaves covered ones out.
             is_covered = (i2 > i1 and all(k in covered for k in range(i1, i2))) \
                 or (i2 == i1 and i1 in covered and i1 - 1 in covered)
+            # OR A NOTE AT THAT PLACE PRINTS ITS WORDS, in order: `ante ἀλλά
+            # praebent καὶ θαυμαστόν γε οὐδέν βTW: del. Robinson' already says
+            # what Burnet prints at 283b6, and the departure repeated it.  A
+            # note on the line or one either side; and a lone word only of
+            # four letters or more, `καὶ' and `δέ' being in notes everywhere.
+            if not is_covered:
+                if j2 > j1:
+                    dep = [x[1] for x in aligned.b[j1:j2]]
+                    dkey = aligned.b[j1][2]
+                else:
+                    dep = [x[1] for x in aligned.a[i1:i2]]
+                    dkey = aligned.b[max(j1 - 1, 0)][2] if aligned.b else None
+                if dkey in aligned.b_by_line and (
+                        len(dep) >= 2 or (dep and len(dep[0]) >= 4)):
+                    at_ = aligned.b_order.index(dkey)
+                    near_keys = aligned.b_order[max(0, at_ - 1):at_ + 2]
+                    for nk in near_keys:
+                        for nw in note_words_at.get(nk, []):
+                            if any(nw[x:x + len(dep)] == dep
+                                   for x in range(len(nw) - len(dep) + 1)):
+                                is_covered = True
             if j2 > j1:
                 at, to = aligned.b[j1][2], aligned.b[j2 - 1][2]
             elif aligned.b:

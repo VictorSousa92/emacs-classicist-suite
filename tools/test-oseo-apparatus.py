@@ -603,6 +603,41 @@ class Whole(unittest.TestCase):
         self.assertIn(':note "δεῖν βTW: εἶναι Ast"', store)
         self.assertIn(":lemma-found t", store)
 
+    def store_for(self, lines, notes, tlg):
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        out = os.path.join(d, "s.eld")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, notes))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("".join("%s\t%s\n" % r for r in tlg))
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main([html, "--corpus", "tlg", "--author", "0059", "--work",
+                     "008", "--tlg", tsv, "--tlg-editor", "Burnet",
+                     "--out", out])
+        with open(out, encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_departure_the_note_already_prints(self):
+        # 283b6: the OCT follows Robinson in deleting what Burnet prints, and
+        # its note says so -- the departure only repeated it
+        store = self.store_for(
+            [("0283b0006-", "ἀλλὰ τάχ' ἄν, ὦ μακάριε,")],
+            [("0283b0006-", "b 6 ante ἀλλά praebent καὶ θαυμαστόν γε "
+              "οὐδέν %s%s%s: del. Robinson" % (AB, T, W))],
+            [("283.b.6", "Καὶ θαυμαστόν γε οὐδέν· ἀλλὰ τάχ' ἄν, ὦ "
+              "μακάριε,")])
+        self.assertNotIn(":covered nil", store)
+
+    def test_a_lone_short_word_is_still_a_departure(self):
+        # καί is in notes everywhere: a note with one does not cover it
+        store = self.store_for(
+            [("0283b0006-", "ἀλλὰ τάχ' ἄν, ὦ μακάριε,")],
+            [("0283b0006-", "b 6 μακάριε %s: μακάριοι καὶ %s" % (T, W))],
+            [("283.b.6", "ἀλλὰ καὶ τάχ' ἄν, ὦ μακάριε,")])
+        self.assertIn(":covered nil", store)
+
     def test_a_departure_with_no_note(self):
         store = self.run_tool([
             ("257.c.8", "ἀλλὰ διαναπαύσωμεν αὐτόν"),
