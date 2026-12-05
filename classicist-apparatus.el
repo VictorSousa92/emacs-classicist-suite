@@ -60,6 +60,10 @@
 (require 'seq)
 (require 'subr-x)
 (require 'text-property-search)   ; finding a line in the browser
+;; JSON.EL AND NOT THE NATIVE PARSER, which exists only where Emacs was built
+;; with it -- certain in 30, not in every 28 or 29.  The typo answers are a
+;; few lines; speed is beside the point.
+(require 'json)
 ;; THE ROOT GROUP, so `classicist-apparatus' is not an orphan in Customize
 ;; when this file is the first of the suite's to load.
 (require 'classicist-groups)
@@ -97,12 +101,24 @@
   :prefix "classicist-apparatus-")
 
 (defcustom classicist-apparatus-directory
-  (expand-file-name "apparatus/" user-emacs-directory)
+  (let ((old (expand-file-name "apparatus/" user-emacs-directory)))
+    (if (file-directory-p old)
+        old
+      (expand-file-name "classicist/apparatus/"
+                        (or (getenv "XDG_DATA_HOME") "~/.local/share/"))))
   "Where the apparatus of each work is kept, one file to a work.
 
 AN `.eld' A WORK, named for the corpus, author and work -- so
-`tlg0086-025.eld' is the Nicomachean Ethics -- which is how a browser finds
-its apparatus without being told."
+`tlg0059-008.eld' is Plato\\='s Statesman -- which is how a browser finds
+its apparatus without being told.
+
+NOT UNDER `user-emacs-directory\\=', which Doom points at its own cache:
+an apparatus pasted or imported by hand was kept where Doom is happy to
+delete.  So `classicist/apparatus/\\=' in the data directory, `XDG_DATA_HOME\\='
+or `~/.local/share/\\=' -- and the old place where one already exists, so
+that nobody\\='s apparatus goes missing from view.  Not in a configuration
+directory either, which is often a public repository, and an apparatus is
+somebody\\='s edition."
   :type 'directory
   :group 'classicist-apparatus)
 
@@ -427,7 +443,7 @@ looking at the text it belongs to, and choosing that text again from three
 lists is three questions with one answer.  CHOOSE non-nil asks anyway.
 
 CHOSEN FROM LISTS AND NOT TYPED, otherwise.  A reader should not have to know
-that the Nicomachean Ethics is `tlg 0086 025\\='; the corpus comes from
+that the Nicomachean Ethics is `tlg 0086 010\\='; the corpus comes from
 `classicist-apparatus--corpora\\=' and the author and work from the base\\='s
 own choosers, which complete on the corpus\\='s own names -- the same two the
 browser uses for `bg\\='.
@@ -915,6 +931,84 @@ browser\\='s header, and for the apparatus\\=' short name."
          (classicist-apparatus--import-oseo-run
           page corpus author work script header lines old))))))
 
+(declare-function diogenes--perseus-path "classicist" ())
+
+(defun classicist-apparatus--forms-file ()
+  "Diogenes\\=' list of Greek forms, `greek-analyses.txt\\=', or nil."
+  (when (fboundp 'diogenes--perseus-path)
+    (let ((file (ignore-errors
+                  (file-name-concat (diogenes--perseus-path)
+                                    "greek-analyses.txt"))))
+      (and file (file-readable-p file) file))))
+
+(defun classicist-apparatus--corrections-file (corpus author work)
+  "Where the reader\\='s answers about typos in a work\\='s text are kept.
+Beside the work\\='s store, so that an import does not ask twice."
+  (concat (file-name-sans-extension
+           (classicist-apparatus--file corpus author work))
+          ".corrections.json"))
+
+(defun classicist-apparatus--json-read ()
+  "The JSON at point, objects as plists and arrays as lists, or nil."
+  (let ((json-object-type 'plist)
+        (json-array-type 'list)
+        (json-key-type 'keyword)
+        (json-null nil)
+        (json-false nil))
+    (ignore-errors (json-read))))
+
+(defun classicist-apparatus--read-json-file (file)
+  "FILE\\='s JSON as a list of plists, or nil."
+  (when (file-readable-p file)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (classicist-apparatus--json-read))))
+
+(defun classicist-apparatus--ask-typos (candidates)
+  "Put CANDIDATES to the reader one by one; return the answers as plists.
+
+EACH IS A WORD THE OCT\\='S TEXT PRINTS that no Greek form attested in
+Diogenes\\=' list matches, where Burnet, or the OCT\\='s own note, prints one a
+letter or two away.  The text of an edition should have no typos; the
+apparatus may report a manuscript\\='s nonsense, and is not asked about.
+
+y corrects to the suggestion, e to a spelling typed, n keeps the word as
+printed -- each recorded, and not asked again.  s skips this one and q stops
+asking: neither is recorded, and the next import asks again."
+  (let ((answers nil)
+        (n 0)
+        (total (length candidates)))
+    (catch 'stop
+      (dolist (c candidates)
+        (setq n (1+ n))
+        (let* ((printed (plist-get c :printed))
+               (suggest (plist-get c :suggest))
+               (char (read-char-choice
+                      (format "%s (%d of %d): the OCT prints %s; Burnet %s%s.
+Correct to %s?  y yes  n keep as printed  e edit  s skip  q stop asking "
+                              (plist-get c :cite) n total printed
+                              (plist-get c :tlg)
+                              (if (plist-get c :lemma)
+                                  (format "; its note %s" (plist-get c :lemma))
+                                "")
+                              suggest)
+                      '(?y ?n ?e ?s ?q))))
+          (pcase char
+            (?y (push (list :cite (plist-get c :cite) :printed printed
+                            :as suggest)
+                      answers))
+            (?e (push (list :cite (plist-get c :cite) :printed printed
+                            :as (read-string (format "%s as: " printed)
+                                             suggest))
+                      answers))
+            (?n (push (list :cite (plist-get c :cite) :printed printed
+                            :as nil)
+                      answers))
+            (?s nil)
+            (?q (throw 'stop nil))))))
+    (nreverse answers)))
+
 (defun classicist-apparatus--import-oseo-run (page corpus author work script
                                                    header lines old)
   "Write LINES for SCRIPT, run it on PAGE, and file the store it writes."
@@ -930,7 +1024,8 @@ browser\\='s header, and for the apparatus\\=' short name."
                  nil nil (plist-get old :short)))
          (tsv (make-temp-file "apparatus-tlg-" nil ".tsv"))
          (file (classicist-apparatus--file corpus author work))
-         (out (generate-new-buffer " *oseo-apparatus*")))
+         (out (generate-new-buffer " *oseo-apparatus*"))
+         (typo-args nil))
     (unwind-protect
         (progn
           (let ((coding-system-for-write 'utf-8))
@@ -945,18 +1040,59 @@ browser\\='s header, and for the apparatus\\=' short name."
                                                   (format "%s" (cdr line)))
                         "\n"))))
           (make-directory classicist-apparatus-directory t)
+          ;; THE TYPOS FIRST: the converter lists the ones not yet answered,
+          ;; the reader answers, and the answers go to the file the real
+          ;; run reads -- so the text is corrected before it is aligned.
+          (let* ((forms (classicist-apparatus--forms-file))
+                 (corrections (classicist-apparatus--corrections-file
+                               corpus author work))
+                 (common (append
+                          (list script (expand-file-name page)
+                                "--corpus" corpus "--author" author
+                                "--work" work "--tlg" tsv
+                                "--corrections" corrections)
+                          (and forms (list "--forms" forms)))))
+            (setq typo-args common)
+            (with-current-buffer out (erase-buffer))
+            (if (eq 0 (let ((coding-system-for-read 'utf-8))
+                        (apply #'call-process "python3" nil (list out nil) nil
+                             (append common
+                                     ;; NOT THE TEXT'S PATH: a converter
+                                     ;; that ignored --list-typos would
+                                     ;; write there.
+                                     (list "--out" (concat tsv ".unused")
+                                           "--list-typos")))))
+                (let* ((candidates (with-current-buffer out
+                                     (goto-char (point-min))
+                                     (classicist-apparatus--json-read)))
+                       (answers (and candidates
+                                     (classicist-apparatus--ask-typos
+                                      candidates))))
+                  (when answers
+                    ;; KEPT AS NULL, a word left as printed: json.el writes
+                    ;; nil as null, which the converter reads as `keep'.
+                    (let ((json-null nil)
+                          (coding-system-for-write 'utf-8))
+                      (with-temp-file corrections
+                        (insert (json-encode
+                                 (vconcat
+                                  (append (classicist-apparatus--read-json-file
+                                           corrections)
+                                          answers))))))))
+              (message "No typo check: %s"
+                       (string-trim (with-current-buffer out (buffer-string)))))
+            (with-current-buffer out (erase-buffer)))
           (when (file-exists-p file)
             (copy-file file (concat file ".before-oseo") t))
-          (let ((status (apply #'call-process "python3" nil out nil
+          (let ((status (let ((coding-system-for-read 'utf-8))
+                          (apply #'call-process "python3" nil out nil
                                (append
-                                (list script (expand-file-name page)
-                                      "--corpus" corpus "--author" author
-                                      "--work" work "--tlg" tsv
-                                      "--tlg-editor" editor
+                                typo-args
+                                (list "--tlg-editor" editor
                                       "--others" classicist-apparatus-others
                                       "--out" file)
                                 (unless (string-blank-p (or short ""))
-                                  (list "--short" short))))))
+                                  (list "--short" short)))))))
             (if (eq status 0)
                 (progn
                   (classicist-apparatus--revert-bars corpus author work)

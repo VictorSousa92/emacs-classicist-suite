@@ -81,6 +81,71 @@ class Words(unittest.TestCase):
                          ["ουκ", "οιδα"])
 
 
+class Texts(unittest.TestCase):
+
+    def test_elision_with_or_without_a_space(self):
+        # δ’ἡμῖν and δ' ἡμῖν are one text, not a variant
+        self.assertEqual([n for _, n in oa.words("δ’ἡμῖν")],
+                         [n for _, n in oa.words("δ' ἡμῖν")])
+
+    def test_hyphen_joined_on_its_first_line(self):
+        lines = oa.join_hyphens([((257, "a", 1), "τῆς Θεαιτήτου γνωρί-"),
+                                 ((257, "a", 2), "σεως, ἅμα καὶ")])
+        self.assertEqual(lines[0][1], "τῆς Θεαιτήτου γνωρίσεως,")
+        self.assertEqual(lines[1][1], "ἅμα καὶ")
+
+    def test_a_neighbour_named_with_its_occurrence(self):
+        al = oa.Aligned([((257, "a", 1), "καὶ σὺ καὶ ἐγώ")], [])
+        self.assertEqual(al.word_on_line(2, (257, "a", 1)), "καὶ2")
+        self.assertEqual(al.word_on_line(1, (257, "a", 1)), "σὺ")
+        self.assertIsNone(al.word_on_line(1, (257, "a", 2)))
+
+
+class Typos(unittest.TestCase):
+
+    FORMS = {oa.norm(w) for w in
+             ["ἀλλὰ", "διαναπαύσωμεν", "αὐτόν", "σοφώτατον", "ἔστιν"]}
+
+    def candidates(self, oct_text, tlg_text, lemmata=None):
+        al = oa.Aligned([((257, "c", 8), oct_text)],
+                        [((257, "c", 7), tlg_text)])
+        return oa.typo_candidates(al, self.FORMS, lemmata or {})
+
+    def test_a_nonsense_word_is_asked_about(self):
+        found = self.candidates("ἀλλὰ Διαναπαύσωμζν αὐτόν",
+                                "ἀλλὰ Διαναπαύσωμεν αὐτόν")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["printed"], "Διαναπαύσωμζν")
+        self.assertEqual(found[0]["suggest"], "Διαναπαύσωμεν")
+
+    def test_the_lemma_gives_the_spelling_and_the_capital_is_kept(self):
+        found = self.candidates(
+            "ἀλλὰ Διαναπαύσωμζν αὐτόν", "ἀλλὰ Διαναπαύσωμεν αὐτόν",
+            {(257, "c", 8): [("διαναπαύσωμεν", oa.norm("διαναπαύσωμεν"))]})
+        self.assertEqual(found[0]["suggest"], "Διαναπαύσωμεν")
+        self.assertEqual(found[0]["lemma"], "διαναπαύσωμεν")
+
+    def test_a_real_variant_is_not_a_typo(self):
+        # both attested: a reading, for the apparatus, not a typo
+        self.assertEqual(self.candidates("ἀλλὰ σοφώτατον", "ἀλλὰ ἔστιν"), [])
+
+    def test_a_rare_word_burnet_prints_too(self):
+        # unattested, but where the TLG agrees nothing is asked
+        self.assertEqual(self.candidates("ἀλλὰ ἀκρογωνιαῖον",
+                                         "ἀλλὰ ἀκρογωνιαῖον"), [])
+
+    def test_corrections_made_and_kept(self):
+        lines = oa.apply_corrections(
+            [((257, "c", 8), "ἀλλὰ Διαναπαύσωμζν αὐτόν")],
+            [{"cite": "257c.8", "printed": "Διαναπαύσωμζν",
+              "as": "Διαναπαύσωμεν"}])
+        self.assertEqual(lines[0][1], "ἀλλὰ Διαναπαύσωμεν αὐτόν")
+        kept = oa.apply_corrections(
+            [((257, "c", 8), "ἀλλὰ Διαναπαύσωμζν αὐτόν")],
+            [{"cite": "257c.8", "printed": "Διαναπαύσωμζν", "as": None}])
+        self.assertEqual(kept[0][1], "ἀλλὰ Διαναπαύσωμζν αὐτόν")
+
+
 class Lemma(unittest.TestCase):
 
     def pieces(self, html):
@@ -159,12 +224,18 @@ class Against(unittest.TestCase):
         self.check("διαναπαύσωμεν βT: ἀναπαύσομεν W", None, None)
 
     def test_departures(self):
+        # BY ITS NEIGHBOUR, the user's form: `τε om. Burnet' did not say
+        # where on the line the word was
         self.assertEqual(oa.departure_text("ταῦτα", None, "καὶ", "Burnet",
                                            "Duke et al."),
-                         "ταῦτα om. Burnet")
+                         "post καὶ add. ταῦτα Duke et al.: om. Burnet")
         self.assertEqual(oa.departure_text(None, "δήπου", "καὶ", "Burnet",
                                            "Duke et al."),
-                         "post καὶ add. δήπου Burnet")
+                         "post καὶ add. δήπου Burnet: om. Duke et al.")
+        # at the head of a line, by the word after
+        self.assertEqual(oa.departure_text("τε", None, None, "Burnet",
+                                           "Duke et al.", after="χάριν"),
+                         "ante χάριν add. τε Duke et al.: om. Burnet")
         self.assertEqual(oa.departure_text("ταῦτα", "τοῦτο", "καὶ", "Burnet",
                                            "Duke et al."),
                          "τοῦτο Burnet: ταῦτα Duke et al.")
@@ -222,6 +293,51 @@ class Whole(unittest.TestCase):
         ])
         self.assertIn('"ταῦτα Burnet: ταῦτα πάντα T Smith et al.: om. W"',
                       store)
+
+    def test_typos_listed_then_answered(self):
+        d = tempfile.mkdtemp()
+        html = os.path.join(d, "page.html")
+        tsv = os.path.join(d, "tlg.tsv")
+        forms = os.path.join(d, "greek-analyses.txt")
+        corr = os.path.join(d, "corrections.json")
+        lines = [("0257c0008-", "ἀλλὰ διαναπαύσωμζν αὐτόν")] + LINES[1:]
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, NOTES))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("257.c.8\tἀλλὰ διαναπαύσωμεν αὐτόν\n"
+                    "257.c.9\tκαὶ τὸν νέον Σωκράτη\n"
+                    "257.d.1\tταῦτα πάντα λέγομεν\n"
+                    "257.d.2\tοὐκ ἔστιν οὐδαμῶς\n")
+        with open(forms, "w", encoding="utf-8") as f:
+            # beta code, as Diogenes' list keys it
+            f.write("a)lla/\t{1 9 a)lla/}\ndianapau/swmen\t{2 9 x}\n"
+                    "au)to/n\t{3 9 x}\n")
+        import contextlib
+        import io
+        import json
+        args = [html, "--corpus", "tlg", "--author", "0059", "--work", "008",
+                "--tlg", tsv, "--tlg-editor", "Burnet", "--forms", forms,
+                "--corrections", corr]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main(args + ["--out", os.path.join(d, "x"), "--list-typos"])
+        found = json.loads(buf.getvalue())
+        self.assertEqual([c["printed"] for c in found], ["διαναπαύσωμζν"])
+        self.assertEqual(found[0]["suggest"], "διαναπαύσωμεν")
+        # answered: asked no more, and the departure it made is gone
+        with open(corr, "w", encoding="utf-8") as f:
+            json.dump([{"cite": "257c.8", "printed": "διαναπαύσωμζν",
+                        "as": "διαναπαύσωμεν"}], f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main(args + ["--out", os.path.join(d, "x"), "--list-typos"])
+        self.assertEqual(json.loads(buf.getvalue()), [])
+        out = os.path.join(d, "store.eld")
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main(args + ["--out", out])
+        with open(out, encoding="utf-8") as f:
+            store = f.read()
+        self.assertNotIn("διαναπαύσωμζν", store.split(":departures")[1])
 
     def test_a_departure_with_no_note(self):
         store = self.run_tool([

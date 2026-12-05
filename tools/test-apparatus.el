@@ -289,6 +289,29 @@ departure no note covers, and one a note does.")
                  "Burnet"))
   (should (null (classicist-apparatus--tlg-editor '("no editor here")))))
 
+;;;; The answers about typos
+
+(ert-deftest classicist-apparatus-test-typo-answers-round-trip ()
+  "Answers written and read back whole, a word kept as printed among them.
+A lost answer is a question asked at every import."
+  (let ((file (make-temp-file "corrections-" nil ".json"))
+        (answers (list (list :cite "257c.8" :printed "Διαναπαύσωμζν"
+                             :as "Διαναπαύσωμεν")
+                       (list :cite "258a.1" :printed "ἀκρογωνιαῖον"
+                             :as nil))))
+    (unwind-protect
+        (progn
+          (let ((json-null nil)
+                (coding-system-for-write 'utf-8))
+            (with-temp-file file
+              (insert (json-encode (vconcat answers)))))
+          (let ((back (classicist-apparatus--read-json-file file)))
+            (should (= (length back) 2))
+            (should (equal (plist-get (car back) :as) "Διαναπαύσωμεν"))
+            (should (equal (plist-get (cadr back) :printed) "ἀκρογωνιαῖον"))
+            (should (null (plist-get (cadr back) :as)))))
+      (delete-file file))))
+
 (provide 'test-apparatus)
 
 ;;; test-apparatus.el ends here

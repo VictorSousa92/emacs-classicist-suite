@@ -40,6 +40,8 @@ import argparse
 import datetime
 import difflib
 import html.parser
+import json
+import os
 import re
 import sys
 import unicodedata
@@ -130,7 +132,12 @@ def words(text):
     A word wholly in capitals is a SPEAKER -- `ΣΩ.' -- which the TLG prints in
     the line and the OCT sets apart, and is left out of both."""
     out = []
-    for raw in clean(text).split():
+    # AN ELISION ENDS A WORD whether or not a space follows it: `δ’ἡμῖν' and
+    # `δ' ἡμῖν' are one text, and read as one word and two they made a
+    # departure of nothing.
+    raws = [part for raw in clean(text).split()
+            for part in re.split(r"(?<=[’ʼ'])(?=\S)", raw) if part]
+    for raw in raws:
         for w in GREEK_WORD.findall(greekish(raw)):
             letters = [c for c in w if c.isalpha()]
             if len(letters) >= 2 and all(c.isupper() for c in letters):
@@ -287,6 +294,26 @@ def lemma(pieces):
     return [norm(w) for w in first if norm(w)], end, model
 
 
+def lemma_words(pieces):
+    """A note's lemma words as (ORIGINAL, NORMALISED), read as `lemma' reads
+    them: before the first siglum, and before a `]' or a `:'."""
+    head = []
+    for text, in_abbr in pieces:
+        if in_abbr:
+            break
+        head.append(text)
+    t = REF.sub("", clean("".join(head)), count=1)
+    t = re.split(r"[\]:]", t, maxsplit=1)[0]
+    out = []
+    for token in greekish(t).split():
+        w = re.fullmatch(r"([%s\u0300-\u036f'’ʼ]+)\d?[,.;]?" % GREEK, token)
+        if not w:
+            break
+        if norm(w.group(1)):
+            out.append((w.group(1), norm(w.group(1))))
+    return out
+
+
 def lemma_occurrence(pieces):
     """Which occurrence on its line a note's first lemma word is: `καὶ3' is
     the third καί.  1 where the note does not say."""
@@ -298,6 +325,25 @@ def lemma_occurrence(pieces):
     t = REF.sub("", clean("".join(head)), count=1)
     m = re.match(r"\s*[%s\u0300-\u036f'’ʼ]+(\d)(?!\d)" % GREEK, greekish(t))
     return int(m.group(1)) if m else 1
+
+
+def join_hyphens(lines):
+    """LINES, (KEY, TEXT), with a word broken across a line end made whole.
+
+    THE TLG HYPHENATES: `γνωρί-' ends 257a1 and `σεως' begins 257a2.  Read
+    as they stand they are two words the OCT does not have, and a departure
+    of nothing.  The word is kept on the line where it begins, which is where
+    an apparatus cites it."""
+    out = [[k, t] for k, t in lines]
+    for i in range(len(out) - 1):
+        text = out[i][1].rstrip()
+        if re.search(r"[%s\u0300-\u036f][-‐]$" % GREEK, text):
+            nxt = out[i + 1][1].lstrip()
+            m = re.match(r"(\S+)\s*(.*)$", nxt, re.S)
+            if m:
+                out[i][1] = text[:-1] + m.group(1)
+                out[i + 1][1] = m.group(2)
+    return [(k, t) for k, t in out]
 
 
 def read_tlg(path):
@@ -315,6 +361,100 @@ def read_tlg(path):
                     toks.append(int(run) if run.isdigit() else run.lower())
             rows.append((tuple(toks), text))
     return rows
+
+
+# ---------------------------------------------------------------------------
+# TYPOS IN THE OCT'S TEXT
+#
+# THE SAVED STATESMAN PRINTS `Διαναπαύσωμζν', a zeta for an epsilon, where
+# its own note has the word right.  Aligned against Burnet it was a
+# departure, and a note read against him was read against a typo.  So typos
+# in the TEXT are found and put to the reader one by one before anything is
+# aligned.  Not in the apparatus: a manuscript's reading may be nonsense and
+# be reported because it is.
+#
+# A TYPO IS ASKED ABOUT WHERE ALL OF THREE HOLD: the OCT and the TLG print
+# different words in one place; the OCT's is attested nowhere -- in
+# Diogenes' own list of Greek forms, `greek-analyses.txt' -- and the TLG's,
+# or the OCT's own lemma on that line, is; and the two are a letter or two
+# apart.  A rare word is unattested too, but where the TLG prints the same
+# there is nothing to ask.
+
+BETA = str.maketrans({
+    "a": "α", "b": "β", "g": "γ", "d": "δ", "e": "ε", "z": "ζ", "h": "η",
+    "q": "θ", "i": "ι", "k": "κ", "l": "λ", "m": "μ", "n": "ν", "c": "ξ",
+    "o": "ο", "p": "π", "r": "ρ", "s": "σ", "t": "τ", "u": "υ", "f": "φ",
+    "x": "χ", "y": "ψ", "w": "ω", "v": "ϝ"})
+
+
+def load_forms(path):
+    """The forms of Diogenes' `greek-analyses.txt', normalised, as a set.
+    Its keys are beta code with accents, `gra/fh|s'; the letters are kept."""
+    forms = set()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            key = line.split("\t", 1)[0].lower()
+            letters = re.sub(r"[^a-z]", "", key).translate(BETA)
+            if letters:
+                forms.add(letters)
+    return forms
+
+
+def typo_candidates(aligned, forms, lemmata):
+    """The OCT words that look like typos, each a dict for the reader.
+
+    LEMMATA maps an OCT line's key to the lemma words its notes print, as
+    (ORIGINAL, NORMALISED): the OCT's own spelling, and the best correction
+    where one fits."""
+    def attested(n):
+        if forms is not None:
+            return n in forms
+        return False
+
+    out = []
+    for tag, i1, i2, j1, j2 in aligned.ops:
+        if tag != "replace" or (i2 - i1) != (j2 - j1):
+            continue
+        for k in range(i2 - i1):
+            o_orig, o_n, key = aligned.a[i1 + k]
+            t_orig, t_n, _ = aligned.b[j1 + k]
+            if o_n == t_n or len(o_n) <= 3:
+                continue
+            lemma_fit = [w for w, n in lemmata.get(key, [])
+                         if n == t_n or difflib.SequenceMatcher(
+                             None, n, o_n).ratio() >= 0.8]
+            unattested = (forms is not None and not attested(o_n)) or (
+                forms is None and lemma_fit)
+            if not unattested:
+                continue
+            if forms is not None and not (attested(t_n) or lemma_fit):
+                continue
+            if difflib.SequenceMatcher(None, o_n, t_n).ratio() < 0.75 and \
+                    not lemma_fit:
+                continue
+            suggest = lemma_fit[0] if lemma_fit else t_orig
+            # THE TEXT'S CAPITAL KEPT: the lemma is cited in lower case.
+            if o_orig[:1].isupper() and suggest[:1].islower():
+                suggest = suggest[:1].upper() + suggest[1:]
+            out.append({"cite": cite(key), "printed": o_orig,
+                        "tlg": t_orig, "suggest": suggest,
+                        "lemma": lemma_fit[0] if lemma_fit else None})
+    return out
+
+
+def apply_corrections(oct_lines, corrections):
+    """OCT_LINES with the reader's corrections made: each (CITE PRINTED AS)
+    replaces PRINTED by AS once on that line.  AS null keeps it."""
+    fix = {}
+    for c in corrections:
+        if c.get("as"):
+            fix.setdefault(c["cite"], []).append((c["printed"], c["as"]))
+    out = []
+    for key, text in oct_lines:
+        for printed, as_ in fix.get(cite(key), []):
+            text = text.replace(printed, as_, 1)
+        out.append((key, text))
+    return out
 
 
 def cite(key):
@@ -419,6 +559,18 @@ class Aligned:
         if j is None or j >= len(self.b):
             return None, False, None
         return self.b[j][2], found, i
+
+    def word_on_line(self, i, line):
+        """OCT word I as a neighbour on LINE, with its occurrence on the line
+        where the word appears there more than once; None if it is not on
+        LINE."""
+        if i < 0 or i >= len(self.a) or self.a[i][2] != line:
+            return None
+        orig, n, key = self.a[i]
+        same = [j for j in self.a_by_line.get(key, []) if self.a[j][1] == n]
+        if len(same) > 1:
+            return "%s%d" % (orig, same.index(i) + 1)
+        return orig
 
     def tlg_spans(self, i1, i2):
         """The TLG spans that could stand for OCT words I1 to I2: the span
@@ -864,25 +1016,34 @@ def departure_note(oct_words, tlg_words, before, after, conv,
                    tlg_name, oct_name):
     """A departure written as this apparatus writes a note.
 
-    A different reading: what the TLG prints first, as every rewritten note
-    has it.  An omission: in the apparatus's own place for one.  An addition:
-    `post X add. Y', or `ante', as the apparatus does it, X the OCT's word
-    beside it."""
+    A DIFFERENT READING: what the TLG prints first, as every rewritten note
+    has it -- `τοῦτο Burnet: ταῦτα Duke et al.'.
+
+    AN OMISSION OR AN ADDITION BY ITS NEIGHBOUR, the user's form: `post τῆς
+    add. τε Duke et al.: om. Burnet'.  `τε om. Burnet' did not say where on
+    the line the word was; the word beside it does, and BEFORE and AFTER
+    come with an occurrence number where they appear twice on their line, as
+    the apparatus writes `καὶ1'.  `post' with the word before, `ante' with
+    the word after where none precedes on the line -- or first, where this
+    apparatus prefers `ante'."""
     sep = conv["model"] + " " if conv["model"] == "]" else ": "
     if oct_words and tlg_words:
         return named_join(tlg_words, tlg_name) + sep + \
             named_join(oct_words, oct_name)
     if oct_words:
-        if conv["omission"] == "segment":
-            return named_join(oct_words, oct_name) + sep + "om. " + tlg_name
-        return "%s om. %s" % (oct_words, tlg_name)
-    if conv["addition"] == "ante" and after:
-        return "ante %s add. %s %s" % (after, tlg_words, tlg_name)
-    if before:
-        return "post %s add. %s %s" % (before, tlg_words, tlg_name)
-    if after:
-        return "ante %s add. %s %s" % (after, tlg_words, tlg_name)
-    return "add. %s %s" % (tlg_words, tlg_name)
+        added, has, lacks = oct_words, oct_name, tlg_name
+    else:
+        added, has, lacks = tlg_words, tlg_name, oct_name
+    if conv.get("addition") == "ante" and after:
+        where = "ante %s" % after
+    elif before:
+        where = "post %s" % before
+    elif after:
+        where = "ante %s" % after
+    else:
+        where = ""
+    return ("%s add. %s %s" % (where, added, has)).strip() + sep + \
+        "om. " + lacks
 
 
 def departure_text(oct_words, tlg_words, before, tlg_name, oct_name,
@@ -958,6 +1119,12 @@ def main(argv=None):
                     help="the TLG text's editor, as the notes name him")
     ap.add_argument("--short", help="the OCT's editors, as the notes name "
                     "them; derived from the page where not given")
+    ap.add_argument("--forms", help="Diogenes' greek-analyses.txt, the "
+                    "attested forms typos are judged against")
+    ap.add_argument("--corrections", help="the reader's answers about typos, "
+                    "JSON: [{cite, printed, as}]; `as' null keeps the word")
+    ap.add_argument("--list-typos", action="store_true",
+                    help="print the typos not yet answered, as JSON, and stop")
     ap.add_argument("--others", default="cett.",
                     help="what a `]' lemma stands for, when written out")
     ap.add_argument("--out", required=True)
@@ -975,12 +1142,34 @@ def main(argv=None):
     oct_name = args.short or surname_short(editors) or "OCT"
     tlg_name = args.tlg_editor
     oct_lines = [(key_of(v), t) for v, t in p.lines]
+    # THE READER'S ANSWERS ABOUT TYPOS, made before anything is aligned.
+    corrections = []
+    if args.corrections and os.path.exists(args.corrections):
+        with open(args.corrections, encoding="utf-8") as f:
+            corrections = json.load(f) or []
+    oct_lines = apply_corrections(oct_lines, corrections)
     aligned = None
     if args.tlg:
-        tlg = read_tlg(args.tlg)
+        tlg = join_hyphens(read_tlg(args.tlg))
         if not any(words(t) for _, t in tlg[:50]):
             sys.exit("the TLG text has no Greek in it -- beta code?")
         aligned = Aligned(oct_lines, tlg)
+
+    if args.list_typos:
+        if not aligned:
+            sys.exit("--list-typos wants --tlg")
+        forms = load_forms(args.forms) if args.forms and \
+            os.path.exists(args.forms) else None
+        lemmata = {}
+        for mid, pieces in p.notes:
+            key = key_of(p.milestones[mid])
+            lemmata.setdefault(key, []).extend(lemma_words(pieces))
+        answered = {(c["cite"], c["printed"]) for c in corrections}
+        out = [c for c in typo_candidates(aligned, forms, lemmata)
+               if (c["cite"], c["printed"]) not in answered]
+        json.dump(out, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
 
     texts = []
     for mid, pieces in p.notes:
@@ -1084,8 +1273,14 @@ def main(argv=None):
                 continue
             o = " ".join(x[0] for x in aligned.a[i1:i2])
             t = " ".join(x[0] for x in aligned.b[j1:j2])
-            before = aligned.a[i1 - 1][0] if i1 > 0 else None
-            after = aligned.a[i2][0] if i2 < len(aligned.a) else None
+            # THE NEIGHBOURS ON THE LINE ITSELF, with their occurrence there
+            # where they appear twice: `post τῆς add. τε' names a place.
+            line = aligned.a[i1][2] if i1 < len(aligned.a) else None
+            if i2 == i1 and i1 > 0:
+                line = aligned.a[i1 - 1][2]
+            before = aligned.word_on_line(i1 - 1, line) if i1 > 0 else None
+            after = aligned.word_on_line(i2, line) \
+                if i2 < len(aligned.a) else None
             departures.append({
                 "cite": cite(at),
                 "to": cite(to) if to != at else None,
