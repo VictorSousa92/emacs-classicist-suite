@@ -312,6 +312,54 @@ A lost answer is a question asked at every import."
             (should (null (plist-get (cadr back) :as)))))
       (delete-file file))))
 
+;;;; The errata
+
+(ert-deftest classicist-apparatus-test-errata ()
+  "The three kinds of error, from the answers and the store's record; and a
+word kept as printed not listed among them."
+  (let* ((classicist-apparatus-directory (make-temp-file "app-" t))
+         (corrections (classicist-apparatus--corrections-file
+                       "tlg" "0059" "008")))
+    (unwind-protect
+        (progn
+          (classicist-apparatus-write
+           "tlg" "0059" "008"
+           (list :corpus "tlg" :author "0059" :work "008"
+                 :edition "Duke et al. (eds), OCT"
+                 :books (list (list :book nil :entries nil))
+                 :left-out (list (list :cite "265d.6"
+                                       :note "(ἂν) add. Burnet"
+                                       :why "repeated")
+                                 (list :cite "257d.2"
+                                       :note "θαυμαστοποιικὸν βTW"
+                                       :why "reader"))))
+          (let ((json-null nil)
+                (coding-system-for-write 'utf-8))
+            (with-temp-file corrections
+              (insert (json-encode
+                       (vector
+                        (list :cite "258b.2" :printed "μσζτὰ" :as "μετὰ")
+                        (list :cite "258e.1" :printed "συναποτελοῦσαν"
+                              :as nil)
+                        (list :cite "283e.10" :note "e 10 βTW: εἶναι Ast"
+                              :lemma "δεῖν")
+                        (list :cite "267e.9" :note "e 9 ἔτι om. T"
+                              :exclude t))))))
+          (let ((text (classicist-apparatus--errata-text "tlg" "0059" "008")))
+            (should (string-match-p "1 typos, corrected" text))
+            (should (string-match-p "μσζτὰ  →  μετὰ" text))
+            (should-not (string-match-p "συναποτελοῦσαν" text))
+            (should (string-match-p "1 lemmata missing" text))
+            (should (string-match-p "lemma: δεῖν" text))
+            ;; A PLAIN APOSTROPHE: \\=' is a docstring's escape, and in a
+            ;; format string it printed as it stands.
+            (should (string-match-p "2 notes not this work's, left out" text))
+            (should-not (string-match-p "\\\\=" text))
+            (should (string-match-p "a second set under the same reference"
+                                    text))
+            (should (string-match-p "by the reader" text))))
+      (delete-directory classicist-apparatus-directory t))))
+
 (provide 'test-apparatus)
 
 ;;; test-apparatus.el ends here

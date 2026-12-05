@@ -1158,6 +1158,81 @@ this text confuses")
       (when (buffer-live-p out) (kill-buffer out)))))
 
 ;;;; ------------------------------------------------------------------
+;;;; ERRATA
+
+(defun classicist-apparatus--errata-text (corpus author work)
+  "The errata of CORPUS AUTHOR WORK\\='s saved page, as a string.
+
+FROM WHAT IS ALREADY RECORDED, and nothing worked out again: the typos the
+reader corrected and the lemmata they supplied are in their answers, the
+notes left out as another work\\='s are in the store\\='s own record.  So
+the list says what was found and decided, not what might be."
+  (let* ((store (classicist-apparatus-read corpus author work))
+         (answers (classicist-apparatus--read-json-file
+                   (classicist-apparatus--corrections-file corpus author work)))
+         (typos (seq-filter (lambda (a) (and (plist-get a :printed)
+                                             (plist-get a :as)))
+                            answers))
+         (lemmata (seq-filter (lambda (a)
+                                (let ((l (plist-get a :lemma)))
+                                  (and (stringp l) (not (string-empty-p l)))))
+                              answers))
+         (left (plist-get store :left-out)))
+    (with-temp-buffer
+      (insert (format "Errors in the saved OSEO page of %s %s.%s\n%s\n\n"
+                      (upcase corpus) author work
+                      (or (plist-get store :edition) "")))
+      (insert (format "THE TEXT: %d typos, corrected\n\n" (length typos)))
+      (dolist (a typos)
+        (insert (format "  %-8s %s  →  %s\n" (plist-get a :cite)
+                        (plist-get a :printed) (plist-get a :as))))
+      (insert (format "\nTHE APPARATUS: %d lemmata missing, supplied\n\n"
+                      (length lemmata)))
+      (dolist (a lemmata)
+        (insert (format "  %-8s %s   lemma: %s\n" (plist-get a :cite)
+                        (plist-get a :note) (plist-get a :lemma))))
+      (insert (format "\nTHE APPARATUS: %d notes not this work's, left out\n\n"
+                      (length left)))
+      (dolist (d left)
+        (insert (format "  %-8s %s   (%s)\n" (plist-get d :cite)
+                        (plist-get d :note)
+                        (if (equal (plist-get d :why) "repeated")
+                            "a second set under the same reference"
+                          "by the reader's answer"))))
+      (buffer-string))))
+
+;;;###autoload
+(defun classicist-apparatus-errata (corpus author work)
+  "List the errors found in CORPUS AUTHOR WORK\\='s saved OSEO page.
+
+THREE KINDS, each as it was decided: typos in the edition\\='s TEXT that the
+reader corrected at import; LEMMATA the page lost from its apparatus and the
+reader supplied; and NOTES that are another work\\='s -- OSEO files a
+volume\\='s notes by Stephanus reference, and two dialogues can share a page
+-- left out under a repeated reference, or by the reader\\='s answer.
+
+Words the reader kept as printed are not listed: they were not errors.
+From a browser on the work, or its bar; `C-x C-w\\=' keeps the list."
+  (interactive
+   (let ((r (cond ((derived-mode-p 'classicist-apparatus-mode)
+                   classicist-apparatus--store)
+                  ((fboundp 'classicist-browser-reference)
+                   (classicist-browser-reference)))))
+     (unless r (user-error "From a browser or its apparatus bar"))
+     (list (plist-get r :corpus) (plist-get r :author) (plist-get r :work))))
+  (unless (classicist-apparatus-read corpus author work)
+    (user-error "No apparatus for %s %s:%s" (upcase corpus) author work))
+  (let ((buffer (get-buffer-create
+                 (format "*Errata %s%s-%s*" corpus author work))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (classicist-apparatus--errata-text corpus author work)))
+      (special-mode)
+      (goto-char (point-min)))
+    (pop-to-buffer buffer)))
+
+;;;; ------------------------------------------------------------------
 ;;;; CITATIONS, BOTH WAYS ROUND
 ;;
 ;; THE STORE AND THE BROWSER WRITE THE SAME PLACE DIFFERENTLY.  The store has
@@ -1440,6 +1515,7 @@ The browser\\='s own citation face, so the two columns read as one."
   (let ((m (make-sparse-keymap)))
     (keymap-set m "RET" #'classicist-apparatus-goto)
     (keymap-set m "s" #'classicist-apparatus-toggle-against)
+    (keymap-set m "E" #'classicist-apparatus-errata)
     (keymap-set m "n" #'next-line)
     (keymap-set m "p" #'previous-line)
     m)
@@ -2050,7 +2126,8 @@ to import one")
 
 (defcustom classicist-apparatus-keys
   '((classicist-apparatus-bar . "C-c v v")
-    (classicist-apparatus-import . "C-c v i"))
+    (classicist-apparatus-import . "C-c v i")
+    (classicist-apparatus-errata . "C-c v e"))
   "The keys this file binds in a browser buffer, as (COMMAND . KEY).
 Nil for a KEY binds nothing.  Consulted when the keys are installed, so set
 it before the browser loads.
