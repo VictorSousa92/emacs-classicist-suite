@@ -84,6 +84,12 @@
 ;; reads a browser buffer and places a window, and wants neither file loaded
 ;; to be compiled or to import.
 (declare-function classicist-browser-reference "classicist-citation" ())
+(declare-function classicist--browser-format-citation "classicist-citation"
+                  (citation))
+(defvar classicist--browser-corpus)
+(defvar classicist--browser-author)
+(defvar classicist--browser-work)
+(defvar classicist--browser-labels)
 (declare-function classicist-citation-to-string "classicist-citation"
                   (citation &optional labels))
 (declare-function classicist-display-buffer "classicist-windows" t t)
@@ -456,8 +462,7 @@ offered as the prompt\\='s hint, since that is what a book is.
 WHOSE APPARATUS DEFAULTS TO THE EDITION, the two being the same hand far more
 often than not; and the short name to one derived from it."
   (let* ((here (and (not choose)
-                    (fboundp 'classicist-browser-reference)
-                    (classicist-browser-reference)))
+                    (classicist-apparatus--reference)))
          (corpora (classicist-apparatus--corpora))
          (corpus (if here
                      (plist-get here :corpus)
@@ -676,8 +681,7 @@ note by its own reference instead."
   (interactive)
   (let* ((reference (cond ((derived-mode-p 'classicist-apparatus-mode)
                            classicist-apparatus--store)
-                          ((fboundp 'classicist-browser-reference)
-                           (classicist-browser-reference))))
+                          (t (classicist-apparatus--reference))))
          (corpus (plist-get reference :corpus))
          (author (plist-get reference :author))
          (work (plist-get reference :work))
@@ -909,8 +913,7 @@ browser\\='s header, and for the apparatus\\=' short name."
    (list (read-file-name "Saved OSEO page: " nil nil t nil
                          (lambda (f) (or (file-directory-p f)
                                          (string-match-p "\\.html?\\'" f))))))
-  (let ((reference (and (fboundp 'classicist-browser-reference)
-                        (classicist-browser-reference))))
+  (let ((reference (classicist-apparatus--reference)))
     (unless reference
       (user-error "Not in a Diogenes browser on the work"))
     (let* ((corpus (plist-get reference :corpus))
@@ -1158,6 +1161,120 @@ this text confuses")
       (when (buffer-live-p out) (kill-buffer out)))))
 
 ;;;; ------------------------------------------------------------------
+;;;; A DUMP THAT KNOWS ITS LINES
+
+(defun classicist-apparatus--reference ()
+  "The work in this buffer, as a plist: `:corpus', `:author', `:work',
+`:labels' -- from a browser, or from a dump made by `classicist-apparatus-dump'.
+
+ONE PLACE, so that everything the apparatus does from a browser it does from
+a dump: the bar, the import, the errata.  Nil where the buffer is neither."
+  (cond ((derived-mode-p 'classicist-apparatus-dump-mode)
+         (list :corpus classicist--browser-corpus
+               :author classicist--browser-author
+               :work classicist--browser-work
+               :labels classicist--browser-labels))
+        ((fboundp 'classicist-browser-reference)
+         (classicist-browser-reference))))
+
+(defvar classicist-apparatus-dump-mode-map
+  (let ((m (make-sparse-keymap)))
+    (keymap-set m "C-c v v" #'classicist-apparatus-bar)
+    (keymap-set m "C-c v e" #'classicist-apparatus-errata)
+    m)
+  "Keys in a dump: the bar and the errata, as in a browser.")
+
+(define-derived-mode classicist-apparatus-dump-mode special-mode "Dump"
+  "A whole work, every line knowing its citation.
+\\<classicist-apparatus-dump-mode-map>\
+\\[classicist-apparatus-bar] shows its apparatus beside it, following the
+lines on the screen as in a browser.")
+
+(defun classicist-apparatus--dump-insert (corpus author work labels header
+                                                 lines)
+  "Fill and return the dump buffer of CORPUS AUTHOR WORK with LINES.
+LINES are (CIT . TEXT); HEADER is the work\\='s heading, a string or a list
+of them; LABELS what the work\\='s levels are called.
+
+EACH LINE KEEPS ITS CITATION as the `cit\\=' property, as a browser\\='s do:
+that is all the bar reads.  Cut back to as many levels as LABELS names, from
+the left, Diogenes sending the Statesman from 266 on with a level more."
+  (let ((buffer (get-buffer-create (format "*Dump %s%s-%s*" corpus author work)))
+        (n (length labels)))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (classicist-apparatus-dump-mode)
+        ;; AFTER THE MODE, which kills local variables; `setq-local' so that
+        ;; they are this buffer's even where the citation file has not
+        ;; declared them.
+        (setq-local classicist--browser-corpus corpus)
+        (setq-local classicist--browser-author author)
+        (setq-local classicist--browser-work work)
+        (setq-local classicist--browser-labels labels)
+        (when header
+          (insert (propertize (mapconcat #'identity (ensure-list header) "\n")
+                              'face 'bold 'diogenes-header t)
+                  "\n\n"))
+        (dolist (line lines)
+          (let ((cit (if (and (> n 0) (consp (car line))
+                              (> (length (car line)) n))
+                         (last (car line) n)
+                       (car line))))
+            (insert (if (fboundp 'classicist--browser-format-citation)
+                        (classicist--browser-format-citation cit)
+                      (propertize (format "%-14s" (mapconcat
+                                                   (lambda (x) (format "%s" x))
+                                                   cit "."))
+                                  'face 'font-lock-comment-face)))
+            (insert (propertize (format "%s\n" (cdr line)) 'cit cit)))))
+      (goto-char (point-min)))
+    buffer))
+
+;;;###autoload
+(defun classicist-apparatus-dump (&optional choose)
+  "The whole of a work in a buffer of its own, every line knowing its citation.
+
+THE WORK IN THIS BROWSER, or with CHOOSE -- a prefix argument -- or outside a
+browser, one chosen from the corpora.
+
+FETCHED AS THE OSEO IMPORT FETCHES IT, through the browser\\='s own channel,
+which sends each line with its citation; a plain dump from Perl has none, and
+nothing could be matched against it.  So the bar works here as in a browser:
+\\[classicist-apparatus-bar], and it follows the lines on the screen.  THE
+SAME APPARATUS: it is the work\\='s store, filed by corpus, author and work,
+and nothing is imported again."
+  (interactive "P")
+  (let* ((here (and (not choose) (classicist-apparatus--reference)))
+         (corpora (classicist-apparatus--corpora))
+         (corpus (or (plist-get here :corpus)
+                     (cdr (assoc (completing-read "Corpus: "
+                                                  (mapcar #'car corpora) nil t)
+                                 corpora))))
+         (options (list :type corpus))
+         (author (or (plist-get here :author)
+                     (diogenes--select-author-num options)))
+         (work (or (plist-get here :work)
+                   (diogenes--select-work-num options author)))
+         (labels (or (plist-get here :labels)
+                     (ignore-errors
+                       (diogenes--get-work-labels options
+                                                  (list author work))))))
+    (message "Fetching the whole of %s %s:%s..." (upcase corpus) author work)
+    (classicist-apparatus--fetch-text
+     corpus author work
+     (lambda (header lines)
+       (pop-to-buffer (classicist-apparatus--dump-insert
+                       corpus author work labels header lines))
+       (message "%d lines of %s %s:%s%s" (length lines) (upcase corpus)
+                author work
+                (if (classicist-apparatus-read corpus author work)
+                    (substitute-command-keys
+                     " -- \\<classicist-apparatus-dump-mode-map>\
+\\[classicist-apparatus-bar] for its apparatus")
+                  ""))))))
+
+;;;; ------------------------------------------------------------------
 ;;;; ERRATA
 
 (defun classicist-apparatus--errata-text (corpus author work)
@@ -1216,8 +1333,7 @@ From a browser on the work, or its bar; `C-x C-w\\=' keeps the list."
   (interactive
    (let ((r (cond ((derived-mode-p 'classicist-apparatus-mode)
                    classicist-apparatus--store)
-                  ((fboundp 'classicist-browser-reference)
-                   (classicist-browser-reference)))))
+                  (t (classicist-apparatus--reference)))))
      (unless r (user-error "From a browser or its apparatus bar"))
      (list (plist-get r :corpus) (plist-get r :author) (plist-get r :work))))
   (unless (classicist-apparatus-read corpus author work)
@@ -2090,10 +2206,9 @@ header says whose it is."
         (when (buffer-live-p source)
           (with-current-buffer source (classicist-apparatus-follow-mode -1)))
         (classicist-apparatus--close bar))
-    (let ((reference (and (fboundp 'classicist-browser-reference)
-                          (classicist-browser-reference))))
+    (let ((reference (classicist-apparatus--reference)))
       (unless reference
-        (user-error "Not in a Diogenes browser"))
+        (user-error "Not in a Diogenes browser, or a dump of a work"))
       (let* ((corpus (plist-get reference :corpus))
              (author (plist-get reference :author))
              (work (plist-get reference :work))

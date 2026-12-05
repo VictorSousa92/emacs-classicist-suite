@@ -360,6 +360,34 @@ word kept as printed not listed among them."
             (should (string-match-p "by the reader" text))))
       (delete-directory classicist-apparatus-directory t))))
 
+;;;; A dump that knows its lines
+
+(ert-deftest classicist-apparatus-test-dump ()
+  "A dump keeps every line's citation, cut back to the work's levels, and
+names its work as a browser does -- which is all the bar asks."
+  (let ((buffer (classicist-apparatus--dump-insert
+                 "tlg" "0059" "008" '("Stephanus page" "section" "line")
+                 '("Plato, Politicus")
+                 '(((127 266 a 1) . "Καὶ μὴν τό γε ζῷον")
+                   ((266 a 2) . "σχεδὸν πλὴν γενοῖν")))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (should (derived-mode-p 'classicist-apparatus-dump-mode))
+          (should (equal (plist-get (classicist-apparatus--reference) :work)
+                         "008"))
+          (should (equal (plist-get (classicist-apparatus--reference) :labels)
+                         '("Stephanus page" "section" "line")))
+          (goto-char (point-min))
+          (search-forward "Καὶ μὴν")
+          ;; THE LEVEL MORE CUT BACK, as in the browser
+          (should (equal (get-text-property (match-beginning 0) 'cit)
+                         '(266 a 1)))
+          (search-forward "σχεδὸν")
+          (should (equal (get-text-property (match-beginning 0) 'cit)
+                         '(266 a 2)))
+          (should buffer-read-only))
+      (kill-buffer buffer))))
+
 (provide 'test-apparatus)
 
 ;;; test-apparatus.el ends here
