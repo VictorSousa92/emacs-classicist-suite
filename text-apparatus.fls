@@ -1,0 +1,6 @@
+PWD /home/vgs/diogenes-folder/emacs-classicist-suite
+INPUT /opt/texlive/2026/texmf.cnf
+INPUT /opt/texlive/2026/texmf-dist/web2c/texmf.cnf
+INPUT /opt/texlive/2026/texmf-var/web2c/xetex/xelatex.fmt
+INPUT text-apparatus.tex
+OUTPUT text-apparatus.log

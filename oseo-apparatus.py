@@ -284,6 +284,11 @@ def lemma(pieces):
         m = re.match(r"\s*([%s\u0300-\u036f'’ʼ]+)(\d?)(?![\d])" % GREEK, rest)
         if not m:
             break
+        # A SIGLUM THE PAGE DID NOT MARK ends the lemma too: 259e5 prints
+        # `γνούσῃ β, corr. vel T' with the β as bare text, and read as a
+        # word it made `γνούσῃ β' a lemma no line has.
+        if is_sigla(m.group(1)):
+            break
         if not first and m.group(2):
             occurrence = int(m.group(2))
         first.append(m.group(1))
@@ -310,6 +315,8 @@ def lemma_words(pieces):
     t = re.split(r"[\]:]", t, maxsplit=1)[0]
     out = []
     for token in greekish(t).split():
+        if is_sigla(token):
+            break
         w = re.fullmatch(r"([%s\u0300-\u036f'’ʼ]+)\d?[,.;]?" % GREEK, token)
         if not w:
             break
@@ -691,48 +698,77 @@ class Aligned:
         self.matched = sum(i2 - i1 for t, i1, i2, _, _ in self.ops
                            if t == "equal")
 
-    def find(self, oct_key, first_words, search=1, occurrence=1):
-        """The OCT word index where FIRST_WORDS begin, on OCT_KEY or a line
-        either side, or None.
+    def same_word(self, i, lemma_n):
+        """Whether OCT word I is LEMMA_N, a normalised lemma word: the same,
+        or the text's elision of it -- the text ends 297c1 `τὰς δʼ', the
+        note `δὲ om. β'."""
+        orig, n, _ = self.a[i]
+        if n == lemma_n:
+            return True
+        return (orig[-1:] in "’ʼ'" and lemma_n.startswith(n)
+                and len(lemma_n) == len(n) + 1 and lemma_n[-1] in "αεηιουω")
 
-        EXACTLY FIRST, then BY SIMILARITY: the saved Statesman prints its own
-        lemma as `διαναπαυσωμζν' in the text, a zeta for an epsilon, and an
-        exact search found nothing.  Similar means difflib's ratio of 0.75 or
-        more on the first word, the nearest line winning."""
+    def near_word(self, i, lemma_n):
+        """Whether OCT word I could be LEMMA_N spelt otherwise or mistyped:
+        the same word for three letters or fewer, else `near' -- two letters
+        wrong, three in a long word.  `ξυμπλεκὲν TW' against the text's
+        `συμπλακὲν' is two."""
+        if self.same_word(i, lemma_n):
+            return True
+        n = self.a[i][1]
+        return min(len(n), len(lemma_n)) > 3 and near(n, lemma_n)
+
+    def find(self, oct_key, first_words, search=1, occurrence=1):
+        """The OCT word index where FIRST_WORDS begin, or None.
+
+        WHERE: on OCT_KEY or a line either side; then the same lines on the
+        page before and the page after -- OSEO files some notes a page late,
+        `μεθιῶμεν' of 282c7 under 283c7, and the lemma is the check.
+
+        HOW: the same words first, elision allowed; then near words, every
+        word of the lemma near the word it meets -- a lemma that is a
+        manuscript's reading, `τινὰ ἐν αὐτῇ W', shares one word with the
+        line and is not found by it.
+
+        A LEMMA FOUND BY ITS FIRST WORD ALONE, where the rest is not in the
+        text -- 311c3, whose `ὥστʼ … κοινόν' the OCT brackets out -- sets
+        `self.partial'; the note can be filed by it, not read by it."""
+        self.partial = False
         page, sec, line = oct_key
-        candidates = [oct_key]
-        for d in range(1, search + 1):
-            candidates += [(page, sec, line + d), (page, sec, line - d)]
+
+        def around(p_):
+            out = [(p_, sec, line)]
+            for d in range(1, search + 1):
+                out += [(p_, sec, line + d), (p_, sec, line - d)]
+            return out
+
         n = len(first_words)
-        for k in candidates:
-            idx = self.a_by_line.get(k, [])
-            seen = 0
-            for pos in range(len(idx)):
-                seq = [self.a[j][1] for j in self.a_by_line_span(k, pos, n)]
-                if seq == first_words:
-                    seen += 1
-                    if seen == occurrence:
+        for candidates in (around(page), around(page - 1) + around(page + 1)):
+            for k in candidates:
+                idx = self.a_by_line.get(k, [])
+                seen = 0
+                for pos in range(len(idx)):
+                    span = list(self.a_by_line_span(k, pos, n))
+                    if len(span) == n and all(
+                            self.same_word(j, w)
+                            for j, w in zip(span, first_words)):
+                        seen += 1
+                        if seen == occurrence:
+                            return idx[pos]
+            for k in candidates:
+                idx = self.a_by_line.get(k, [])
+                for pos in range(len(idx)):
+                    span = list(self.a_by_line_span(k, pos, n))
+                    if len(span) == n and all(
+                            self.near_word(j, w)
+                            for j, w in zip(span, first_words)):
                         return idx[pos]
-        # BY SIMILARITY, EVERY WORD OF IT: a lemma that is a manuscript's
-        # reading and not the printed text -- `τινὰ ἐν αὐτῇ W' -- shares a
-        # first word with the line and nothing else, and matched on the first
-        # word alone it was found where it is not.
-        def ratio(x, y):
-            return difflib.SequenceMatcher(None, x, y).ratio()
-        best, best_score = None, 0.0
-        for k in candidates:
-            idx = self.a_by_line.get(k, [])
-            for pos in range(len(idx)):
-                span = list(self.a_by_line_span(k, pos, n))
-                if len(span) < n:
-                    continue
-                scores = [ratio(self.a[j][1], w)
-                          for j, w in zip(span, first_words)]
-                if min(scores) >= 0.6 and sum(scores) / n >= 0.8 and \
-                        sum(scores) / n > best_score:
-                    best, best_score = idx[pos], sum(scores) / n
-            if best is not None:
-                return best
+        if n > 1:
+            for k in around(page):
+                for i in self.a_by_line.get(k, []):
+                    if self.same_word(i, first_words[0]):
+                        self.partial = True
+                        return i
         return None
 
     def a_by_line_span(self, key, pos, n):
@@ -797,13 +833,18 @@ class Aligned:
                 if span != list(range(span[0], span[0] + length)):
                     continue
                 hits = common(span)
-                # ALL BUT ONE of a long reading's words; ALL of a short one's.
-                # `δίχα ἡμᾶς' found `ἔοικεν ἡμᾶς' on one shared word.
-                if hits < (n if n <= 2 else n - 1):
+                # ALL BUT ONE of the reading's words, and of those the most;
+                # then the FEWEST WORDS IN THE STRETCH THAT ARE NOT THE
+                # READING'S, then the length nearest.  `εἰ μὴ T', T adding μὴ
+                # to the text's εἰ, is `εἰ] εἰ μὴ T' -- not `εἰ πάρεργόν]',
+                # one unrelated word longer; and where both words of a short
+                # reading are there, `δίχα ἡμᾶς' finds `ἡμᾶς δίχα' over
+                # `ἔοικεν ἡμᾶς'.
+                if hits < max(1, n - 1):
                     continue
                 if [self.b[j][1] for j in span] == list(reading):
                     continue
-                score = (hits, -abs(length - n))
+                score = (hits, -(length - hits), -abs(length - n))
                 if best_score is None or score > best_score:
                     best, best_score = (span[0], span[-1] + 1), score
         return best
@@ -1071,8 +1112,17 @@ def split_top(text, sep):
 
 def unglue(text):
     """TEXT with a word split from sigla run onto it: `τότ'TW' is the
-    lemma `τότ'' and the sigla `TW', printed without a space."""
-    return re.sub(r"([’ʼ'%s\u0300-\u036f])([A-Z])" % GREEK, r"\1 \2", text)
+    lemma `τότ'' and the sigla `TW', printed without a space.
+
+    NOT A GREEK SIGLUM: `βT' is two sigla, β and T, and split it read as
+    `β T' -- the note's own text changed, and agreeing with nothing."""
+    def split(m):
+        greek, rest = m.group(1), m.group(2)
+        if greek in GREEK_SIGLA:
+            return m.group(0)
+        return greek + " " + rest
+    return re.sub(r"(?<!\S)([’ʼ'%s\u0300-\u036f]+)([A-Z]\S*)" % GREEK,
+                  split, text)
 
 
 def lost_lemma(note):
@@ -1257,13 +1307,40 @@ def strays(notes, milestones, oct_lines):
         return [n for t, in_abbr in pieces if not in_abbr
                 for _, n in words(t)]
 
-    def near_line(ns, key):
+    def near_line(ns, key, pages=False):
         i = pos.get(key)
         if i is None:
             return True
         pool = [w for k in order[max(0, i - 2):i + 3] for w in line_words[k]]
-        return any(n == w or (len(n) > 3 and edits(n, w) <= 2)
-                   for n in ns for w in pool)
+        # WITH PAGES, also the same lines a page either side, OSEO filing
+        # some notes a page late: `μεθιῶμεν' of 282c7 is under 283c7.  Such a
+        # note is misfiled, not another work's.  BY A DISTINCTIVE WORD only,
+        # five letters or more: `ἔτι' is on some line of any page.  And not
+        # for the repeated-reference rule, which compares a set with its line.
+        if pages and len(key) == 3:
+            far = []
+            for p_ in (key[0] - 1, key[0] + 1):
+                for d in range(-2, 3):
+                    far += line_words.get((p_, key[1], key[2] + d), [])
+            if any(len(n) >= 5 and any(n == w or edits(n, w) <= 1
+                                       for w in far) for n in ns):
+                return True
+        # STRICTER THAN A TYPO'S NEAR: a short word the same, a word of five
+        # to seven letters one letter off, a longer one two.  Two letters off
+        # in a four-letter word is nearly anything: the Sophist's `ἐνὸν' at
+        # 263e10 was `near' a word of the Statesman's line, and kept.
+        def close(a, b):
+            if len(a) <= 4:
+                # the same, or a letter more or fewer at the end: `δεῖν
+                # Stephanus' for the text's δεῖ, `δὲ' for its `δʼ'
+                # -- where the shorter is an elision, one letter, or three
+                # letters or more: at two, `τὸ' met the Sophist's `τόδʼ'
+                short = min(len(a), len(b))
+                return a == b or (abs(len(a) - len(b)) == 1 and
+                                  (short == 1 or short >= 3) and
+                                  (a.startswith(b) or b.startswith(a)))
+            return edits(a, b) <= (2 if len(a) >= 8 else 1)
+        return any(close(n, w) for n in ns for w in pool)
 
     left_out, ask = set(), []
     i = 0
@@ -1292,10 +1369,83 @@ def strays(notes, milestones, oct_lines):
             if k in left_out:
                 continue
             ns = greek_of(notes[k][1])
-            if ns and not near_line(ns, key):
+            # A CONJECTURE PROPOSES WORDS THE TEXT HAS NOT, by its nature:
+            # `an ὑπηρεσίαν? Campbell' is never a stray.
+            text_k = clean("".join(t for t, _ in notes[k][1]))
+            if re.search(r"\ban\b[^:]*\?|\bfort\.|\bconi\.|\bsusp\.",
+                         text_k):
+                continue
+            if ns and not near_line(ns, key, pages=True):
                 ask.append(k)
         i = j
     return left_out, ask
+
+
+def split_entries(text):
+    """TEXT, one note as the page gives it, as the entries it holds.
+
+    OSEO RUNS SOME NOTES TOGETHER: `d 9 τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν
+    βT' is a variant-only note on W's word order and a note on διαφυὴν.
+    Read as one, its `lemma' matched neither text.  An entry has one run of
+    Greek before its witnesses; so where, before the first `:' or `]', a new
+    run of Greek follows sigla DIRECTLY, a new entry begins.  Greek in parentheses --
+    `(-ποιηκὸν β)' -- belongs to the entry it is in.  The reference stays
+    with the first entry; the rest follow it as continuations do."""
+    m = REF.match(text)
+    ref_ = m.group(0) if m else ""
+    body = unglue(text[len(ref_):])
+    head = re.split(r":(?![^()]*\))|\]", body, maxsplit=1)[0]
+    seen_greek = sigla_after = False
+    depth = 0
+    for tok in re.finditer(r"\S+", head):
+        word = tok.group(0)
+        if depth == 0 and not word.startswith("("):
+            greek = bool(re.search("[%s]" % GREEK, word)) and \
+                not is_sigla(word)
+            if greek and seen_greek and sigla_after:
+                first = (ref_ + body[:tok.start()]).strip()
+                return [first] + split_entries(body[tok.start():].strip())
+            if greek:
+                seen_greek = True
+                sigla_after = False
+            elif seen_greek and is_sigla(word):
+                sigla_after = True
+            else:
+                # LATIN BETWEEN keeps it one entry: `ἂν om. W, qui mox
+                # κατανοήσομεν scripsit' is a sentence about W, and `sed'
+                # goes on about the same reading.  Only Greek straight
+                # after the sigla begins another.
+                sigla_after = False
+        depth += word.count("(") - word.count(")")
+        depth = max(depth, 0)
+    return [text]
+
+
+def split_sigla(token, known):
+    """TOKEN, a run of sigla, as the page's own sigla: `βT' is β and T,
+    `Wsv' is W with its `sv'.  Longest first; where the run cannot be made
+    of KNOWN ones, it is left whole."""
+    out, rest = [], token
+    names = sorted(known, key=len, reverse=True)
+    while rest:
+        for name in names:
+            if name and rest.startswith(name):
+                out.append(name)
+                rest = rest[len(name):]
+                break
+        else:
+            # what follows a siglum and is not one -- `sv', `mg', a digit --
+            # belongs to it
+            if out and re.fullmatch(r"[a-z0-9]+", rest):
+                return out
+            return [token]
+    return out
+
+
+def pieces_of(text):
+    """TEXT as pieces, (TEXT, IN-ABBR), its sigla marked as the page marks
+    them -- for an entry made by splitting, or a note given its lemma."""
+    return [(tok + " ", is_sigla(tok)) for tok in unglue(text).split()]
 
 
 def variant_only(note):
@@ -1565,6 +1715,17 @@ def main(argv=None):
                  % args.page)
 
     GREEK_SIGLA.update(k for k in p.sigla if re.match("[%s]" % GREEK, k))
+    # NOTES RUN TOGETHER SPLIT, before anything reads them: each entry is
+    # placed, read and rewritten on its own, under the same milestone.
+    expanded = []
+    for mid, pieces in p.notes:
+        text = re.sub(r"\s+", " ", clean("".join(t for t, _ in pieces)).strip())
+        parts = split_entries(text)
+        if len(parts) == 1:
+            expanded.append((mid, pieces))
+        else:
+            expanded.extend((mid, pieces_of(part)) for part in parts)
+    p.notes = expanded
     editors = p.editors or "the OCT"
     oct_name = args.short or surname_short(editors) or "OCT"
     tlg_name = args.tlg_editor
@@ -1679,8 +1840,13 @@ def main(argv=None):
                 "cite": cite(oct_key), "note": note,
                 "why": "repeated" if number in left_out else "reader"})
             continue
-        used = sorted({clean(t).strip() for t, ab in pieces
-                       if ab and clean(t).strip()})
+        # THE SIGLA WITHOUT THEIR PUNCTUATION: an entry made by splitting
+        # marks `W:' as a siglum, and its meaning is filed under `W'.
+        used = sorted({part
+                       for t, ab in pieces
+                       if ab and clean(t).strip().strip(".,;:()")
+                       for part in split_sigla(clean(t).strip().strip(".,;:()"),
+                                               p.sigla)})
         first, end, _model = lemma(pieces)
         occurrence = lemma_occurrence(pieces)
         key, to_key, ok, smart = oct_key, None, False, None
@@ -1700,7 +1866,7 @@ def main(argv=None):
             # THE TLG'S READING UNDER THE LEMMA, for a lemma found and not a
             # range: a range is a testimonium or a transposition, not a
             # reading, and is left as printed.
-            if ok and not end:
+            if ok and not end and not getattr(aligned, "partial", False):
                 oct_text = [aligned.a[x][1] for x in range(i, i + len(first))]
                 spans = aligned.tlg_spans(i, i + len(first))
                 # THE SPAN THE NOTE RECOGNISES.  An edge insertion taken in
@@ -1735,7 +1901,10 @@ def main(argv=None):
         # what the TLG prints there, a `]', and the note as printed -- the
         # user's form.  Filed at the line where that stretch begins, and no
         # longer shown as unplaced.
-        if aligned and not ok and not end and key is not None:
+        # ALSO WHERE ONLY ITS FIRST WORD WAS FOUND, which is what a variant-
+        # only note looks like: `τινὰ ἐν αὐτῇ W' meets the text's τινα.
+        if aligned and (not ok or getattr(aligned, "partial", False)) and \
+                not end and key is not None:
             reading_words = variant_only(note)
             if reading_words:
                 span = aligned.find_variant(

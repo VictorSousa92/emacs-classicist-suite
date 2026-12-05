@@ -319,6 +319,18 @@ class Strays(unittest.TestCase):
         left_out, ask = self.strays_of(["d 6 γιγνόμενον βTW", "d 6 transp. Praechter"])
         self.assertEqual((left_out, ask), (set(), []))
 
+    def test_a_note_filed_a_page_late_is_no_stray(self):
+        # μεθιῶμεν of 282c7 filed under 283c7: misfiled, not another work's
+        lines = [((282, "c", 7), "περὶ τὰς διατριβὰς μεθιῶμεν"),
+                 ((283, "c", 7), "Οὐκοῦν χρή.")]
+        notes = [("m", [("c 7 μεθιῶμεν Hermann: μετίωμεν βTW", False)])]
+        left_out, ask = oa.strays(notes, {"m": "0283c0007-"}, lines)
+        self.assertEqual((left_out, ask), (set(), []))
+
+    def test_a_conjecture_is_no_stray(self):
+        _, ask = self.strays_of(["d 6 an ὑπηρεσίαν? Campbell"])
+        self.assertEqual(ask, [])
+
     def test_a_lone_stray_is_asked_about(self):
         _, ask = self.strays_of(["d 6 θαυμαστοποιικὸν βTW: vide ad 224 a 4"])
         self.assertEqual(ask, [0])
@@ -339,11 +351,51 @@ class Variants(unittest.TestCase):
         span = al.find_variant(tlg[0][0], [oa.norm(w) for w in reading])
         return span and " ".join(w for w, _, _ in al.b[span[0]:span[1]])
 
+    def test_found_a_page_late_and_elided(self):
+        al = oa.Aligned([((282, "c", 7), "περὶ τὰς διατριβὰς μεθιῶμεν"),
+                         ((297, "c", 1), "τὰς δʼ")], [])
+        # filed under 283c7, found on 282c7
+        self.assertIsNotNone(al.find((283, "c", 7), [oa.norm("μεθιῶμεν")]))
+        # δὲ, the text's δʼ
+        self.assertIsNotNone(al.find((297, "c", 1), [oa.norm("δὲ")]))
+
+    def test_a_long_lemma_by_its_first_word(self):
+        # 311c3: the OCT brackets out the rest
+        al = oa.Aligned([((311, "c", 3), "ἄριστον ἀποτελέσασα, τούς τʼ")], [])
+        i = al.find((311, "c", 3), [oa.norm(w) for w in
+                                    "ἀποτελέσασα ὥστε εἶναι κοινόν".split()])
+        self.assertIsNotNone(i)
+        self.assertTrue(al.partial)
+
     def test_a_word_glued_to_its_sigla(self):
         # `τότ'TW' is the lemma τότ' and the sigla TW, without a space
         self.assertEqual(oa.reading("τότ'TW")[0], [oa.norm("τότ'")])
         self.assertFalse(oa.lost_lemma("τότ'TW: τοῦτ'β"))
         self.assertTrue(oa.lost_lemma("βTW: εἶναι Ast"))
+
+    def test_a_siglum_the_page_did_not_mark(self):
+        # 259e5: the β is bare text, not an abbreviation
+        oa.GREEK_SIGLA.update({"β"})
+        pieces = [("e 5 γνούσῃ\u200e ", False), ("β\u200e,", False),
+                  (" corr. vel ", False), ("T", True)]
+        self.assertEqual(oa.lemma(pieces)[0], [oa.norm("γνούσῃ")])
+
+    def test_sigla_are_not_unglued(self):
+        # βT is two sigla; τότ'TW a lemma and its sigla
+        oa.GREEK_SIGLA.update({"β"})
+        self.assertEqual(oa.unglue("διαφυγὴν βT"), "διαφυγὴν βT")
+        self.assertEqual(oa.unglue("τότ'TW"), "τότ' TW")
+
+    def test_two_notes_run_together(self):
+        oa.GREEK_SIGLA.update({"β"})
+        self.assertEqual(
+            oa.split_entries("d 9 τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν βT"),
+            ["d 9 τινὰ ἐν αὐτῇ W", "διαφυὴν W: διαφυγὴν βT"])
+        # Latin between the sigla and the Greek: one entry
+        for one in ["d 10 ἂν om. W, qui mox κατανοήσομεν scripsit",
+                    "συναιτίας β TW Π2, sed συναιτίους Π2sv",
+                    "θαυμαστοποιικὸν βTW (-ποιηκὸν β): vide ad 224 a 4"]:
+            self.assertEqual(oa.split_entries(one), [one])
 
     def test_a_transposition(self):
         self.assertEqual(self.find([((269, "a", 8), "πολλῶν ἀκηκόαμεν.")],
@@ -696,6 +748,16 @@ class Whole(unittest.TestCase):
             [("263.d.5", "εἴ τι ἄλλο ὃ τις φαίνεται")])
         self.assertIn("ἄλλο ὅ βTW Burnet: ἄλλο Heindorf", store)
         self.assertNotIn(":covered nil", store)
+
+    def test_two_notes_run_together_read_each_on_its_own(self):
+        store = self.store_for(
+            [("0259d0009-", "ἐν αὐτῇ τινα διαφυὴν")],
+            [("0259d0009-", "d 9 τινὰ ἐν αὐτῇ %s διαφυὴν %s: διαφυγὴν %s%s"
+              % (W, W, AB, T))],
+            [("259.d.9", "ἐν αὐτῇ τινα διαφυὴν")])
+        self.assertIn('"ἐν αὐτῇ τινα] τινὰ ἐν αὐτῇ W"', store)
+        self.assertIn(':note "διαφυὴν W: διαφυγὴν βT"', store)
+        self.assertNotIn(":lemma-found missing", store)
 
     def test_a_lone_short_word_is_still_a_departure(self):
         # καί is in notes everywhere: a note with one does not cover it

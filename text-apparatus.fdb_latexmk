@@ -1,0 +1,17 @@
+# Fdb version 4
+["xdvipdfmx"] 0 "text-apparatus.xdv" "text-apparatus.pdf" "text-apparatus" 0 -1
+  "text-apparatus.xdv" 0 -1 0 "xelatex"
+  (generated)
+  "text-apparatus.pdf"
+  (rewritten before read)
+["xelatex"] 1796506163.75457 "text-apparatus.tex" "text-apparatus.xdv" "text-apparatus" 1796506282.20426 2
+  "/opt/texlive/2026/texmf-dist/web2c/texmf.cnf" 1779209895 43630 e9fa012910491fe5ae08a72c3c2997a7 ""
+  "/opt/texlive/2026/texmf-var/web2c/xetex/xelatex.fmt" 1779209895 5958210 e10c2698e5b4b34ae78bbdbffaa4c69a ""
+  "/opt/texlive/2026/texmf.cnf" 1779209895 585 d90dcc7e4cbb41f80da762fdc25fd0ea ""
+  "text-apparatus.aux" 1796506155.75421 32 3985256e7290058c681f74d7a3565a19 "xelatex"
+  "text-apparatus.tex" 1796506163.69587 0 d41d8cd98f00b204e9800998ecf8427e ""
+  (generated)
+  "text-apparatus.aux"
+  "text-apparatus.log"
+  "text-apparatus.xdv"
+  (rewritten before read)
