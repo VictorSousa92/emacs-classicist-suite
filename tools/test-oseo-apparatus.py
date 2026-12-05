@@ -94,6 +94,19 @@ class Texts(unittest.TestCase):
         self.assertEqual(lines[0][1], "τῆς Θεαιτήτου γνωρίσεως,")
         self.assertEqual(lines[1][1], "ἅμα καὶ")
 
+    def test_the_octs_hyphen_behind_an_invisible_mark(self):
+        # the page writes `ἀκη-' then a left-to-right mark and a space: the
+        # hyphen was not at the end of the line, and 411 words were two
+        lines = oa.join_hyphens([((263, "b", 3), "ὡρισμένον ἀκη-\u200e "),
+                                 ((263, "b", 4), "κοέναι\u200e.")])
+        self.assertEqual(lines[0][1], "ὡρισμένον ἀκηκοέναι.")
+        self.assertEqual(lines[1][1], "")
+
+    def test_a_dash_is_not_a_hyphen(self):
+        lines = oa.join_hyphens([((263, "b", 3), "ἀλλὰ —"),
+                                 ((263, "b", 4), "τί δέ;")])
+        self.assertEqual(lines[1][1], "τί δέ;")
+
     def test_a_neighbour_named_with_its_occurrence(self):
         al = oa.Aligned([((257, "a", 1), "καὶ σὺ καὶ ἐγώ")], [])
         self.assertEqual(al.word_on_line(2, (257, "a", 1)), "καὶ2")
@@ -133,6 +146,38 @@ class Typos(unittest.TestCase):
         # unattested, but where the TLG agrees nothing is asked
         self.assertEqual(self.candidates("ἀλλὰ ἀκρογωνιαῖον",
                                          "ἀλλὰ ἀκρογωνιαῖον"), [])
+
+    def test_confusions_learnt_from_the_answers(self):
+        answers = [{"cite": "278c.8", "printed": "ψνχὴ", "as": "ψυχὴ"},
+                   {"cite": "258a.7", "printed": "ἀκούζις", "as": "ἀκούεις"},
+                   {"cite": "263d.1", "printed": "πονομάζειν",
+                    "as": "ἐπονομάζειν"},        # a letter lost: no pair
+                   {"cite": "300a.1", "printed": "λόγος", "as": None}]
+        self.assertEqual(oa.confusions(answers), {("ν", "υ"), ("ζ", "ε")})
+
+    def test_a_typo_that_made_a_real_word(self):
+        # both attested, which the forms cannot judge: asked, because the
+        # OCT's word is Burnet's with a letter this text confuses
+        # both declared attested here, as a real-word typo would be
+        forms = {oa.norm(w) for w in ["ἀλλὰ", "ἄνεν", "ἄνευ"]}
+        al = oa.Aligned([((257, "c", 8), "ἀλλὰ ἄνεν")],
+                        [((257, "c", 7), "ἀλλὰ ἄνευ")])
+        self.assertEqual(oa.typo_candidates(al, forms, {}), [])
+        found = oa.typo_candidates(al, forms, {}, {("ν", "υ")})
+        self.assertEqual([c["printed"] for c in found], ["ἄνεν"])
+        self.assertEqual(found[0]["why"], "attested")
+
+    def test_a_correction_does_not_bring_punctuation(self):
+        # two answers came with Burnet's raised dot, U+0387
+        lines = oa.apply_corrections(
+            [((303, "d", 10), "οἱ δημιονργοί\u0387 ἔπειτα")],
+            [{"cite": "303d.10", "printed": "δημιονργοί",
+              "as": "δημιουργοί\u0387"}])
+        self.assertEqual(lines[0][1], "οἱ δημιουργοί\u0387 ἔπειτα")
+
+    def test_the_raised_dot_is_not_a_letter(self):
+        self.assertEqual([w for w, _ in oa.words("δημιουργοί\u0387 ἔπειτα")],
+                         ["δημιουργοί", "ἔπειτα"])
 
     def test_corrections_made_and_kept(self):
         lines = oa.apply_corrections(

@@ -47,7 +47,11 @@ import sys
 import unicodedata
 
 LINE_MS = re.compile(r"^(\d{4})([a-e])(\d{4})-$")
-GREEK = r"\u0370-\u03ff\u1f00-\u1fff"
+# THE GREEK LETTERS, and not the punctuation that Unicode files among them:
+# U+0387 the raised dot and U+037E the question mark.  Taken for letters,
+# `δημιουργοί·' was a word, and a correction suggested from it put Burnet's
+# punctuation into the OCT.
+GREEK = r"\u0370-\u037d\u037f-\u0386\u0388-\u03ff\u1f00-\u1fff"
 GREEK_WORD = re.compile(r"[%s\u0300-\u036f'’ʼ]+" % GREEK)
 STRIP = "\u200e\u200f"
 
@@ -330,11 +334,15 @@ def lemma_occurrence(pieces):
 def join_hyphens(lines):
     """LINES, (KEY, TEXT), with a word broken across a line end made whole.
 
-    THE TLG HYPHENATES: `γνωρί-' ends 257a1 and `σεως' begins 257a2.  Read
-    as they stand they are two words the OCT does not have, and a departure
-    of nothing.  The word is kept on the line where it begins, which is where
-    an apparatus cites it."""
-    out = [[k, t] for k, t in lines]
+    BOTH TEXTS HYPHENATE: the TLG's `γνωρί-' ends 257a1 and `σεως' begins
+    257a2, and the OCT's `ἀκη-' ends 263b3.  Read as they stand they are two
+    words neither edition prints, and a departure of nothing.  The word is
+    kept on the line where it begins, which is where an apparatus cites it.
+
+    CLEANED FIRST: the OCT follows its hyphen with an invisible left-to-right
+    mark and a space, and the hyphen, looked for at the end of the line, was
+    not at the end."""
+    out = [[k, clean(t)] for k, t in lines]
     for i in range(len(out) - 1):
         text = out[i][1].rstrip()
         if re.search(r"[%s\u0300-\u036f][-‐]$" % GREEK, text):
@@ -400,7 +408,36 @@ def load_forms(path):
     return forms
 
 
-def typo_candidates(aligned, forms, lemmata):
+def confusions(corrections):
+    """The letters this text confuses, learnt from the reader's answers.
+
+    A set of (PRINTED, MEANT) pairs, one for each single-letter substitution
+    in a correction the reader accepted: `ψνχὴ' for `ψυχὴ' gives (ν, υ).  The
+    Statesman's 67 were almost all of a handful -- ν for υ forty-one times,
+    ζ for ε, ζ for ξ, φ for ψ, π for ρ, β for ε: a text converted from a font
+    whose letters were mapped wrongly."""
+    out = set()
+    for c in corrections:
+        if not c.get("as"):
+            continue
+        a, b = norm(c["printed"]), norm(c["as"])
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                None, a, b).get_opcodes():
+            if tag == "replace" and i2 - i1 == 1 and j2 - j1 == 1:
+                out.add((a[i1], b[j1]))
+    return out
+
+
+def one_confusion(printed, meant, pairs):
+    """Whether PRINTED is MEANT with one of PAIRS' letters for another, and
+    nothing else different.  Both normalised."""
+    if len(printed) != len(meant):
+        return False
+    diff = [(x, y) for x, y in zip(printed, meant) if x != y]
+    return len(diff) == 1 and diff[0] in pairs
+
+
+def typo_candidates(aligned, forms, lemmata, pairs=frozenset()):
     """The OCT words that look like typos, each a dict for the reader.
 
     LEMMATA maps an OCT line's key to the lemma words its notes print, as
@@ -425,9 +462,14 @@ def typo_candidates(aligned, forms, lemmata):
                              None, n, o_n).ratio() >= 0.8]
             unattested = (forms is not None and not attested(o_n)) or (
                 forms is None and lemma_fit)
-            if not unattested:
+            # A TYPO THAT MADE A REAL WORD, which the forms cannot see: asked
+            # about where the OCT's word is the TLG's with exactly one of the
+            # letters this text is known to confuse.
+            confused = one_confusion(o_n, t_n, pairs)
+            if not (unattested or confused):
                 continue
-            if forms is not None and not (attested(t_n) or lemma_fit):
+            if forms is not None and not (attested(t_n) or lemma_fit) \
+                    and not confused:
                 continue
             if difflib.SequenceMatcher(None, o_n, t_n).ratio() < 0.75 and \
                     not lemma_fit:
@@ -438,7 +480,9 @@ def typo_candidates(aligned, forms, lemmata):
                 suggest = suggest[:1].upper() + suggest[1:]
             out.append({"cite": cite(key), "printed": o_orig,
                         "tlg": t_orig, "suggest": suggest,
-                        "lemma": lemma_fit[0] if lemma_fit else None})
+                        "lemma": lemma_fit[0] if lemma_fit else None,
+                        "why": "attested" if not unattested else
+                               "unattested"})
     return out
 
 
@@ -448,7 +492,17 @@ def apply_corrections(oct_lines, corrections):
     fix = {}
     for c in corrections:
         if c.get("as"):
-            fix.setdefault(c["cite"], []).append((c["printed"], c["as"]))
+            as_ = c["as"]
+            # PUNCTUATION THE PRINTED WORD LACKED is not a correction of it:
+            # two answers given before the raised dot stopped being a letter
+            # came with Burnet's attached.
+            # ESCAPES, NOT GLYPHS: the Greek raised dot U+0387 and the Latin
+            # middle dot U+00B7 look alike, and written as a glyph the test
+            # was for the one the answers did not contain.
+            while as_ and as_[-1] in "\u0387\u00b7\u037e;.,:" and \
+                    not c["printed"].endswith(as_[-1]):
+                as_ = as_[:-1]
+            fix.setdefault(c["cite"], []).append((c["printed"], as_))
     out = []
     for key, text in oct_lines:
         for printed, as_ in fix.get(cite(key), []):
@@ -1147,7 +1201,9 @@ def main(argv=None):
     if args.corrections and os.path.exists(args.corrections):
         with open(args.corrections, encoding="utf-8") as f:
             corrections = json.load(f) or []
-    oct_lines = apply_corrections(oct_lines, corrections)
+    # THE OCT'S BROKEN WORDS JOINED before the corrections, which name the
+    # word whole, on the line where it begins.
+    oct_lines = apply_corrections(join_hyphens(oct_lines), corrections)
     aligned = None
     if args.tlg:
         tlg = join_hyphens(read_tlg(args.tlg))
@@ -1165,7 +1221,8 @@ def main(argv=None):
             key = key_of(p.milestones[mid])
             lemmata.setdefault(key, []).extend(lemma_words(pieces))
         answered = {(c["cite"], c["printed"]) for c in corrections}
-        out = [c for c in typo_candidates(aligned, forms, lemmata)
+        out = [c for c in typo_candidates(aligned, forms, lemmata,
+                                          confusions(corrections))
                if (c["cite"], c["printed"]) not in answered]
         json.dump(out, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")

@@ -985,9 +985,15 @@ asking: neither is recorded, and the next import asks again."
         (let* ((printed (plist-get c :printed))
                (suggest (plist-get c :suggest))
                (char (read-char-choice
-                      (format "%s (%d of %d): the OCT prints %s; Burnet %s%s.
+                      (format "%s (%d of %d): the OCT prints %s%s; Burnet %s%s.
 Correct to %s?  y yes  n keep as printed  e edit  s skip  q stop asking "
                               (plist-get c :cite) n total printed
+                              ;; A REAL WORD is asked about for a letter
+                              ;; this text is known to confuse, and says so.
+                              (if (equal (plist-get c :why) "attested")
+                                  ", a word, but with a letter this text \
+confuses"
+                                "")
                               (plist-get c :tlg)
                               (if (plist-get c :lemma)
                                   (format "; its note %s" (plist-get c :lemma))
