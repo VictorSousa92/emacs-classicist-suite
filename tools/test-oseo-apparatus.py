@@ -118,6 +118,17 @@ class Texts(unittest.TestCase):
                          [(268, "e", 5), (268, "e", 4), (268, "e", 6),
                           (269, "a", 1)])
 
+    def test_a_level_more_on_most_lines(self):
+        # the extra level ran from 266 to the end: most lines had four, and
+        # cut to the majority's length nothing was cut.  The OCT's three.
+        rows = [((265, "d", 10), "a")] + [
+            ((127, 266 + k, "a", 1), "b") for k in range(5)]
+        out, cut = oa.trim_levels(rows, 3)
+        self.assertEqual(cut, 5)
+        self.assertTrue(all(len(k) == 3 for k, _ in out))
+        # and the majority alone would have cut nothing, which was the fault
+        self.assertEqual(oa.trim_levels(rows)[1], 0)
+
     def test_a_neighbour_named_with_its_occurrence(self):
         al = oa.Aligned([((257, "a", 1), "καὶ σὺ καὶ ἐγώ")], [])
         self.assertEqual(al.word_on_line(2, (257, "a", 1)), "καὶ2")
@@ -275,6 +286,84 @@ class Typos(unittest.TestCase):
             [((257, "c", 8), "ἀλλὰ Διαναπαύσωμζν αὐτόν")],
             [{"cite": "257c.8", "printed": "Διαναπαύσωμζν", "as": None}])
         self.assertEqual(kept[0][1], "ἀλλὰ Διαναπαύσωμζν αὐτόν")
+
+
+class Strays(unittest.TestCase):
+    """Another work's notes, filed under a Stephanus reference both share."""
+
+    LINES = [((265, "d", 5), "ἀλλὰ τί δή"),
+             ((265, "d", 6), "Ταύτην τοίνυν καταθραύσαντες τὸ γιγνόμενον"),
+             ((265, "d", 7), "αὐτῷ πειρώμεθα ἀποδοῦναι")]
+
+    def strays_of(self, texts):
+        # NOT `run', which is unittest's own method for running a test
+        notes = [("m", [(x, False)]) for x in texts]
+        return oa.strays(notes, {"m": "0265d0006-"}, self.LINES)
+
+    def test_the_sophists_set_under_a_repeated_reference(self):
+        left_out, ask = self.strays_of([
+            "d 6 (ἂν) add. Burnet",
+            "δοξαζόντων βTW Stob.: δοξασόντων Baumann",
+            "d 6 γιγνόμενον par. 1811 sv: κινούμενον βTW"])
+        self.assertEqual(left_out, {0, 1})
+        self.assertEqual(ask, [])
+
+    def test_testimonia_under_a_repeated_reference_kept(self):
+        # the testimonia repeat references too; their words decide
+        left_out, _ = self.strays_of([
+            "d 6 γιγνόμενον par. 1811 sv: κινούμενον βTW",
+            "265 d 6 Ταύτην–d 7 ἀποδοῦναι Procl."])
+        self.assertEqual(left_out, set())
+
+    def test_no_greek_is_not_judged(self):
+        left_out, ask = self.strays_of(["d 6 γιγνόμενον βTW", "d 6 transp. Praechter"])
+        self.assertEqual((left_out, ask), (set(), []))
+
+    def test_a_lone_stray_is_asked_about(self):
+        _, ask = self.strays_of(["d 6 θαυμαστοποιικὸν βTW: vide ad 224 a 4"])
+        self.assertEqual(ask, [0])
+
+
+class Variants(unittest.TestCase):
+    """A note that prints only a reading and its witness."""
+
+    def test_what_a_variant_only_note_is(self):
+        self.assertEqual(oa.variant_only("ἀκηκόαμεν πολλῶν W"),
+                         ["ἀκηκόαμεν", "πολλῶν"])
+        self.assertIsNone(oa.variant_only("δὴ T: δὲ βW"))
+        self.assertIsNone(oa.variant_only("ἔτι om. T"))
+        self.assertIsNone(oa.variant_only("lacunam susp. Schleiermacher"))
+
+    def find(self, tlg, reading):
+        al = oa.Aligned([], tlg)
+        span = al.find_variant(tlg[0][0], [oa.norm(w) for w in reading])
+        return span and " ".join(w for w, _, _ in al.b[span[0]:span[1]])
+
+    def test_a_word_glued_to_its_sigla(self):
+        # `τότ'TW' is the lemma τότ' and the sigla TW, without a space
+        self.assertEqual(oa.reading("τότ'TW")[0], [oa.norm("τότ'")])
+        self.assertFalse(oa.lost_lemma("τότ'TW: τοῦτ'β"))
+        self.assertTrue(oa.lost_lemma("βTW: εἶναι Ast"))
+
+    def test_a_transposition(self):
+        self.assertEqual(self.find([((269, "a", 8), "πολλῶν ἀκηκόαμεν.")],
+                                   ["ἀκηκόαμεν", "πολλῶν"]),
+                         "πολλῶν ἀκηκόαμεν")
+
+    def test_a_word_left_out(self):
+        self.assertEqual(self.find([((278, "e", 4), "Οὐκοῦν ταῦτα εἰ ταύτῃ "
+                                    "πέφυκεν")], ["ταῦτα", "ταύτῃ"]),
+                         "ταῦτα εἰ ταύτῃ")
+
+    def test_both_words_of_a_short_reading(self):
+        # δίχα ἡμᾶς found ἔοικεν ἡμᾶς on one shared word
+        tlg = [((265, "e", 10), "ὡς ἔοικεν,"),
+               ((265, "e", 11), "ἡμᾶς δίχα διαστέλλειν.")]
+        al = oa.Aligned([], tlg)
+        span = al.find_variant((265, "e", 10), [oa.norm("δίχα"),
+                                                oa.norm("ἡμᾶς")])
+        self.assertEqual(" ".join(w for w, _, _ in al.b[span[0]:span[1]]),
+                         "ἡμᾶς δίχα")
 
 
 class Lemma(unittest.TestCase):
@@ -469,6 +558,50 @@ class Whole(unittest.TestCase):
         with open(out, encoding="utf-8") as f:
             store = f.read()
         self.assertNotIn("διαναπαύσωμζν", store.split(":departures")[1])
+
+    def test_every_tlg_line_with_a_level_more(self):
+        # what Diogenes sent from 266 to the end, here on every line
+        store = self.run_tool([
+            ("127.257.c.8", "ἀλλὰ ἀναπαύσομεν"),
+            ("127.257.c.9", "αὐτόν καὶ τὸν νέον Σωκράτη"),
+            ("127.257.d.1", "λέγομεν"),
+            ("127.257.d.2", "οὐκ ἔστιν οὐδαμοῦ"),
+        ])
+        self.assertNotIn('"127.', store)
+        self.assertIn(':cite "257c.8"', store)
+
+    def test_a_lost_lemma_given_by_the_reader(self):
+        # the page prints `e 10 βTW: εἶναι Ast'; the print has δεῖν
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        corr, out = os.path.join(d, "c.json"), os.path.join(d, "s.eld")
+        lines = [("0283e0010-", "ἀλλὰ δεῖν ποιεῖν")]
+        notes = [("0283e0010-", "e 10 %s%s%s: εἶναι‎ Ast" % (AB, T, W))]
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, notes))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("283.e.10\tἀλλὰ δεῖν ποιεῖν\n")
+        import contextlib, io, json
+        args = [html, "--corpus", "tlg", "--author", "0059", "--work", "008",
+                "--tlg", tsv, "--tlg-editor", "Burnet", "--corrections", corr]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main(args + ["--out", out, "--list-typos"])
+        asked = json.loads(buf.getvalue())
+        self.assertEqual([c["kind"] for c in asked], ["lemma"])
+        with open(corr, "w", encoding="utf-8") as f:
+            json.dump([{"cite": "283e.10", "note": asked[0]["note"],
+                        "lemma": "δεῖν"}], f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main(args + ["--out", out, "--list-typos"])
+        self.assertEqual(json.loads(buf.getvalue()), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main(args + ["--out", out])
+        with open(out, encoding="utf-8") as f:
+            store = f.read()
+        self.assertIn(':note "δεῖν βTW: εἶναι Ast"', store)
+        self.assertIn(":lemma-found t", store)
 
     def test_a_departure_with_no_note(self):
         store = self.run_tool([

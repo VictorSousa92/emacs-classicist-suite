@@ -354,20 +354,26 @@ def join_hyphens(lines):
     return [(k, t) for k, t in out]
 
 
-def trim_levels(rows):
-    """ROWS, (KEY, TEXT), with every key cut back to the usual length.
+def trim_levels(rows, usual=None):
+    """ROWS, (KEY, TEXT), with every key cut back to USUAL levels.
 
     DIOGENES SOMETIMES SENDS A LEVEL MORE: the Statesman from 266 on came as
     `127.268.e.6', four levels where the work has three.  Filed under such a
     key a note matched no line of the browser, and the bar was empty from
-    there to the end.  The usual length is the one most lines have; a longer
-    key keeps its last that many.  Returns (ROWS, HOW MANY WERE CUT)."""
-    lengths = {}
-    for key, _ in rows:
-        lengths[len(key)] = lengths.get(len(key), 0) + 1
-    if not lengths:
-        return rows, 0
-    usual = max(lengths, key=lambda n: lengths[n])
+    there to the end.  A longer key keeps its last USUAL levels.
+
+    USUAL IS THE OCT'S, given by the caller: the milestones always give page,
+    section and line.  Not the length most TLG lines have, which this first
+    used -- the extra level ran from 266 to the end, most of the dialogue, so
+    most lines had four and nothing was cut.  The majority is the fallback
+    where no length is given.  Returns (ROWS, HOW MANY WERE CUT)."""
+    if usual is None:
+        lengths = {}
+        for key, _ in rows:
+            lengths[len(key)] = lengths.get(len(key), 0) + 1
+        if not lengths:
+            return rows, 0
+        usual = max(lengths, key=lambda n: lengths[n])
     out, cut = [], 0
     for key, text in rows:
         if len(key) > usual:
@@ -661,8 +667,12 @@ class Aligned:
             for w, n in words(text):
                 self.a_by_line.setdefault(key, []).append(len(self.a))
                 self.a.append((w, n, key))
+        self.b_by_line, self.b_order = {}, []
         for key, text in tlg_lines:
+            if key not in self.b_by_line:
+                self.b_order.append(key)
             for w, n in words(text):
+                self.b_by_line.setdefault(key, []).append(len(self.b))
                 self.b.append((w, n, key))
         sm = difflib.SequenceMatcher(None, [x[1] for x in self.a],
                                      [x[1] for x in self.b], autojunk=False)
@@ -746,6 +756,57 @@ class Aligned:
         if j is None or j >= len(self.b):
             return None, False, None
         return self.b[j][2], found, i
+
+    def find_variant(self, tlg_key, reading, lines=1):
+        """The TLG words a variant-only note is about, as (J1, J2), or None.
+
+        A NOTE THAT PRINTS ONLY A READING AND ITS WITNESS -- `ἀκηκόαμεν
+        πολλῶν W' -- gives no lemma because the reading is nearly the text:
+        the same words in another order, or one word more or fewer.  So the
+        TLG's words on TLG_KEY's line and LINES either side are searched for
+        the stretch most like READING, normalised: most words in common,
+        a word counting as common within two letters of one in READING; then
+        the length nearest READING's.  At least all but one of READING's
+        words must be there, and the stretch must not be READING itself --
+        the TLG printing the variant is no variant of it."""
+        if tlg_key not in self.b_by_line or not reading:
+            return None
+        k = self.b_order.index(tlg_key)
+        keys = self.b_order[max(0, k - lines):k + lines + 1]
+        idx = [j for key in keys for j in self.b_by_line.get(key, [])]
+        n = len(reading)
+
+        def common(span):
+            pool = list(reading)
+            hits = 0
+            for j in span:
+                w = self.b[j][1]
+                for m, r in enumerate(pool):
+                    if w == r or (len(r) > 3 and edits(w, r) <= 2):
+                        hits += 1
+                        del pool[m]
+                        break
+            return hits
+
+        best, best_score = None, None
+        for start in range(len(idx)):
+            for length in (n - 1, n, n + 1):
+                if length < 1 or start + length > len(idx):
+                    continue
+                span = idx[start:start + length]
+                if span != list(range(span[0], span[0] + length)):
+                    continue
+                hits = common(span)
+                # ALL BUT ONE of a long reading's words; ALL of a short one's.
+                # `δίχα ἡμᾶς' found `ἔοικεν ἡμᾶς' on one shared word.
+                if hits < (n if n <= 2 else n - 1):
+                    continue
+                if [self.b[j][1] for j in span] == list(reading):
+                    continue
+                score = (hits, -abs(length - n))
+                if best_score is None or score > best_score:
+                    best, best_score = (span[0], span[-1] + 1), score
+        return best
 
     def word_on_line(self, i, line):
         """OCT word I as a neighbour on LINE, with its occurrence on the line
@@ -1008,6 +1069,26 @@ def split_top(text, sep):
     return out
 
 
+def unglue(text):
+    """TEXT with a word split from sigla run onto it: `τότ'TW' is the
+    lemma `τότ'' and the sigla `TW', printed without a space."""
+    return re.sub(r"([’ʼ'%s\u0300-\u036f])([A-Z])" % GREEK, r"\1 \2", text)
+
+
+def lost_lemma(note):
+    """Whether NOTE, its reference off, has lost its lemma: it opens with
+    sigla and goes on to a variant -- `βTW: εἶναι Ast', where the printed
+    apparatus has `δεῖν βTW: εἶναι Ast'.  The page has no trace of the word;
+    only the reader can give it."""
+    tokens = unglue(note).split()
+    if not tokens or ":" not in note:
+        return False
+    first = clean(tokens[0])
+    starts = first[:1].isupper() and first[:1].isascii() or any(
+        first.startswith(g) for g in GREEK_SIGLA)
+    return starts and is_sigla(first)
+
+
 def reading(segment):
     """(WORDS, OM) of a segment: its leading Greek, normalised, and whether
     it is an omission.  `om. βT' is (None, True).
@@ -1016,7 +1097,7 @@ def reading(segment):
     Greek: `προσρηθήσεται βTW' is one word, and read with its sigla it was
     two, which nothing agreed with.  A digit after a word is its occurrence,
     `καὶ1'."""
-    seg = segment.strip()
+    seg = unglue(segment.strip())
     if seg.startswith("om."):
         return None, True
     out = []
@@ -1035,7 +1116,7 @@ def reading(segment):
 
 def reading_accented(segment):
     """A segment's leading Greek as `accented' writes it, or None."""
-    seg = segment.strip()
+    seg = unglue(segment.strip())
     if seg.startswith("om."):
         return None
     out = []
@@ -1080,6 +1161,99 @@ def shape(note):
             "," not in m.group(2):
         return "B", (m.group(1), m.group(2))
     return None, None
+
+
+def strays(notes, milestones, oct_lines):
+    """Which notes are another work's, and which might be.
+
+    NOTES are the page's, (MILESTONE, PIECES), in order.  Returns (LEFT_OUT,
+    ASK): note indices to leave out, and indices to put to the reader.
+
+    A REFERENCE PRINTED TWICE UNDER ONE LINE begins a second set of notes:
+    an apparatus names a line once.  OSEO filed the volume's notes by
+    Stephanus reference, and the Sophist and the Statesman share pages
+    257-268 -- so the Sophist's notes on `265 d 6' came under the
+    Statesman's 265d6, after its own `d 6'.  Under a repeated reference, a
+    set with Greek words NONE of which is near the line's is LEFT OUT.  The
+    testimonia repeat references too, which is why the words decide.
+
+    A NOTE ON ITS OWN WITH NO WORD NEAR its line is ASKED about: another
+    work's, like `θαυμαστοποιικὸν ... vide ad 224 a 4', or the Statesman's
+    own and defective, like a note that has lost its lemma.
+
+    NEAR: on the line or two either side, the same word or two letters from
+    it.  A note with no Greek is neither: it cannot be judged."""
+    order = [k for k, _ in oct_lines]
+    pos = {k: i for i, k in enumerate(order)}
+    line_words = {k: [n for _, n in words(t)] for k, t in oct_lines}
+
+    def greek_of(pieces):
+        return [n for t, in_abbr in pieces if not in_abbr
+                for _, n in words(t)]
+
+    def near_line(ns, key):
+        i = pos.get(key)
+        if i is None:
+            return True
+        pool = [w for k in order[max(0, i - 2):i + 3] for w in line_words[k]]
+        return any(n == w or (len(n) > 3 and edits(n, w) <= 2)
+                   for n in ns for w in pool)
+
+    left_out, ask = set(), []
+    i = 0
+    while i < len(notes):
+        mid = notes[i][0]
+        j = i
+        while j < len(notes) and notes[j][0] == mid:
+            j += 1
+        key = key_of(milestones[mid])
+        sets, seen = [], set()
+        for k in range(i, j):
+            text = clean("".join(t for t, _ in notes[k][1])).strip()
+            m = REF.match(text)
+            ref = (m.group(2), m.group(3)) if m else None
+            if not sets or (ref and ref in seen):
+                sets.append([])
+            if ref:
+                seen.add(ref)
+            sets[-1].append(k)
+        if len(sets) > 1:
+            for group in sets:
+                ns = [n for k in group for n in greek_of(notes[k][1])]
+                if ns and not near_line(ns, key):
+                    left_out.update(group)
+        for k in range(i, j):
+            if k in left_out:
+                continue
+            ns = greek_of(notes[k][1])
+            if ns and not near_line(ns, key):
+                ask.append(k)
+        i = j
+    return left_out, ask
+
+
+def variant_only(note):
+    """The reading of a note that prints only a reading and its witnesses,
+    as a list of its Greek words, or None for any other kind of note.
+
+    ONE SEGMENT: no `:' and no `]', which are a lemma's; and no `om.',
+    `add.', `secl.', `del.' or `transp.', which say what happened to a lemma
+    rather than give a reading."""
+    if ":" in note or "]" in note or re.search(
+            r"\b(om|add|secl|del|transp|post|ante)\.", note):
+        return None
+    out = []
+    for token in note.split():
+        if is_sigla(token):
+            break
+        word = re.fullmatch(r"([%s\u0300-\u036f'’ʼ]+)\d?[,.;]?" % GREEK,
+                            greekish(clean(token)))
+        if not word:
+            break
+        out.append(word.group(1))
+    if not out or len(out) == len(note.split()):
+        return None
+    return out
 
 
 def against(note, tlg_words, tlg_name, oct_name, oct_text=None,
@@ -1342,11 +1516,24 @@ def main(argv=None):
     aligned = None
     levels_cut = 0
     if args.tlg:
-        tlg, levels_cut = trim_levels(read_tlg(args.tlg))
+        oct_levels = max((len(k) for k, _ in oct_lines), default=None)
+        tlg, levels_cut = trim_levels(read_tlg(args.tlg), oct_levels)
         tlg = join_hyphens(tlg)
         if not any(words(t) for _, t in tlg[:50]):
             sys.exit("the TLG text has no Greek in it -- beta code?")
         aligned = Aligned(oct_lines, tlg)
+
+    left_out, ask = strays(p.notes, p.milestones, oct_lines)
+    # THE READER'S ANSWERS ABOUT STRAYS: {cite, note, exclude}.
+    excluded = {(c["cite"], c["note"]) for c in corrections
+                if c.get("note") and c.get("exclude")}
+    answered_strays = {(c["cite"], c["note"]) for c in corrections
+                       if c.get("note")}
+
+    def note_text(k):
+        t = re.sub(r"\s+", " ", clean("".join(x for x, _ in p.notes[k][1]))
+                   .strip())
+        return t
 
     if args.list_typos:
         if not aligned:
@@ -1357,10 +1544,22 @@ def main(argv=None):
         for mid, pieces in p.notes:
             key = key_of(p.milestones[mid])
             lemmata.setdefault(key, []).extend(lemma_words(pieces))
-        answered = {(c["cite"], c["printed"]) for c in corrections}
+        answered = {(c["cite"], c["printed"]) for c in corrections
+                    if c.get("printed")}
         out = [c for c in typo_candidates(aligned, forms, lemmata,
                                           confusions(corrections))
                if (c["cite"], c["printed"]) not in answered]
+        for k in ask:
+            c = cite(key_of(p.milestones[p.notes[k][0]]))
+            if (c, note_text(k)) not in answered_strays and \
+                    not lost_lemma(REF.sub("", note_text(k), count=1)):
+                out.append({"kind": "stray", "cite": c, "note": note_text(k)})
+        # A LOST LEMMA is asked for, not about: the reader types the word.
+        for k in range(len(p.notes)):
+            c = cite(key_of(p.milestones[p.notes[k][0]]))
+            if lost_lemma(REF.sub("", note_text(k), count=1)) and \
+                    (c, note_text(k)) not in answered_strays:
+                out.append({"kind": "lemma", "cite": c, "note": note_text(k)})
         json.dump(out, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return 0
@@ -1373,8 +1572,31 @@ def main(argv=None):
 
     entries, covered = [], set()
     found = moved = rewritten = 0
-    for (mid, pieces), note in zip(p.notes, texts):
+    left_out_record = []
+    # THE READER'S LEMMATA for notes the page lost them from: {cite, note,
+    # lemma}.  An empty lemma is an answer too -- leave the note as it is.
+    lemmata_given = {(c["cite"], c["note"]): c["lemma"] for c in corrections
+                     if c.get("note") and c.get("lemma")}
+    for number, ((mid, pieces), note) in enumerate(zip(p.notes, texts)):
         oct_key = key_of(p.milestones[mid])
+        given = lemmata_given.get((cite(oct_key), note_text(number)))
+        if given:
+            # THE NOTE WITH ITS LEMMA, and pieces that mark its sigla, so the
+            # lemma is read up to them as it is from the page.
+            sigla_pieces = [(t, ab) for t, ab in pieces if ab]
+            note = given.strip() + " " + note
+            pieces = [(given.strip() + " ", False)] + [
+                (t, ab) for t, ab in pieces
+                if not (not ab and REF.match(clean(t)))]
+            if not any(ab for _, ab in pieces):
+                pieces += sigla_pieces
+        # ANOTHER WORK'S NOTE, by the rule or by the reader's answer: kept in
+        # the store's record of what was left out, and nowhere else.
+        if number in left_out or (cite(oct_key), note_text(number)) in excluded:
+            left_out_record.append({
+                "cite": cite(oct_key), "note": note,
+                "why": "repeated" if number in left_out else "reader"})
+            continue
         used = sorted({clean(t).strip() for t, ab in pieces
                        if ab and clean(t).strip()})
         first, end, _model = lemma(pieces)
@@ -1426,8 +1648,21 @@ def main(argv=None):
         elif end:
             ep, es, el, ew = end
             to_key = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
-        if key != oct_key:
-            moved += 1
+        # A VARIANT-ONLY NOTE, its lemma not found because it gives none:
+        # what the TLG prints there, a `]', and the note as printed -- the
+        # user's form.  Filed at the line where that stretch begins, and no
+        # longer shown as unplaced.
+        if aligned and not ok and not end and key is not None:
+            reading_words = variant_only(note)
+            if reading_words:
+                span = aligned.find_variant(
+                    key, [norm(w) for w in reading_words])
+                if span:
+                    j1, j2 = span
+                    printed = " ".join(w for w, _, _ in aligned.b[j1:j2])
+                    smart = "%s] %s" % (printed, note)
+                    key, ok = aligned.b[j1][2], True
+                    rewritten += 1
         three = len(key) == 3 and isinstance(key[1], str)
         entries.append({
             "cite": cite(key),
@@ -1502,6 +1737,10 @@ def main(argv=None):
         "sigla": [Cons(k, v) for k, v in sorted(p.sigla.items())],
         "books": [{"book": None, "entries": entries}],
         "departures": departures or None,
+        # WHAT WAS LEFT OUT, and why: `repeated' for a set of notes under a
+        # repeated reference sharing no word with the line, `reader' for a
+        # note the reader said was not this work's.
+        "left-out": left_out_record or None,
     }
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(";; -*- coding: utf-8 -*-\n")
@@ -1516,6 +1755,10 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if left_out_record:
+        summary += ("; %d notes left out as another work's: %s"
+                    % (len(left_out_record),
+                       ", ".join(d["cite"] for d in left_out_record)))
     if aligned and levels_cut:
         summary += ("; %d TLG lines came with a level more than the work "
                     "has, and were cut back" % levels_cut)

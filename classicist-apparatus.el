@@ -975,13 +975,55 @@ apparatus may report a manuscript\\='s nonsense, and is not asked about.
 
 y corrects to the suggestion, e to a spelling typed, n keeps the word as
 printed -- each recorded, and not asked again.  s skips this one and q stops
-asking: neither is recorded, and the next import asks again."
+asking: neither is recorded, and the next import asks again.
+
+OR A NOTE THAT MAY BE ANOTHER WORK\\='S, with no word near its line: y
+leaves it out and n keeps it, both recorded.
+
+OR A NOTE WHOSE LEMMA THE PAGE LOST, opening with its sigla: the lemma is
+typed in, and the note is filed and read with it.  RET leaves it as it is."
   (let ((answers nil)
         (n 0)
         (total (length candidates)))
     (catch 'stop
       (dolist (c candidates)
         (setq n (1+ n))
+        ;; A STRAY NOTE, which is a different question: whether the note is
+        ;; this work's at all.  OSEO files a volume's notes by Stephanus
+        ;; reference, and two dialogues can share a page.
+        (if (equal (plist-get c :kind) "lemma")
+            ;; A LOST LEMMA, asked FOR: the page prints `βTW: εἶναι Ast'
+            ;; where the edition has `δεῖν βTW: ...', and only the reader can
+            ;; give the word.  RET leaves the note as printed, recorded.
+            (let ((typed (string-trim
+                          (read-string
+                           (format "%s (%d of %d): the page has lost this \
+note's lemma:
+  %s
+The lemma (RET leaves the note as it is, q stops asking): "
+                                   (plist-get c :cite) n total
+                                   (plist-get c :note))))))
+              (if (equal typed "q")
+                  (throw 'stop nil)
+                (push (list :cite (plist-get c :cite) :note (plist-get c :note)
+                            :lemma typed)
+                      answers)))
+        (if (equal (plist-get c :kind) "stray")
+            (pcase (read-char-choice
+                    (format "%s (%d of %d): no word of this note is near its \
+line -- another work's?
+  %s
+Leave it out?  y yes  n keep it  s skip  q stop asking "
+                            (plist-get c :cite) n total (plist-get c :note))
+                    '(?y ?n ?s ?q))
+              (?y (push (list :cite (plist-get c :cite)
+                              :note (plist-get c :note) :exclude t)
+                        answers))
+              (?n (push (list :cite (plist-get c :cite)
+                              :note (plist-get c :note) :exclude :json-false)
+                        answers))
+              (?s nil)
+              (?q (throw 'stop nil)))
         (let* ((printed (plist-get c :printed))
                (suggest (plist-get c :suggest))
                (char (read-char-choice
@@ -1016,7 +1058,7 @@ this text confuses")
                             :as nil)
                       answers))
             (?s nil)
-            (?q (throw 'stop nil))))))
+            (?q (throw 'stop nil))))))))
     (nreverse answers)))
 
 (defun classicist-apparatus--import-oseo-run (page corpus author work script
