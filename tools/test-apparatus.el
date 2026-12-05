@@ -1,0 +1,294 @@
+;;; test-apparatus.el --- tests for classicist-apparatus -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; THE PARTS THAT NEED NO WINDOW AND NO DIOGENES: the two grammars, the
+;; tokens both formats are reduced to, the ordering, the lemma ranges, the
+;; short names, and which line of a browser belongs to which work.  Written
+;; without an Emacs to run them in, the expected values worked out by hand
+;; from the user's own pastes -- so a failure here is as likely to be a
+;; wrong expectation as wrong code, and the message says which value came
+;; back.
+;;
+;;     make apparatus
+;;
+;; IN tools/ AND NOT BESIDE THE PACKAGE, so it is neither compiled by the
+;; ratchet nor gathered into the autoloads.
+
+;;; Code:
+
+(require 'ert)
+(require 'classicist-apparatus)
+
+;;;; The grammars
+
+(ert-deftest classicist-apparatus-test-plato ()
+  "Burnet's references, the page carried, a range read."
+  (let* ((parsed (classicist-apparatus-parse
+                  (concat "269 a 7 καὶ-8 ἀκηκόαμεν Procl. Theol. Plat. v 25\n"
+                          "c 8 διαναπαύσωμεν βT: ἀναπαύσομεν W\n"
+                          "d 4-6 hic reposuit Robinson\n")))
+         (entries (cdr parsed)))
+    (should (eq (car parsed) 'plato))
+    (should (equal (mapcar (lambda (e) (plist-get e :cite)) entries)
+                   '("269a.7" "269c.8" "269d.4")))
+    (should (equal (plist-get (nth 2 entries) :to) "269d.6"))
+    (should (equal (plist-get (nth 2 entries) :note) "hic reposuit Robinson"))))
+
+(ert-deftest classicist-apparatus-test-aristotle ()
+  "Bywater's references, the page and column carried."
+  (let* ((parsed (classicist-apparatus-parse
+                  (concat "1094a8. καὶ om. Kb Mb Asp.\n"
+                          "11. ante χαλινοποιικὴ add. ἡ Lb\n"
+                          "1094b4. λοιπαῖς om. Kb\n"))))
+    (should (eq (car parsed) 'aristotle))
+    (should (equal (mapcar (lambda (e) (plist-get e :cite)) (cdr parsed))
+                   '("1094a8" "1094a11" "1094b4")))))
+
+(ert-deftest classicist-apparatus-test-continuation ()
+  "A line with no reference belongs to the one above."
+  (let ((entries (cdr (classicist-apparatus-parse
+                       "1094a13. καὶ om. Kb\nδὲ Aldina\n"))))
+    (should (= (length entries) 2))
+    (should (equal (plist-get (nth 1 entries) :cite) "1094a13"))
+    (should (equal (plist-get (nth 1 entries) :note) "δὲ Aldina"))))
+
+(ert-deftest classicist-apparatus-test-strip ()
+  "The left-to-right marks of an OSEO paste do not survive."
+  (let ((entries (cdr (classicist-apparatus-parse
+                       "1094a8. καὶ\u200e om. Kb\n"))))
+    (should (equal (plist-get (car entries) :note) "καὶ om. Kb"))))
+
+;;;; Tokens and order
+
+(ert-deftest classicist-apparatus-test-tokens ()
+  "Both formats come to the same tokens."
+  (should (equal (classicist-apparatus--tokens "269c.8") '(269 "c" 8)))
+  (should (equal (classicist-apparatus--tokens "1094a8") '(1094 "a" 8)))
+  (should (equal (classicist-apparatus--tokens "1100A3") '(1100 "a" 3)))
+  (should (null (classicist-apparatus--tokens "?c.8")))
+  (should (null (classicist-apparatus--tokens nil)))
+  (should (equal (classicist-apparatus--cit-tokens '(269 c 8)) '(269 "c" 8)))
+  (should (equal (classicist-apparatus--cit-tokens '(1094a 8)) '(1094 "a" 8)))
+  (should (equal (classicist-apparatus--cit-tokens '("269" "c" "8"))
+                 '(269 "c" 8))))
+
+(ert-deftest classicist-apparatus-test-compare ()
+  "Numbers numerically: 994a before 1100a, which `string<' gets wrong."
+  (should (= (classicist-apparatus--compare '(994 "a" 1) '(1100 "a" 1)) -1))
+  (should (= (classicist-apparatus--compare '(1100 "a" 1) '(994 "a" 1)) 1))
+  (should (= (classicist-apparatus--compare '(269 "c" 8) '(269 "c" 8)) 0))
+  (should (= (classicist-apparatus--compare '(269 "c" 8) '(269 "d" 1)) -1))
+  (should (= (classicist-apparatus--compare '(269 "c" 9) '(269 "c" 10)) -1)))
+
+(ert-deftest classicist-apparatus-test-align ()
+  "Matched from the right; a level the store lacks is ignored."
+  (should (equal (classicist-apparatus--align '(1 1094 "a" 8) 3)
+                 '(1094 "a" 8)))
+  (should (equal (classicist-apparatus--align '(269 "c" 8) 3) '(269 "c" 8)))
+  (should (null (classicist-apparatus--align '(8) 3))))
+
+(ert-deftest classicist-apparatus-test-range-label ()
+  "A range written only from where it differs."
+  (should (equal (classicist-apparatus--range-label '(269 "d" 4) '(269 "d" 6))
+                 "269d4–6"))
+  (should (equal (classicist-apparatus--range-label '(269 "c" 4) '(270 "d" 4))
+                 "269c4–270d4"))
+  (should (equal (classicist-apparatus--range-label '(1094 "a" 8) nil)
+                 "1094a8")))
+
+;;;; Lemma ranges
+
+(ert-deftest classicist-apparatus-test-lemma-end ()
+  "A lemma over lines, read from its note -- and not from anything else."
+  (should (equal (classicist-apparatus--lemma-end
+                  "καὶ-8 ἀκηκόαμεν Procl. Theol. Plat. v 25" '(269 "a" 7))
+                 '(269 "a" 8)))
+  (should (equal (classicist-apparatus--lemma-end
+                  "τὸ- 270 d 4 τροπή Eus. II 69" '(269 "c" 4))
+                 '(270 "d" 4)))
+  (should (null (classicist-apparatus--lemma-end
+                 "διαναπαύσωμεν βT: ἀναπαύσομεν W" '(269 "c" 8))))
+  ;; A dash between numbers in a citation of a commentator.
+  (should (null (classicist-apparatus--lemma-end
+                 "Procl. Theol. Plat. v 25-6 τὸ" '(269 "a" 7))))
+  ;; Decomposed: omicron and a combining grave, then the dash.
+  (should (equal (classicist-apparatus--lemma-end
+                  "το\u0300-8 ἀκηκόαμεν" '(269 "a" 7))
+                 '(269 "a" 8))))
+
+;;;; Items and matching
+
+(defconst classicist-apparatus-test--store
+  '(:corpus "tlg" :author "0059" :work "008" :apparatus "Duke"
+    :books ((:book nil
+             :entries ((:cite "269c.4" :to nil :note "τὸ- 270 d 4 τροπή")
+                       (:cite "269d.4" :to "269d.6" :note "hic reposuit")
+                       (:cite "269e.2" :to nil :note "δὲ om. W")
+                       (:cite "?c.8" :to nil :note "lost page")))))
+  "A store of four entries: a lemma range, a reference range, a line, and
+one with no page.")
+
+(ert-deftest classicist-apparatus-test-items ()
+  "Extents as tokens, the unknown page matching nothing."
+  (let ((items (classicist-apparatus--items classicist-apparatus-test--store)))
+    (should (= (length items) 4))
+    (should (equal (plist-get (nth 0 items) :to) '(270 "d" 4)))
+    (should (equal (plist-get (nth 1 items) :to) '(269 "d" 6)))
+    (should (null (plist-get (nth 2 items) :to)))
+    (should (null (plist-get (nth 3 items) :from)))))
+
+(ert-deftest classicist-apparatus-test-matches ()
+  "Inside a range, on a line, and never for the unknown page."
+  (let ((items (classicist-apparatus--items classicist-apparatus-test--store)))
+    ;; 269e2 is inside 269c4-270d4, and is the third entry's own line.
+    (should (classicist-apparatus--matches-p (nth 0 items) '(269 "e" 2)))
+    (should (classicist-apparatus--matches-p (nth 2 items) '(269 "e" 2)))
+    (should-not (classicist-apparatus--matches-p (nth 0 items) '(270 "e" 1)))
+    (should (classicist-apparatus--matches-p (nth 1 items) '(269 "d" 5)))
+    (should-not (classicist-apparatus--matches-p (nth 1 items) '(269 "d" 7)))
+    (should-not (classicist-apparatus--matches-p (nth 2 items) '(269 "e" 3)))
+    (should-not (classicist-apparatus--matches-p (nth 3 items) '(270 "c" 8)))))
+
+;;;; Whose it is
+
+(ert-deftest classicist-apparatus-test-short-name ()
+  "The first surname, and et al. after more than two."
+  (should (equal (classicist-apparatus-short-name
+                  (concat "E. A. Duke, W. F. Hicken, W. S. M. Nicoll, "
+                          "D. B. Robinson, and J. C. G. Strachan (eds), "
+                          "Oxford Classical Texts: Platonis Opera, Vol. 1"))
+                 "Duke et al."))
+  (should (equal (classicist-apparatus-short-name "Bywater 1894") "Bywater"))
+  (should (equal (classicist-apparatus-short-name "D. M. MacDowell")
+                 "MacDowell"))
+  (should (equal (classicist-apparatus-short-name "Ross and Jaeger")
+                 "Ross and Jaeger"))
+  (should (null (classicist-apparatus-short-name "")))
+  (should (null (classicist-apparatus-short-name nil))))
+
+;;;; Pages the paste left out
+
+(defun classicist-apparatus-test--unpaged (refs)
+  "Unpaged Burnet entries for REFS, each (SECTION LINE)."
+  (mapcar (lambda (ref)
+            (list :cite (format "?%s.%d" (car ref) (cadr ref))
+                  :page nil :section (car ref) :line (cadr ref)
+                  :to nil :note "x"))
+          refs))
+
+(defconst classicist-apparatus-test--opening
+  '(("c" 8) ("d" 2) ("e" 9) ("b" 5) ("d" 4) ("d" 4) ("d" 4)
+    ("d" 4) ("b" 7) ("b" 10) ("d" 10))
+  "The Statesman's first references as the user's paste gave them, pageless.")
+
+(ert-deftest classicist-apparatus-test-page-turns ()
+  "A turn where the references go back; two notes on a line are none."
+  (should (= (classicist-apparatus--page-turns
+              (classicist-apparatus-test--unpaged
+               classicist-apparatus-test--opening))
+             2))
+  ;; Within a section, a lower line is a turn too.
+  (should (= (classicist-apparatus--page-turns
+              (classicist-apparatus-test--unpaged '(("d" 10) ("d" 4))))
+             1)))
+
+(ert-deftest classicist-apparatus-test-fill-pages ()
+  "Counted from 257: two turns, so 257, 258 and 259, and the rest untouched."
+  (let* ((named (list :cite "260a.1" :page "260" :section "a" :line 1
+                      :to nil :note "y"))
+         (entries (append (classicist-apparatus-test--unpaged
+                           classicist-apparatus-test--opening)
+                          (list named)))
+         (filled (classicist-apparatus--fill-pages entries 257)))
+    (should (equal (mapcar (lambda (e) (plist-get e :cite)) filled)
+                   '("257c.8" "257d.2" "257e.9" "258b.5" "258d.4"
+                     "258d.4" "258d.4" "258d.4" "259b.7" "259b.10"
+                     "259d.10" "260a.1")))
+    (should (plist-get (car filled) :page-counted))
+    (should-not (plist-get (car (last filled)) :page-counted))
+    (should (eq (car (last filled)) named))
+    ;; THE CHECK the command makes: from 257, two turns land on 259, the
+    ;; page before the first one named.
+    (should (= (+ 257 (classicist-apparatus--page-turns
+                       (car (classicist-apparatus--unpaged entries))))
+               (1- 260)))))
+
+(ert-deftest classicist-apparatus-test-fill-pages-range ()
+  "A range whose end had no page gets the entry's page."
+  (let ((filled (classicist-apparatus--fill-pages
+                 (list (list :cite "?d.4" :page nil :section "d" :line 4
+                             :to "?d.6" :note "hic"))
+                 258)))
+    (should (equal (plist-get (car filled) :to) "258d.6"))))
+
+;;;; A store from a saved page
+
+(defconst classicist-apparatus-test--oseo
+  '(:corpus "tlg" :author "0059" :work "008" :apparatus "Duke"
+    :grammar oseo :aligned t :tlg-editor "Burnet"
+    :sigla (("W" . "codex W"))
+    :books ((:book nil
+             :entries ((:cite "257d.1" :to nil :note "ταῦτα πάντα T: om. W"
+                        :against "ταῦτα πάντα T Duke: om. W Burnet"
+                        :oct "257d.1" :lemma-found t :sigla ("W"))
+                       (:cite "257c.8" :to nil :note "καὶ-8 ἀκηκόαμεν Procl."
+                        :against nil :oct "257c.9" :lemma-found missing
+                        :sigla nil))))
+    :departures ((:cite "257c.9" :to nil :covered nil
+                  :against "παλαιὸν Burnet: νέον Duke")
+                 (:cite "257d.1" :to nil :covered t
+                  :against "πάντα om. Burnet")))
+  "A store as `oseo-apparatus.py' writes one: two notes out of order, a
+departure no note covers, and one a note does.")
+
+(ert-deftest classicist-apparatus-test-oseo-items ()
+  "Notes and the uncovered departure, in the TLG's order; no lemma ranges."
+  (let ((items (classicist-apparatus--items classicist-apparatus-test--oseo)))
+    (should (equal (mapcar (lambda (i) (plist-get i :kind)) items)
+                   '(note departure note)))
+    (should (equal (mapcar (lambda (i) (plist-get i :from)) items)
+                   '((257 "c" 8) (257 "c" 9) (257 "d" 1))))
+    ;; the paste's `καὶ-8' is not read as a range in a store from a page
+    (should (null (plist-get (car items) :to)))))
+
+(ert-deftest classicist-apparatus-test-oseo-text ()
+  "Against the text, and as printed; the unplaced note faint."
+  (with-temp-buffer
+    (setq classicist-apparatus--store classicist-apparatus-test--oseo)
+    (let ((items (classicist-apparatus--items classicist-apparatus-test--oseo)))
+      (let ((classicist-apparatus-against t))
+        (should (equal (car (classicist-apparatus--text-of (nth 2 items)))
+                       "ταῦτα πάντα T Duke: om. W Burnet"))
+        (should (equal (classicist-apparatus--text-of (nth 1 items))
+                       (cons "παλαιὸν Burnet: νέον Duke"
+                             'classicist-apparatus-departure)))
+        (should (eq (cdr (classicist-apparatus--text-of (nth 0 items)))
+                    'classicist-apparatus-unplaced)))
+      (let ((classicist-apparatus-against nil))
+        (should (equal (car (classicist-apparatus--text-of (nth 2 items)))
+                       "ταῦτα πάντα T: om. W"))))))
+
+(ert-deftest classicist-apparatus-test-oseo-echo ()
+  "The sigla's meanings, and where a note was found or not."
+  (with-temp-buffer
+    (setq classicist-apparatus--store classicist-apparatus-test--oseo)
+    (let ((items (classicist-apparatus--items classicist-apparatus-test--oseo)))
+      (should (string-match-p "W  codex W"
+                              (classicist-apparatus--echo (nth 2 items))))
+      (should (string-match-p "Lemma not found"
+                              (classicist-apparatus--echo (nth 0 items))))
+      (should (string-match-p "257c\\.9"
+                              (classicist-apparatus--echo (nth 0 items)))))))
+
+(ert-deftest classicist-apparatus-test-tlg-editor ()
+  "The editor read from a browser header, or nil."
+  (should (equal (classicist-apparatus--tlg-editor
+                  '("Plato Phil., Politicus"
+                    "Platonis opera, ed. J. Burnet, vol. 1. Oxford 1900."))
+                 "Burnet"))
+  (should (null (classicist-apparatus--tlg-editor '("no editor here")))))
+
+(provide 'test-apparatus)
+
+;;; test-apparatus.el ends here

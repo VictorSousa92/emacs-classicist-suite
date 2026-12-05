@@ -17,7 +17,7 @@ EMACSL    = -L . -L $(DIOGENES)
 ELS = $(wildcard *.el)
 BASELINE = per-file-baseline.txt
 
-.PHONY: all check compile declare baseline balance duplicates builder sql pairing fixture forms clean help
+.PHONY: all check compile declare baseline balance duplicates builder sql pairing fixture forms apparatus oseo clean help
 
 all: check
 
@@ -25,6 +25,8 @@ help:
 	@echo "make check      compile, declare, duplicates, builder"
 	@echo "make duplicates anything defined in more than one file"
 	@echo "make builder    the names the preset builder emits"
+	@echo "make apparatus  the apparatus's grammars and matching, under ERT"
+	@echo "make oseo       the saved-page converter, on a page written for it"
 	@echo "make compile    per-file warnings, against $(BASELINE)"
 	@echo "make declare    every declare-function, against the definition"
 	@echo "make balance    parens, per file"
@@ -69,12 +71,29 @@ sql:
 pairing:
 	@$(PYTHON) tools/diorisis-merge-duckdb.py --self-test
 
+## THE APPARATUS'S PURE PARTS, under ERT: the two grammars, the tokens both
+## citation formats come to, the ordering, the lemma ranges, the short names,
+## and which work a browser line is in.  No window and no Diogenes, so it
+## runs anywhere the suite's own directory is.  Written before any Emacs
+## could run it: a failure is as likely a wrong expectation as wrong code.
+apparatus:
+	@$(EMACS) -Q --batch -L . -l tools/test-apparatus.el \
+	   -f ert-run-tests-batch-and-exit
+
+## THE SAVED-PAGE CONVERTER, on a page written for it in OSEO's shape: the
+## lemma read only up to its first siglum, Latin look-alikes, the reordering
+## against the TLG in both the colon and the `]' models, and omissions as the
+## OCT writes them.  A real saved page is somebody's edition and stays out of
+## the repository.
+oseo:
+	@$(PYTHON) tools/test-oseo-apparatus.py
+
 ## The fixture on its own, to point diorisis-database at while working on the
 ## display.
 fixture:
 	@$(PYTHON) tools/make-diorisis-fixture.py /tmp/diorisis-fixture.db
 
-check: autoloads compile declare duplicates builder sql pairing
+check: autoloads compile declare duplicates builder sql pairing apparatus oseo
 
 ## THE RATCHET, AND NOT A ZERO.  tei-browser fails on a single warning
 ## because that file is at zero and can stay there.  This package is at 59

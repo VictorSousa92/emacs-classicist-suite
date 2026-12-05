@@ -46,12 +46,23 @@
 ;; ARISTOTLE COMES A BOOK TO A FILE, which is why `classicist-apparatus-import'
 ;; asks for the book: the Nicomachean Ethics is ten files and nothing in their
 ;; text says which is which.
+;;
+;; THE BAR, `classicist-apparatus-bar' (`C-c v v' in a browser with the
+;; `apparatus' feature awake), shows the entries for the lines on the screen
+;; and follows the text as it scrolls and pages.  Its window is the kind
+;; `apparatus', placed by `classicist-apparatus-display-action' unless
+;; `classicist-display-actions' names one.  `C-c v i' imports, taking the work
+;; from the browser it is pressed in.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
+(require 'text-property-search)   ; finding a line in the browser
+;; THE ROOT GROUP, so `classicist-apparatus' is not an orphan in Customize
+;; when this file is the first of the suite's to load.
+(require 'classicist-groups)
 
 ;; THE BASE'S OWN CHOOSERS, which is how a reader picks Plato from a list
 ;; rather than knowing that he is 0059.  `classicist--browse-database' uses
@@ -65,6 +76,21 @@
                   (options author-and-work))
 (defvar classicist-query-corpora)
 
+;; THE BROWSER AND THE WINDOWS LAYER, both asked `fboundp' first.  The bar
+;; reads a browser buffer and places a window, and wants neither file loaded
+;; to be compiled or to import.
+(declare-function classicist-browser-reference "classicist-citation" ())
+(declare-function classicist-citation-to-string "classicist-citation"
+                  (citation &optional labels))
+(declare-function classicist-display-buffer "classicist-windows" t t)
+(declare-function classicist-citation-to-key "classicist-citation" (citation))
+(declare-function diogenes--start-perl "diogenes-perl-interface" t t)
+(declare-function diogenes--browse-interactively-script
+                  "diogenes-perl-interface" (options passage))
+(defvar classicist-display-actions)
+(defvar classicist-role-modes)
+(defvar classicist-browser-mode-map)
+
 (defgroup classicist-apparatus nil
   "A critical apparatus beside the text."
   :group 'classicist
@@ -77,7 +103,8 @@
 AN `.eld' A WORK, named for the corpus, author and work -- so
 `tlg0086-025.eld' is the Nicomachean Ethics -- which is how a browser finds
 its apparatus without being told."
-  :type 'directory)
+  :type 'directory
+  :group 'classicist-apparatus)
 
 (defcustom classicist-apparatus-strip
   '(("\u200e" . "")                     ; LEFT-TO-RIGHT MARK
@@ -91,7 +118,8 @@ nine-line sample -- which is invisible, survives into the file, and breaks
 every comparison a reader might later make against the text.  It is an
 artefact of the website's bidirectional markup and nothing to do with the
 edition."
-  :type '(alist :key-type string :value-type string))
+  :type '(alist :key-type string :value-type string)
+  :group 'classicist-apparatus)
 
 ;;;; ------------------------------------------------------------------
 ;;;; THE TWO GRAMMARS
@@ -191,7 +219,8 @@ after `1094a8.' is 1094a11."
 Add one for an edition that writes them another way; the function takes a
 list of cleaned lines and returns a list of entry plists with at least
 `:cite' and `:note'."
-  :type '(alist :key-type symbol :value-type function))
+  :type '(alist :key-type symbol :value-type function)
+  :group 'classicist-apparatus)
 
 (defun classicist-apparatus--guess-grammar (lines)
   "Which grammar LINES are written in, by looking at them.
@@ -245,7 +274,95 @@ against Burnet's `c 8'."
     file))
 
 ;;;; ------------------------------------------------------------------
+;;;; WHOSE IT IS, SHORTLY
+
+(defun classicist-apparatus-short-name (text)
+  "A name for TEXT short enough for a header line, or nil.
+
+THE FIRST SURNAME, and `et al.' after it where there are more than two.  An
+Oxford text names every editor in both fields -- `E. A. Duke, W. F. Hicken,
+W. S. M. Nicoll, D. B. Robinson, and J. C. G. Strachan (eds), Oxford
+Classical Texts: Platonis Opera, Vol. 1\\=' -- which is right in the store and
+far too long on every screen, so this gives `Duke et al.\\='.
+
+READ BEFORE THE FIRST PARENTHESIS OR COLON, those being where the names end
+and the title begins.  A surname is the last capitalised word of a name that
+is not an initial or a date, so `Bywater 1894\\=' is `Bywater\\='.  Nil where
+nothing looks like one, and the caller shows TEXT instead."
+  (when (and text (not (string-blank-p text)))
+    (let* ((case-fold-search nil)
+           (names (car (split-string text "[(:]")))
+           (chunks (split-string names ",[[:space:]]*\\(?:and[[:space:]]+\\)?\\|[[:space:]]+\\(?:and\\|&\\)[[:space:]]+"
+                                 t "[[:space:]]+"))
+           (surnames
+            (delq nil
+                  (mapcar
+                   (lambda (chunk)
+                     (car (last (seq-filter
+                                 (lambda (word)
+                                   (string-match-p
+                                    "\\`[[:upper:]][[:alpha:]'’-]*[[:lower:]][[:alpha:]'’-]*\\'" word))
+                                 (split-string chunk "[[:space:]]+" t)))))
+                   chunks))))
+      (pcase (length surnames)
+        (0 nil)
+        (1 (car surnames))
+        (2 (format "%s and %s" (car surnames) (cadr surnames)))
+        (_ (format "%s et al." (car surnames)))))))
+
+(defun classicist-apparatus--whose (store)
+  "Whose apparatus STORE is, for a header: `:short\\=', or one derived.
+
+THE APPARATUS AND NOT THE TEXT.  The sigla are the apparatus\\=' editor\\='s,
+and that is what a reader of a variant needs to know; the text\\='s editor is
+in the header\\='s help echo, a name derived from a title being too likely to
+come out as `Bywater and Nicomachea\\=' to print on every screen."
+  (let ((apparatus (plist-get store :apparatus)))
+    (or (plist-get store :short)
+        (classicist-apparatus-short-name apparatus)
+        apparatus
+        "an unnamed apparatus")))
+
+;;;; ------------------------------------------------------------------
+;;;; THE BAR'S STATE, here because the import reads it too
+
+(defvar-local classicist-apparatus--bar nil
+  "In a browser: the bar that follows it.")
+
+(defvar-local classicist-apparatus--source nil
+  "In a bar: the browser it follows.")
+
+(defvar-local classicist-apparatus--store nil
+  "In a bar: the store it shows, as read.")
+
+(defvar-local classicist-apparatus--items-cache nil
+  "In a bar: `classicist-apparatus--items\\=' of the store, made once.")
+
+(defvar-local classicist-apparatus--marks nil
+  "In a browser: the overlays marking lines that have entries.")
+
+(defvar-local classicist-apparatus--labels nil
+  "In a bar: what the browser calls its work\\='s levels, for the header.")
+
+;;;; ------------------------------------------------------------------
 ;;;; IMPORTING ONE
+
+(defun classicist-apparatus--corpora ()
+  "The corpora to choose from, as (LABEL . CORPUS).
+
+THE QUERY BUILDER\\='S LIST WHERE IT IS LOADED, and the same list written out
+where it is not.  `classicist-query-corpora\\=' is defined in a file of a
+thousand lines that the import has no other use for, and naming it unloaded
+was a void variable the first time anyone imported anything."
+  (if (bound-and-true-p classicist-query-corpora)
+      classicist-query-corpora
+    '(("the TLG -- Greek literature" . "tlg")
+      ("the PHI -- Latin literature" . "phi")
+      ("the documentary papyri" . "ddp")
+      ("the classical inscriptions" . "ins")
+      ("the Christian inscriptions" . "chr")
+      ("the Coptic texts" . "cop")
+      ("the miscellaneous PHI texts" . "misc"))))
 
 (defvar classicist-apparatus--pending nil
   "What `classicist-apparatus-import' is waiting to be given, as a plist.")
@@ -262,7 +379,8 @@ against Burnet's `c 8'."
   "Paste an apparatus here, then `C-c C-c'.")
 
 ;;;###autoload
-(defun classicist-apparatus-import (corpus author work book edition apparatus)
+(defun classicist-apparatus-import (corpus author work book edition apparatus
+                                           &optional short)
   "Paste an apparatus for CORPUS AUTHOR WORK, BOOK of it, into a buffer.
 
 EDITION is the text printed and APPARATUS whose apparatus it is -- ASKED
@@ -272,10 +390,17 @@ Mb' is Bywater and `Ab E J' is Ross; the same letter means different
 manuscripts in different editions, so an apparatus filed without its edition
 is worse than none.
 
+SHORT is what the bar's header calls it, nil to derive one from APPARATUS --
+see `classicist-apparatus-short-name'.
+
 BOOK BECAUSE ARISTOTLE COMES A BOOK TO A FILE: the Nicomachean Ethics is ten
 of them and nothing in their text says which is which.  Empty for a work that
-is not divided, or whose paste covers the whole."
-  (interactive (classicist-apparatus--ask))
+is not divided, or whose paste covers the whole.
+
+FROM A BROWSER, THE WORK IN IT.  The corpus, author and work are taken from
+the text being read and only the book and the editions are asked; a prefix
+argument asks for the work as well."
+  (interactive (classicist-apparatus--ask current-prefix-arg))
   (let ((buffer (get-buffer-create "*apparatus*")))
     (with-current-buffer buffer
       (erase-buffer)
@@ -283,52 +408,82 @@ is not divided, or whose paste covers the whole."
       (setq classicist-apparatus--pending
             (list :corpus corpus :author author :work work
                   :book (unless (string-blank-p book) book)
-                  :edition edition :apparatus apparatus))
+                  :edition edition :apparatus apparatus
+                  :short (unless (or (null short) (string-blank-p short))
+                           short)))
       (setq header-line-format
             (format " %s %s:%s%s — %s · C-c C-c when pasted"
                     (upcase corpus) author work
                     (if (string-blank-p book) "" (concat " book " book))
-                    apparatus)))
+                    (or short apparatus))))
     (pop-to-buffer buffer)
     (message "Paste the apparatus, then C-c C-c")))
 
-(defun classicist-apparatus--ask ()
+(defun classicist-apparatus--ask (&optional choose)
   "Ask which work an apparatus is for, and whose it is.
 
-CHOSEN FROM LISTS AND NOT TYPED.  A reader should not have to know that the
-Nicomachean Ethics is `tlg 0086 025\='; the corpus comes from
-`classicist-query-corpora\=' and the author and work from the base\='s own
-choosers, which complete on the corpus\='s own names -- the same two the
-browser uses for `bg\='.
+THE WORK IN HAND, FROM A BROWSER.  A reader importing an apparatus is usually
+looking at the text it belongs to, and choosing that text again from three
+lists is three questions with one answer.  CHOOSE non-nil asks anyway.
 
-THE BOOK IS ASKED LAST AND PLAINLY, because what counts as one differs: a
-book of the Ethics, a Stephanus page of a dialogue, nothing at all for a
-work that is not divided.  Where the corpus names the work\='s levels, the
-outermost is offered as the prompt\='s hint, since that is what a book is."
-  (let* ((corpus (cdr (assoc (completing-read
-                              "Corpus: "
-                              (mapcar #'car classicist-query-corpora)
-                              nil t)
-                             classicist-query-corpora)))
+CHOSEN FROM LISTS AND NOT TYPED, otherwise.  A reader should not have to know
+that the Nicomachean Ethics is `tlg 0086 025\\='; the corpus comes from
+`classicist-apparatus--corpora\\=' and the author and work from the base\\='s
+own choosers, which complete on the corpus\\='s own names -- the same two the
+browser uses for `bg\\='.
+
+THE BOOK IS ASKED PLAINLY, because what counts as one differs: a book of the
+Ethics, a Stephanus page of a dialogue, nothing at all for a work that is not
+divided.  Where the corpus names the work\\='s levels, the outermost is
+offered as the prompt\\='s hint, since that is what a book is.
+
+WHOSE APPARATUS DEFAULTS TO THE EDITION, the two being the same hand far more
+often than not; and the short name to one derived from it."
+  (let* ((here (and (not choose)
+                    (fboundp 'classicist-browser-reference)
+                    (classicist-browser-reference)))
+         (corpora (classicist-apparatus--corpora))
+         (corpus (if here
+                     (plist-get here :corpus)
+                   (cdr (assoc (completing-read "Corpus: "
+                                                (mapcar #'car corpora)
+                                                nil t)
+                               corpora))))
          (options (list :type corpus))
-         (author (diogenes--select-author-num options))
-         (work (diogenes--select-work-num options author))
-         (labels (ignore-errors
-                   (diogenes--get-work-labels options (list author work))))
-         ;; THE OUTERMOST LEVEL IS WHAT A BOOK IS, where the corpus says: the
-         ;; Ethics counts ("book" "Bekker page" "line") and a reader pasting
-         ;; one file of ten is naming the first of those.
-         (level (and labels (string-trim (car labels))))
+         (author (if here
+                     (plist-get here :author)
+                   (diogenes--select-author-num options)))
+         (work (if here
+                   (plist-get here :work)
+                 (diogenes--select-work-num options author)))
+         (labels (or (and here (plist-get here :labels))
+                     (ignore-errors
+                       (diogenes--get-work-labels options
+                                                  (list author work)))))
+         ;; THE OUTERMOST LEVEL IS WHAT A BOOK IS, where the corpus says.  A
+         ;; work of two levels -- a Bekker page and a line -- has no book
+         ;; among them, and offering `Bekker page' as one would be wrong.
+         (level (and labels (cddr labels) (string-trim (car labels))))
          (book (read-string
-                (if level
-                    (format "Which %s (empty for the whole work): " level)
-                  "Book (empty if none): ")))
+                (format "%s %s:%s -- %s"
+                        (upcase corpus) author work
+                        (if level
+                            (format "which %s (empty for the whole work): "
+                                    level)
+                          "book (empty if none): "))))
          (edition (read-string "The text printed (e.g. Bywater 1894): "))
-         (apparatus (read-string "Whose apparatus (e.g. Bywater): "
-                                 (when (string-match "\\`\\([A-Z][a-z]+\\)"
-                                                     edition)
-                                   (match-string 1 edition)))))
-    (list corpus author work book edition apparatus)))
+         (apparatus (read-string
+                     (format "Whose apparatus (RET for %s): "
+                             (truncate-string-to-width edition 30 nil nil t))
+                     nil nil edition))
+         (derived (classicist-apparatus-short-name apparatus))
+         (short (read-string
+                 (if derived
+                     (format "Short name for the header (RET for %s): "
+                             derived)
+                   "Short name for the header: ")
+                 nil nil derived)))
+    (list corpus author work book edition apparatus short)))
 
 (defun classicist-apparatus-import-cancel ()
   "Give up this paste."
@@ -364,16 +519,1387 @@ outermost is offered as the prompt\='s hint, since that is what a book is."
        (list :corpus corpus :author author :work work
              :edition (plist-get p :edition)
              :apparatus (plist-get p :apparatus)
+             ;; KEPT FROM THE LAST IMPORT where this one gave none, a
+             ;; reader who corrected it once not wanting to again.
+             :short (or (plist-get p :short) (plist-get old :short))
              :grammar grammar
              :imported (format-time-string "%Y-%m-%d")
              :books (append books
                             (list (list :book book :entries entries)))))
       (setq classicist-apparatus--pending nil)
-      (message "%d entries, read as %s, filed under %s"
-               (length entries) grammar
-               (file-name-nondirectory
-                (classicist-apparatus--file corpus author work)))
-      (quit-window t))))
+      (quit-window t)
+      ;; THE HINT ONLY FOR BURNET, whose turns can be counted.  Bywater
+      ;; without a page has lost his column too, and is not offered it.
+      (let ((unpaged (if (eq grammar 'plato)
+                         (length (car (classicist-apparatus--unpaged entries)))
+                       0)))
+        (message "%d entries, read as %s, filed under %s%s"
+                 (length entries) grammar
+                 (file-name-nondirectory
+                  (classicist-apparatus--file corpus author work))
+                 (if (> unpaged 0)
+                     (format (substitute-command-keys
+                              " -- %d name no page: \\[classicist-apparatus-fill-pages]")
+                             unpaged)
+                   "")))
+      (classicist-apparatus--revert-bars corpus author work))))
+
+(defun classicist-apparatus--revert-bars (corpus author work)
+  "Redraw every bar showing CORPUS AUTHOR WORK from its store.
+A bar reads the store when it opens, and would otherwise go on showing what
+was there before an import or a correction."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and (derived-mode-p 'classicist-apparatus-mode)
+                 (equal (plist-get classicist-apparatus--store :corpus) corpus)
+                 (equal (plist-get classicist-apparatus--store :author) author)
+                 (equal (plist-get classicist-apparatus--store :work) work))
+        (revert-buffer)))))
+
+;;;; ------------------------------------------------------------------
+;;;; PAGES THE PASTE LEFT OUT
+;;
+;; BURNET NAMES THE PAGE ONLY WHEN IT CHANGES, and a paste out of Oxford
+;; Scholarly Editions can lose those names: the user's Statesman had 110
+;; entries, from the head of the dialogue to `269 a 7', naming none.  They
+;; were filed under `?', which matches nothing, so eleven pages had no
+;; apparatus.
+;;
+;; THE ORDER SHOWS THE TURNS.  Within a page the references climb -- `c 8',
+;; `d 2', `e 9' -- and a new page begins wherever they go back: `e 9' then
+;; `b 5'.  So the pages can be counted, back from the first one named.
+;;
+;; BUT NOT TRUSTED UNCHECKED.  A page with no entries, or one whose first
+;; entry comes after the last of the page before, turns without the letters
+;; showing it, and the count comes out short.  So the reader is asked where
+;; the run begins, and the count must land on the named page exactly.
+;;
+;; AND THE CHECK CAN BE FOOLED, which this said it could not.  It claimed
+;; both ways of going wrong made the count short, so that they could not
+;; cancel; but an edition that prints a page's notes out of order makes a
+;; turn that is not there.  The Statesman's 259 prints four notes on d 4
+;; before one on b 7, and that false turn cancelled the turn missed at 258:
+;; the count landed exactly, and six notes went on the wrong page.  A saved
+;; page, through `classicist-apparatus-import-oseo', needs none of this.
+
+(defun classicist-apparatus--unpaged (entries)
+  "The leading ENTRIES with no page, and the first that has one.
+Returns (RUN . NAMED), NAMED nil where no entry names a page."
+  (let ((run nil))
+    (while (and entries (null (plist-get (car entries) :page)))
+      (push (car entries) run)
+      (setq entries (cdr entries)))
+    (cons (nreverse run) (car entries))))
+
+(defun classicist-apparatus--earlier-p (a b)
+  "Whether entry A\\='s section and line come before entry B\\='s."
+  (let ((sa (plist-get a :section))
+        (sb (plist-get b :section)))
+    (or (string< sa sb)
+        (and (equal sa sb)
+             (< (plist-get a :line) (plist-get b :line))))))
+
+(defun classicist-apparatus--page-turns (run)
+  "How many times RUN goes back in section or line: a new page at each.
+Two notes on one line are not a turn, the second being no earlier."
+  (let ((turns 0))
+    (cl-loop for (a b) on run
+             while b
+             when (classicist-apparatus--earlier-p b a)
+             do (cl-incf turns))
+    turns))
+
+(defun classicist-apparatus--fill-pages (entries start)
+  "ENTRIES with their leading unpaged run given pages, counting from START.
+Each entry filled is marked `:page-counted', so the store says which pages
+were read and which were worked out.  The rest are returned untouched."
+  (let ((page start)
+        (previous nil)
+        (out nil))
+    (while (and entries (null (plist-get (car entries) :page)))
+      (let* ((entry (car entries))
+             (filled (copy-sequence entry)))
+        (when (and previous (classicist-apparatus--earlier-p entry previous))
+          (cl-incf page))
+        (let ((name (number-to-string page))
+              (to (plist-get entry :to)))
+          (setq filled (plist-put filled :page name))
+          (setq filled (plist-put filled :cite
+                                  (format "%s%s.%d" name
+                                          (plist-get entry :section)
+                                          (plist-get entry :line))))
+          (when (and to (string-prefix-p "?" to))
+            (setq filled (plist-put filled :to (concat name (substring to 1)))))
+          (setq filled (plist-put filled :page-counted t)))
+        (push filled out)
+        (setq previous entry
+              entries (cdr entries))))
+    (append (nreverse out) entries)))
+
+;;;###autoload
+(defun classicist-apparatus-fill-pages ()
+  "Give the entries an apparatus paste left without a page their pages.
+
+BY COUNTING THE TURNS and checking the count.  Within a page Burnet\\='s
+references climb, and a new page begins where they go back; counted back from
+the first page the paste names, that says where the unpaged run begins.
+
+THE READER CONFIRMS THE BEGINNING, from the edition: the count is shown and
+asked about.  Given another page instead, the turns from it must land exactly
+on the page before the first one named -- or a page with no entries, or a
+turn the letters do not show, has been missed, and nothing is changed.
+
+From a browser or its bar.  The store is kept beside itself, as
+`.before-pages\\=', before it is written.
+
+A COUNT THAT LANDS CAN STILL BE WRONG: notes printed out of order make a
+turn that is not there, and it can cancel one that is missed -- six notes
+of the Statesman\\='s were misplaced so.  Where the edition can be saved from
+Oxford Scholarly Editions, `classicist-apparatus-import-oseo\\=' files every
+note by its own reference instead."
+  (interactive)
+  (let* ((reference (cond ((derived-mode-p 'classicist-apparatus-mode)
+                           classicist-apparatus--store)
+                          ((fboundp 'classicist-browser-reference)
+                           (classicist-browser-reference))))
+         (corpus (plist-get reference :corpus))
+         (author (plist-get reference :author))
+         (work (plist-get reference :work))
+         (store (and corpus (classicist-apparatus-read corpus author work)))
+         (file (and corpus (classicist-apparatus--file corpus author work)))
+         (filled 0))
+    (unless store
+      (user-error "Not in a browser or a bar with an apparatus to correct"))
+    (unless (eq (plist-get store :grammar) 'plato)
+      (user-error "Only Burnet's references are counted; this is read as %s"
+                  (plist-get store :grammar)))
+    (let ((books
+           (mapcar
+            (lambda (book)
+              (pcase-let* ((entries (plist-get book :entries))
+                           (`(,run . ,named)
+                            (classicist-apparatus--unpaged entries)))
+                (if (null run)
+                    book
+                  (unless named
+                    (user-error "No entry names a page to count back from"))
+                  (let* ((turns (classicist-apparatus--page-turns run))
+                         (last-page (1- (string-to-number
+                                         (plist-get named :page))))
+                         (counted (- last-page turns))
+                         (first (car run))
+                         (start
+                          (if (y-or-n-p
+                               (format "%d entries before %s name no page.  \
+Counted back, the first -- %s %d, %s -- is on %d.  Is it? "
+                                       (length run) (plist-get named :cite)
+                                       (plist-get first :section)
+                                       (plist-get first :line)
+                                       (truncate-string-to-width
+                                        (or (plist-get first :note) "")
+                                        30 nil nil t)
+                                       counted))
+                              counted
+                            (read-number
+                             (format "Which page is %s %d on? "
+                                     (plist-get first :section)
+                                     (plist-get first :line))))))
+                    (unless (= (+ start turns) last-page)
+                      (user-error "From %d the %d turns the references show \
+reach %d, not %d -- a page with no entries, or a turn the letters do not \
+show.  Nothing changed"
+                                  start turns (+ start turns) last-page))
+                    (setq filled (+ filled (length run)))
+                    (plist-put (copy-sequence book) :entries
+                               (classicist-apparatus--fill-pages
+                                entries start))))))
+            (plist-get store :books))))
+      (if (= filled 0)
+          (message "Every entry already names its page")
+        (copy-file file (concat file ".before-pages") t)
+        (classicist-apparatus-write corpus author work
+                                    (plist-put (copy-sequence store)
+                                               :books books))
+        (classicist-apparatus--revert-bars corpus author work)
+        (message "%d entries given their pages; the store as it was is %s"
+                 filled (file-name-nondirectory
+                         (concat file ".before-pages")))))))
+
+;;;; ------------------------------------------------------------------
+;;;; FROM A SAVED PAGE, AGAINST THE TLG
+;;
+;; A PASTE IS THE APPARATUS AS PRINTED, and that is not enough to place it.
+;; Its references are in the apparatus' lineation -- the 1995 OCT's, for the
+;; Statesman -- where the browser shows the TLG, Burnet's text of 1900; and
+;; Burnet prints a page only when it changes, so a paste lost the names of
+;; the Statesman's first eleven pages.  Counting them back went wrong in six
+;; places: the edition itself prints notes out of order on 259.
+;;
+;; A PAGE SAVED OUT OF OXFORD SCHOLARLY EDITIONS ties every note to a
+;; milestone carrying its full reference, and carries the OCT's text line by
+;; line.  So `oseo-apparatus.py', beside this file, aligns that text with the
+;; TLG's word by word, puts each note on the TLG line its lemma is on, reads
+;; each note against what the TLG prints there, and records every place the
+;; two texts differ.  This half fetches the TLG's text, through the browser's
+;; own Perl channel, and runs it.
+
+(defvar classicist-apparatus--here
+  (file-name-directory (or load-file-name buffer-file-name default-directory))
+  "Where this file was loaded from, and so where `oseo-apparatus.py\\=' is.")
+
+(defcustom classicist-apparatus-oseo-script nil
+  "Where `oseo-apparatus.py\\=' is, or nil to look beside this file."
+  :type '(choice (const :tag "Beside classicist-apparatus.el" nil) file)
+  :group 'classicist-apparatus)
+
+(defcustom classicist-apparatus-others "cett."
+  "What the lemma of a `]\\=' entry stands for, when it has to be written.
+
+A NEGATIVE APPARATUS names only the witnesses that depart: `lemma] variant
+W\\=', the lemma standing for every one not named.  Read against the TLG, a
+variant the TLG prints comes first, and `the others\\=' no longer goes without
+saying -- so it is written after the lemma.  `cett.\\=' is ceteri, the usual
+word; `rell.\\=' and `codd. rell.\\=' are others in use."
+  :type 'string
+  :group 'classicist-apparatus)
+
+(defconst classicist-apparatus--fetch-step 2000
+  "How many lines to ask Perl for at a time, fetching a whole work.")
+
+(defvar-local classicist-apparatus--fetch nil
+  "In a fetching process\\='s buffer: what has come, and what to do with it.")
+
+(defun classicist-apparatus--fetch-text (corpus author work done)
+  "Fetch the whole text of CORPUS AUTHOR WORK, then call DONE with it.
+DONE gets HEADER, the first header\\='s lines, and LINES, a list of
+\\=(CIT . TEXT) in order.
+
+THROUGH THE BROWSER\\='S OWN CHANNEL, which sends each line with its
+citation as Lisp data -- the same data the browser draws and the bar reads.
+`Nn\\=' asks for the next N lines; at the end of a work Perl answers with no
+lines, and a header that differs from the first is the next work begun.  A
+header that repeats the first is not taken for a new work: the browser\\='s
+headers already misled the bar once."
+  (let ((buffer (diogenes--start-perl
+                 "apparatus-text"
+                 (diogenes--browse-interactively-script (list :type corpus)
+                                                        (list author work))
+                 #'classicist-apparatus--fetch-filter nil t)))
+    (with-current-buffer buffer
+      (setq classicist-apparatus--fetch
+            (list :pending "" :lines nil :header nil :first t :done done
+                  :timer (run-with-timer
+                          120 nil #'classicist-apparatus--fetch-give-up
+                          buffer))))
+    buffer))
+
+(defun classicist-apparatus--fetch-filter (process string)
+  "Read the Lisp forms in STRING from PROCESS, as many as are complete."
+  (let ((buffer (process-buffer process)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((state classicist-apparatus--fetch))
+          (when state
+            (plist-put state :pending (concat (plist-get state :pending)
+                                              string))
+            (catch 'incomplete
+              (while (plist-get state :pending)
+                (let* ((pending (plist-get state :pending))
+                       (read (condition-case nil
+                                 (read-from-string pending)
+                               ((end-of-file invalid-read-syntax)
+                                (throw 'incomplete nil)))))
+                  (plist-put state :pending (substring pending (cdr read)))
+                  (when (consp (car read))
+                    (classicist-apparatus--fetch-form process state
+                                                      (car read))))))))))))
+
+(defun classicist-apparatus--fetch-form (process state form)
+  "Take one FORM, (CIT HEADER . LINES), from PROCESS into STATE."
+  (let ((header (nth 1 form))
+        (lines (nthcdr 2 form)))
+    (cond
+     ((plist-get state :first)
+      (plist-put state :first nil)
+      (plist-put state :header header)
+      (plist-put state :lines (reverse lines))
+      (if lines
+          (classicist-apparatus--fetch-more process)
+        (classicist-apparatus--fetch-finish process state)))
+     ((or (null lines)
+          (and header (not (equal header (plist-get state :header)))))
+      (classicist-apparatus--fetch-finish process state))
+     (t
+      (plist-put state :lines (append (reverse lines)
+                                      (plist-get state :lines)))
+      (message "Fetching the text: %d lines" (length (plist-get state :lines)))
+      (classicist-apparatus--fetch-more process)))))
+
+(defun classicist-apparatus--fetch-more (process)
+  "Ask PROCESS for the next lines."
+  (process-send-string process (format "%dn\n" classicist-apparatus--fetch-step)))
+
+(defun classicist-apparatus--fetch-finish (process state)
+  "Stop PROCESS and hand what STATE holds to its continuation, outside the filter."
+  (let ((done (plist-get state :done))
+        (header (plist-get state :header))
+        (lines (nreverse (plist-get state :lines)))
+        (buffer (process-buffer process)))
+    ;; NOTHING MORE IS READ: the filter's loop stops at an empty pending,
+    ;; and would otherwise go on to forms for a process deleted below.
+    (plist-put state :pending nil)
+    (when (timerp (plist-get state :timer))
+      (cancel-timer (plist-get state :timer)))
+    (with-current-buffer buffer (setq classicist-apparatus--fetch nil))
+    (ignore-errors (process-send-string process "q\n"))
+    (ignore-errors (delete-process process))
+    (when (buffer-live-p buffer) (kill-buffer buffer))
+    (run-at-time 0 nil done header lines)))
+
+(defun classicist-apparatus--fetch-give-up (buffer)
+  "Abandon a fetch in BUFFER that has said nothing for too long."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when classicist-apparatus--fetch
+        (setq classicist-apparatus--fetch nil)
+        (when-let* ((process (get-buffer-process buffer)))
+          (ignore-errors (delete-process process)))
+        (kill-buffer buffer)
+        (message "Fetching the text timed out; nothing imported")))))
+
+(defun classicist-apparatus--tlg-editor (header)
+  "The TLG text\\='s editor, guessed from a browser HEADER\\='s lines.
+The TLG names its edition `ed. J. Burnet\\='; nil where it does not say."
+  (let ((text (if (listp header) (string-join header " ") (or header "")))
+        (case-fold-search nil))
+    (when (string-match "\\bed\\(?:d\\)?\\.\\s-*\\(?:[[:upper:]]\\.\\s-*\\)*\\([[:upper:]][[:alpha:]'’-]+\\)"
+                        text)
+      (match-string 1 text))))
+
+;;;###autoload
+(defun classicist-apparatus-import-oseo (page)
+  "File an apparatus from PAGE, saved out of Oxford Scholarly Editions.
+
+FROM A BROWSER ON THE WORK, whose whole text is fetched and the apparatus
+aligned with it: each note goes to the line its lemma is on in the TLG, is
+read against what the TLG prints there -- see `classicist-apparatus-against\\='
+-- and every place the two texts differ is recorded.  The page is the
+edition\\='s HTML, saved from the browser with \\=`Save Page As\\='.
+
+REPLACES the work\\='s store, which is kept beside itself as
+`.before-oseo\\=' first.  Asks for the TLG editor\\='s name, guessed from the
+browser\\='s header, and for the apparatus\\=' short name."
+  (interactive
+   (list (read-file-name "Saved OSEO page: " nil nil t nil
+                         (lambda (f) (or (file-directory-p f)
+                                         (string-match-p "\\.html?\\'" f))))))
+  (let ((reference (and (fboundp 'classicist-browser-reference)
+                        (classicist-browser-reference))))
+    (unless reference
+      (user-error "Not in a Diogenes browser on the work"))
+    (let* ((corpus (plist-get reference :corpus))
+           (author (plist-get reference :author))
+           (work (plist-get reference :work))
+           (script (or classicist-apparatus-oseo-script
+                       (expand-file-name "oseo-apparatus.py"
+                                         classicist-apparatus--here)))
+           (old (classicist-apparatus-read corpus author work)))
+      (unless (file-readable-p script)
+        (user-error "No %s -- set `classicist-apparatus-oseo-script'" script))
+      (unless (executable-find "python3")
+        (user-error "No python3 to run %s" (file-name-nondirectory script)))
+      (message "Fetching the text of %s %s:%s..." (upcase corpus) author work)
+      (classicist-apparatus--fetch-text
+       corpus author work
+       (lambda (header lines)
+         (classicist-apparatus--import-oseo-run
+          page corpus author work script header lines old))))))
+
+(defun classicist-apparatus--import-oseo-run (page corpus author work script
+                                                   header lines old)
+  "Write LINES for SCRIPT, run it on PAGE, and file the store it writes."
+  (unless lines
+    (user-error "No text came back for %s %s:%s" corpus author work))
+  (let* ((editor (read-string
+                  (format "The TLG text's editor (RET for %s): "
+                          (or (classicist-apparatus--tlg-editor header) "TLG"))
+                  nil nil (or (classicist-apparatus--tlg-editor header) "TLG")))
+         (short (read-string
+                 (format "The apparatus' short name (RET for %s): "
+                         (or (plist-get old :short) "the page's own"))
+                 nil nil (plist-get old :short)))
+         (tsv (make-temp-file "apparatus-tlg-" nil ".tsv"))
+         (file (classicist-apparatus--file corpus author work))
+         (out (generate-new-buffer " *oseo-apparatus*")))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'utf-8))
+            (with-temp-file tsv
+              (dolist (line lines)
+                (insert (if (fboundp 'classicist-citation-to-key)
+                            (classicist-citation-to-key (car line))
+                          (mapconcat (lambda (x) (format "%s" x))
+                                     (car line) "."))
+                        "\t"
+                        (replace-regexp-in-string "[\t\n]" " "
+                                                  (format "%s" (cdr line)))
+                        "\n"))))
+          (make-directory classicist-apparatus-directory t)
+          (when (file-exists-p file)
+            (copy-file file (concat file ".before-oseo") t))
+          (let ((status (apply #'call-process "python3" nil out nil
+                               (append
+                                (list script (expand-file-name page)
+                                      "--corpus" corpus "--author" author
+                                      "--work" work "--tlg" tsv
+                                      "--tlg-editor" editor
+                                      "--others" classicist-apparatus-others
+                                      "--out" file)
+                                (unless (string-blank-p (or short ""))
+                                  (list "--short" short))))))
+            (if (eq status 0)
+                (progn
+                  (classicist-apparatus--revert-bars corpus author work)
+                  (message "%s" (string-trim
+                                 (with-current-buffer out (buffer-string)))))
+              (pop-to-buffer out)
+              (setq out nil)
+              (user-error "%s failed; its output is shown"
+                          (file-name-nondirectory script)))))
+      (ignore-errors (delete-file tsv))
+      (when (buffer-live-p out) (kill-buffer out)))))
+
+;;;; ------------------------------------------------------------------
+;;;; CITATIONS, BOTH WAYS ROUND
+;;
+;; THE STORE AND THE BROWSER WRITE THE SAME PLACE DIFFERENTLY.  The store has
+;; `269c.8' for Plato and `1094a8' for Aristotle, as the grammars wrote them;
+;; the browser's `cit' property is a list of levels, `(269 c 8)' and
+;; `(1094a 8)', numbers and symbols mixed.  Neither form can be compared with
+;; the other, nor either with itself for ORDER, `string<' putting 1100a
+;; before 994a.
+;;
+;; SO BOTH BECOME TOKENS: every run of digits a number and every run of
+;; letters a string, whatever separated them.  `269c.8', `(269 c 8)' and
+;; `269c8' are all (269 "c" 8); `1094a8' and `(1094a 8)' are (1094 "a" 8).
+;; The two grammars collapse to one shape and nothing downstream needs to know
+;; which edition it is reading.
+
+(defun classicist-apparatus--tokens (text)
+  "TEXT as a list of numbers and lower-case letter runs, or nil.
+
+NIL FOR AN UNKNOWN PAGE.  Burnet\\='s grammar writes `?\\=' where a paste
+began before any page was named, and tokens without the page would match the
+same section and line on every page of the dialogue."
+  (when (and text (not (string-search "?" text)))
+    (let ((pos 0) (out nil) (case-fold-search nil))
+      (while (string-match "[0-9]+\\|[a-zA-Z]+" text pos)
+        (let ((run (match-string 0 text)))
+          (setq pos (match-end 0))
+          (push (if (memq (aref run 0) '(?0 ?1 ?2 ?3 ?4 ?5 ?6 ?7 ?8 ?9))
+                    (string-to-number run)
+                  (downcase run))
+                out)))
+      (nreverse out))))
+
+(defun classicist-apparatus--cit-tokens (cit)
+  "The browser citation CIT, a list of levels, as tokens."
+  (classicist-apparatus--tokens
+   (mapconcat (lambda (level) (format "%s" level)) cit ".")))
+
+(defun classicist-apparatus--compare (a b)
+  "-1, 0 or 1 as token list A is before, at or after B.
+Numbers numerically and letters alphabetically, so 994a comes before 1100a."
+  (catch 'done
+    (while (or a b)
+      (cond ((null a) (throw 'done -1))
+            ((null b) (throw 'done 1)))
+      (let ((x (car a)) (y (car b)))
+        (unless (equal x y)
+          (throw 'done
+                 (cond ((and (numberp x) (numberp y)) (if (< x y) -1 1))
+                       ((numberp x) -1)
+                       ((numberp y) 1)
+                       ((string< x y) -1)
+                       (t 1)))))
+      (setq a (cdr a)
+            b (cdr b)))
+    0))
+
+(defun classicist-apparatus--align (cit n)
+  "The last N tokens of CIT, or nil where it has fewer.
+
+A BROWSER MAY COUNT A LEVEL THE STORE DOES NOT: a work cited by book, Bekker
+page and line has an apparatus filed by Bekker page and line.  So the levels
+are matched from the right and anything to the left is ignored.
+
+THE BOOK IS NOT CHECKED, and could be.  Bekker and Stephanus pages run
+through a whole work, so the page already tells the lines of one book from
+another's -- and a book typed at the import as `I\\=' where the corpus counts
+`1\\=' would have hidden every entry in it, silently."
+  (let ((extra (- (length cit) n)))
+    (and (>= extra 0) (nthcdr extra cit))))
+
+(defun classicist-apparatus--label (tokens)
+  "TOKENS written as a citation: (269 \"c\" 8) is 269c8."
+  (mapconcat (lambda (x) (format "%s" x)) tokens ""))
+
+(defun classicist-apparatus--range-label (from to)
+  "FROM, and TO after a dash written only from where it differs.
+269d4 to 269d6 is `269d4–6\\=', and 269c4 to 270d4 is `269c4–270d4\\='."
+  (if (null to)
+      (classicist-apparatus--label from)
+    (let ((tail to) (head from))
+      (while (and (cdr tail) head (equal (car tail) (car head)))
+        (setq tail (cdr tail)
+              head (cdr head)))
+      (concat (classicist-apparatus--label from) "–"
+              (classicist-apparatus--label tail)))))
+
+;; A LEMMA THAT RUNS OVER LINES, which Burnet writes inside the note and not
+;; in its reference: `269 a 7 καὶ-8 ἀκηκόαμεν', `269 c 4 τὸ- 270 d 4 τροπή'.
+;; The parser files both under their first line, which is right, and keeps no
+;; end, so an entry about six lines showed only while the first was on the
+;; screen.
+;;
+;; READ HERE AND NOT IN THE PARSER, so that a store imported before this was
+;; written gets it too.  Recognised narrowly: a Greek letter, a dash, a
+;; reference, a space, a Greek letter -- the lemma's last word closing it.
+;; A dash between sigla or in a citation of a commentator has Latin on one
+;; side or the other and is not read as a range.
+(defconst classicist-apparatus--lemma-range-re
+  ;; THE COMBINING ACCENTS TOO, before the dash: a paste that arrives
+  ;; decomposed ends `τὸ' with U+0300 and not with a Greek letter.
+  (rx (any "\u0370-\u03ff" "\u1f00-\u1fff" "\u0300-\u036f")
+      (any "-–—")
+      (* space)
+      (optional (group (= 3 (any "0-9")) (optional (any "0-9"))) (* space))
+      (optional (group (any "a-e")) (* space))
+      (group (+ (any "0-9")))
+      (+ space)
+      (any "\u0370-\u03ff" "\u1f00-\u1fff"))
+  "A lemma's end, written inside its note.")
+
+(defun classicist-apparatus--lemma-end (note from)
+  "Where NOTE\\='s lemma ends, as tokens, or nil if it says nothing.
+FROM is where it begins, and supplies the page and section NOTE leaves out.
+Nil unless FROM has the three tokens both grammars give -- a page, a section
+or column, a line."
+  (when (and note (= (length from) 3))
+    (let ((case-fold-search nil))
+      (when (string-match classicist-apparatus--lemma-range-re note)
+        (let ((page (match-string 1 note))
+              (section (match-string 2 note))
+              (line (string-to-number (match-string 3 note))))
+          ;; NO PAGE HAS SIXTY LINES, in Stephanus or in Bekker: a bigger
+          ;; number is a page the regexp failed to see as one.
+          (when (<= 1 line 60)
+            (list (if page (string-to-number page) (nth 0 from))
+                  (or section (nth 1 from))
+                  line)))))))
+
+(defun classicist-apparatus--items (store)
+  "STORE\\='s entries, each as a plist ready to be matched.
+`:entry\\=' the entry, `:book\\=' its book, `:from\\=' and `:to\\=' its extent
+as tokens -- `:to\\=' nil for one line, and never before `:from\\='.  `:kind\\='
+is `note\\=', or `departure\\=' for a place where the TLG\\='s text and the
+apparatus\\=' edition read differently and no note says so.
+
+A STORE FROM A SAVED PAGE (`oseo\\=') HAS ITS EXTENTS WORKED OUT, against
+the TLG\\='s own lines; the lemma ranges a paste leaves in its notes are read
+only for a paste, where they are in the apparatus\\=' lineation and the only
+evidence there is."
+  (let ((out nil)
+        (paste (not (eq (plist-get store :grammar) 'oseo))))
+    (dolist (book (plist-get store :books))
+      (dolist (entry (plist-get book :entries))
+        (let* ((from (classicist-apparatus--tokens (plist-get entry :cite)))
+               (to (or (classicist-apparatus--tokens (plist-get entry :to))
+                       (and paste
+                            (classicist-apparatus--lemma-end
+                             (plist-get entry :note) from)))))
+          (push (list :entry entry
+                      :kind 'note
+                      :book (plist-get book :book)
+                      :from from
+                      :to (and to from
+                               (= (length to) (length from))
+                               (< (classicist-apparatus--compare from to) 0)
+                               to))
+                out))))
+    ;; THE DEPARTURES NO NOTE COVERS.  One a note covers is said by the note,
+    ;; read against the TLG; listing it again would say it twice.
+    (dolist (departure (plist-get store :departures))
+      (unless (plist-get departure :covered)
+        (let ((from (classicist-apparatus--tokens (plist-get departure :cite)))
+              (to (classicist-apparatus--tokens (plist-get departure :to))))
+          (push (list :entry departure
+                      :kind 'departure
+                      :from from
+                      :to (and to from
+                               (= (length to) (length from))
+                               (< (classicist-apparatus--compare from to) 0)
+                               to))
+                out))))
+    ;; IN THE TLG'S ORDER, the departures among the notes: stable, so notes
+    ;; on one line keep the order the edition printed them in.
+    (sort (nreverse out)
+          (lambda (a b)
+            (let ((fa (plist-get a :from)) (fb (plist-get b :from)))
+              (and fa fb (< (classicist-apparatus--compare fa fb) 0)))))))
+
+(defun classicist-apparatus--matches-p (item cit)
+  "Whether ITEM is about the line whose citation, as tokens, is CIT."
+  (let* ((from (plist-get item :from))
+         (to (plist-get item :to))
+         (here (and from (classicist-apparatus--align cit (length from)))))
+    (and here
+         (if to
+             (and (>= (classicist-apparatus--compare here from) 0)
+                  (<= (classicist-apparatus--compare here to) 0))
+           (equal here from)))))
+
+;;;; ------------------------------------------------------------------
+;;;; THE BAR
+
+(defgroup classicist-apparatus-bar nil
+  "The apparatus shown beside the text."
+  :group 'classicist-apparatus)
+
+(defcustom classicist-apparatus-display-action
+  '((display-buffer-in-direction) (direction . right) (window-width . 0.35))
+  "Where the bar appears, as a `display-buffer\\=' action.
+
+BESIDE THE TEXT, ON THE RIGHT, by dividing the browser\\='s window.  The bar is
+read against the lines it describes, so it wants them on the screen at once.
+
+AN `apparatus\\=' ENTRY IN `classicist-display-actions\\=' WINS over this, as
+the suite\\='s other kinds work.  NIL defers to the windows layer --
+`classicist-window-behaviour\\=', a preset, what is installed -- under the
+kind `apparatus\\='.  The more consistent answer, and the worse one where the
+behaviour is `reuse\\=': the bar would take the window of the text it is
+about.
+
+MOVED WITHOUT EDITING THIS: \\[universal-argument] \\[classicist-apparatus-bar]
+asks for a side and keeps it for the session."
+  :type 'sexp
+  :group 'classicist-apparatus-bar)
+
+(defcustom classicist-apparatus-delay 0.1
+  "Seconds after the text stops moving before the bar follows it.
+Short enough not to be noticed, and long enough that holding down a scrolling
+key redraws the bar once rather than at every line."
+  :type 'number
+  :group 'classicist-apparatus-bar)
+
+(defcustom classicist-apparatus-against t
+  "Whether a bar shows its apparatus read against the browser\\='s text.
+
+A STORE MADE FROM A SAVED PAGE knows, for every note, what the TLG prints
+where the apparatus\\='s edition prints the lemma -- see
+`classicist-apparatus-import-oseo\\='.  Non-nil shows a note as it reads
+against that text, the TLG\\='s editor among the witnesses:
+
+    ἀναπαύσομεν W Burnet: διαναπαύσωμεν βT Duke et al.
+
+where the apparatus printed `διαναπαύσωμεν βT: ἀναπαύσομεν W\\=' -- and
+shows, besides, the places where the two texts differ and no note says so.
+Nil shows the apparatus as printed, and nothing else.
+
+`s\\=' in a bar switches between the two, as does
+`classicist-apparatus-toggle-against\\='.  A store made from a paste knows
+nothing of the TLG and shows as printed either way."
+  :type 'boolean
+  :group 'classicist-apparatus-bar)
+
+(defcustom classicist-apparatus-mark-lines t
+  "Whether a line with entries is marked in the browser\\='s left fringe.
+The mark is how a reader sees WHICH line an entry is about without reading
+the references.  On a text terminal there is no fringe and nothing is
+shown."
+  :type 'boolean
+  :group 'classicist-apparatus-bar)
+
+(defface classicist-apparatus-mark
+  '((t :inherit font-lock-comment-face))
+  "The fringe mark on a line of the text that has entries."
+  :group 'classicist-apparatus-bar)
+
+(defface classicist-apparatus-departure
+  '((t :inherit font-lock-warning-face))
+  "A place where the TLG\\='s text and the apparatus\\=' edition differ."
+  :group 'classicist-apparatus-bar)
+
+(defface classicist-apparatus-unplaced
+  '((t :inherit shadow))
+  "A note whose lemma was not found in the text, filed by its own line."
+  :group 'classicist-apparatus-bar)
+
+(defface classicist-apparatus-cite
+  '((t :inherit font-lock-comment-face))
+  "The reference at the head of each entry.
+The browser\\='s own citation face, so the two columns read as one."
+  :group 'classicist-apparatus-bar)
+
+(defvar classicist-apparatus--direction nil
+  "The side the bar was moved to this session, or nil for the setting\\='s.")
+
+(defconst classicist-apparatus--directions
+  '((?l . left) (?r . right) (?a . above) (?b . below))
+  "The characters the side prompt takes.")
+
+(defvar classicist-apparatus-mode-map
+  (let ((m (make-sparse-keymap)))
+    (keymap-set m "RET" #'classicist-apparatus-goto)
+    (keymap-set m "s" #'classicist-apparatus-toggle-against)
+    (keymap-set m "n" #'next-line)
+    (keymap-set m "p" #'previous-line)
+    m)
+  "Keys in the bar.  `g\\=' rereads the store and `q\\=' puts it away.")
+
+(define-derived-mode classicist-apparatus-mode special-mode "Apparatus"
+  "The apparatus of the lines on the screen in a browser.
+\\<classicist-apparatus-mode-map>\
+\\[classicist-apparatus-goto] goes to an entry\\='s line in the text, `g\\='
+rereads the store, `q\\=' puts the bar away."
+  (setq-local truncate-lines nil)
+  (setq-local word-wrap t)
+  (setq-local revert-buffer-function #'classicist-apparatus--revert))
+
+;; A ROLE OF ITS OWN, by its mode, as the other modules register theirs.  Not
+;; autoloaded: the form names a variable of another file, and with
+;; `with-eval-after-load' it runs whichever of the two loads second.
+(with-eval-after-load 'classicist-windows
+  (add-to-list 'classicist-role-modes '(classicist-apparatus-mode . apparatus)))
+
+;;;;; Following the text
+
+(defvar classicist-apparatus--timer nil
+  "The refresh waiting to run, or nil.")
+
+(defvar classicist-apparatus--dirty nil
+  "Browser buffers whose bars want redrawing when the timer runs.")
+
+(defun classicist-apparatus--schedule (buffer)
+  "Redraw BUFFER\\='s bar shortly.
+
+AN ORDINARY TIMER AND NOT AN IDLE ONE.  The text arrives from a process, and
+an idle timer set while Emacs is already idle waits for the NEXT idle period
+-- which is after the reader\\='s next keypress.  The first page of a work
+would have had an empty bar until then."
+  (when (buffer-live-p buffer)
+    (cl-pushnew buffer classicist-apparatus--dirty))
+  (unless (timerp classicist-apparatus--timer)
+    (setq classicist-apparatus--timer
+          (run-with-timer classicist-apparatus-delay nil
+                          #'classicist-apparatus--run))))
+
+(defun classicist-apparatus--run ()
+  "Redraw every bar that asked to be."
+  (setq classicist-apparatus--timer nil)
+  (let ((buffers classicist-apparatus--dirty))
+    (setq classicist-apparatus--dirty nil)
+    (dolist (buffer buffers)
+      (when (buffer-live-p buffer)
+        ;; NOT AN ERROR IN A TIMER, which Emacs reports at every run and
+        ;; which would follow the reader through the whole text.
+        (with-demoted-errors "Apparatus: %S"
+          (classicist-apparatus--refresh buffer))))))
+
+;; THREE WAYS THE LINES ON THE SCREEN CHANGE, and a hook for each:
+;;
+;;   SCROLLING moves the window\\='s start, and `window-scroll-functions'
+;;   says so.  Not acted on there -- `window-end' is not valid while those
+;;   functions run, and a hook inside redisplay is no place to draw another
+;;   window -- only scheduled.
+;;
+;;   THE TEXT ARRIVING does not always scroll: the first page of a work, and
+;;   a page turned, land with the window\\='s start where it was.  So
+;;   `after-change-functions', which costs a timer check per insertion and
+;;   asks nothing of the browser\\='s filter.
+;;
+;;   THE WINDOW RESIZED shows more lines or fewer, and
+;;   `window-size-change-functions' says so.
+;;
+;; ALL BUFFER-LOCAL, on the browser alone.
+
+(defun classicist-apparatus--on-scroll (window _start)
+  "Schedule a redraw for the buffer in WINDOW."
+  (classicist-apparatus--schedule (window-buffer window)))
+
+(defun classicist-apparatus--on-resize (window-or-frame)
+  "Schedule a redraw for the buffer in WINDOW-OR-FRAME, if a window."
+  (when (windowp window-or-frame)
+    (classicist-apparatus--schedule (window-buffer window-or-frame))))
+
+(defun classicist-apparatus--on-change (&rest _)
+  "Schedule a redraw for this buffer."
+  (classicist-apparatus--schedule (current-buffer)))
+
+(defun classicist-apparatus--on-kill ()
+  "Take this browser\\='s bar with it, where the bar is following it."
+  (let ((bar classicist-apparatus--bar)
+        (me (current-buffer)))
+    (when (and (buffer-live-p bar)
+               (eq (buffer-local-value 'classicist-apparatus--source bar) me))
+      (classicist-apparatus--close bar)
+      (kill-buffer bar))))
+
+(define-minor-mode classicist-apparatus-follow-mode
+  "Keep this browser\\='s apparatus bar on the lines in view.
+Turned on and off by `classicist-apparatus-bar\\='."
+  :lighter " App"
+  (if classicist-apparatus-follow-mode
+      (progn
+        (add-hook 'window-scroll-functions
+                  #'classicist-apparatus--on-scroll nil t)
+        (add-hook 'window-size-change-functions
+                  #'classicist-apparatus--on-resize nil t)
+        (add-hook 'after-change-functions
+                  #'classicist-apparatus--on-change nil t)
+        (add-hook 'kill-buffer-hook #'classicist-apparatus--on-kill nil t))
+    (remove-hook 'window-scroll-functions #'classicist-apparatus--on-scroll t)
+    (remove-hook 'window-size-change-functions
+                 #'classicist-apparatus--on-resize t)
+    (remove-hook 'after-change-functions #'classicist-apparatus--on-change t)
+    (remove-hook 'kill-buffer-hook #'classicist-apparatus--on-kill t)
+    (classicist-apparatus--unmark (current-buffer))))
+
+;;;;; What is on the screen
+
+(defun classicist-apparatus--visible-lines (window)
+  "Each line WINDOW shows, as (CIT . POSITION), in order.
+
+READ FROM THE `cit\\=' PROPERTY, which every line of a browser carries on its
+text -- the same property `classicist-browser-citation-at\\=' reads -- and
+not from the citation printed at the line\\='s head, which a reader may have
+hidden.  POSITION is where that text begins.
+
+EVERY LINE, OF WHATEVER WORK.  A browser that pages past the end of a work
+goes on into the next, and a citation does not say which work it is in -- so
+the second work\\='s 12a3 can match the first\\='s apparatus.  A guard was
+written against that, crediting each line to the browser header above it,
+and removed: Diogenes sends a header with only some fetches and turning a
+page empties the buffer, so after the first turn no header is left to read,
+and the guard rejected every line on the screen."
+  (with-current-buffer (window-buffer window)
+    (let* ((start (window-start window))
+           ;; UPDATE, because this runs from a timer and the last redisplay
+           ;; may not have reached the text that has just arrived.
+           (end (or (window-end window t) (point-max)))
+           (pos start)
+           (out nil))
+      (while (< pos end)
+        (let ((cit (get-text-property pos 'cit))
+              (next (next-single-property-change pos 'cit nil end)))
+          (when cit
+            (push (cons cit pos) out))
+          (setq pos next)))
+      (nreverse out))))
+
+(defun classicist-apparatus--unmark (browser)
+  "Take BROWSER\\='s fringe marks away."
+  (when (buffer-live-p browser)
+    (with-current-buffer browser
+      (mapc #'delete-overlay classicist-apparatus--marks)
+      (setq classicist-apparatus--marks nil))))
+
+(defun classicist-apparatus--mark (browser marks)
+  "Mark lines of BROWSER in the left fringe, MARKS being (POSITION . KIND).
+A line with a note gets a triangle; a line with only a departure, an
+exclamation mark.  The old marks go first: a page turned or added leaves
+them anywhere."
+  (classicist-apparatus--unmark browser)
+  (when classicist-apparatus-mark-lines
+    (with-current-buffer browser
+      (pcase-dolist (`(,position . ,kind) marks)
+        (let ((overlay (make-overlay position position nil t nil)))
+          (overlay-put overlay 'before-string
+                       (propertize " " 'display
+                                   (if (eq kind 'departure)
+                                       '(left-fringe exclamation-mark
+                                                     classicist-apparatus-departure)
+                                     '(left-fringe right-triangle
+                                                   classicist-apparatus-mark))))
+          (overlay-put overlay 'classicist-apparatus t)
+          (push overlay classicist-apparatus--marks))))))
+
+(defun classicist-apparatus--browser-window (browser bar)
+  "The window showing BROWSER that BAR should follow, or nil.
+The selected window if it is one, else one on BAR\\='s frame, else any."
+  (let ((bar-window (get-buffer-window bar t)))
+    (cond ((eq (window-buffer (selected-window)) browser) (selected-window))
+          ((and bar-window
+                (get-buffer-window browser (window-frame bar-window))))
+          (t (get-buffer-window browser t)))))
+
+(defun classicist-apparatus--refresh (browser)
+  "Redraw BROWSER\\='s bar, if it is on the screen, and mark its lines.
+
+ONE PASS OVER THE LINES ON THE SCREEN, for both.  Each distinct citation is
+tokenised once and matched against the store; the entries that match are
+the bar, and the lines they match are the marks.
+
+A BAR PUT AWAY TAKES ITS MARKS WITH IT, or they would sit on lines the
+reader can no longer see the entries for."
+  (let ((bar (buffer-local-value 'classicist-apparatus--bar browser)))
+    (if (not (and (buffer-live-p bar) (get-buffer-window bar t)))
+        (classicist-apparatus--unmark browser)
+      (when-let* ((window (classicist-apparatus--browser-window browser bar)))
+        (let* ((lines (classicist-apparatus--visible-lines window))
+               (visible (delete-dups (mapcar #'car lines)))
+               (tokens (mapcar (lambda (cit)
+                                 (cons cit
+                                       (classicist-apparatus--cit-tokens cit)))
+                               visible))
+               ;; THE DEPARTURES ONLY WHEN READ AGAINST THE TEXT.  As printed,
+               ;; the bar is the apparatus and nothing else.
+               (items (with-current-buffer bar
+                        (if (classicist-apparatus--against-p)
+                            classicist-apparatus--items-cache
+                          (seq-remove (lambda (item)
+                                        (eq (plist-get item :kind) 'departure))
+                                      classicist-apparatus--items-cache))))
+               (shown (seq-filter
+                       (lambda (item)
+                         (seq-some (lambda (pair)
+                                     (and (cdr pair)
+                                          (classicist-apparatus--matches-p
+                                           item (cdr pair))))
+                                   tokens))
+                       items))
+               ;; THE LINES TO MARK, against the few entries shown rather
+               ;; than the whole store.
+               ;; EACH LINE MARKED BY THE KIND OF WHAT IS ON IT: a note, or
+               ;; only a departure.
+               (hit (delq nil
+                          (mapcar
+                           (lambda (pair)
+                             (when-let* ((here (and (cdr pair)
+                                                    (seq-filter
+                                                     (lambda (item)
+                                                       (classicist-apparatus--matches-p
+                                                        item (cdr pair)))
+                                                     shown))))
+                               (cons (car pair)
+                                     (if (seq-some (lambda (item)
+                                                     (eq (plist-get item :kind)
+                                                         'note))
+                                                   here)
+                                         'note 'departure))))
+                           tokens))))
+          (with-current-buffer bar
+            (setq classicist-apparatus--source browser)
+            (classicist-apparatus--render visible shown))
+          (classicist-apparatus--mark
+           browser (delq nil
+                         (mapcar (lambda (line)
+                                   (when-let* ((kind (cdr (assoc (car line) hit))))
+                                     (cons (cdr line) kind)))
+                                 lines))))))))
+
+(defun classicist-apparatus--citation-string (cit)
+  "CIT as the browser would write it, for the header."
+  (if (fboundp 'classicist-citation-to-string)
+      (classicist-citation-to-string cit classicist-apparatus--labels)
+    (mapconcat (lambda (x) (format "%s" x)) cit ".")))
+
+(defun classicist-apparatus--against-p ()
+  "Whether this bar shows its notes read against the browser\\='s text."
+  (and classicist-apparatus-against
+       (plist-get classicist-apparatus--store :aligned)))
+
+(defun classicist-apparatus--header (shown visible)
+  "The bar\\='s header: whose it is, the lines in view, SHOWN of how many.
+VISIBLE is the browser\\='s citations, in order.
+
+WHOSE IT IS ON EVERY SCREEN, and first.  Bywater\\='s `Kb\\=' is not Ross\\='s,
+and a variant read without its editor is a variant misread.  The full names
+are the help echo.  And which way it is being read: against the TLG\\='s
+editor, or as printed."
+  (let ((store classicist-apparatus--store))
+    (concat
+     " "
+     ;; PERCENT SIGNS DOUBLED, a header line being a mode-line construct.
+     (propertize (string-replace
+                  "%" "%%"
+                  (truncate-string-to-width
+                   (classicist-apparatus--whose store) 60 nil nil t))
+                 'face 'bold
+                 'help-echo (format "Apparatus: %s\nText: %s"
+                                    (plist-get store :apparatus)
+                                    (plist-get store :edition)))
+     (when (plist-get store :aligned)
+       (if (classicist-apparatus--against-p)
+           (format " · against %s"
+                   (string-replace "%" "%%"
+                                   (or (plist-get store :tlg-editor) "the TLG")))
+         " · as printed"))
+     (when visible
+       (concat " · "
+               (classicist-apparatus--citation-string (car visible))
+               (when (cdr visible)
+                 (concat "–" (classicist-apparatus--citation-string
+                              (car (last visible)))))))
+     (format " · %d" shown))))
+
+(defun classicist-apparatus--text-of (item)
+  "What the bar prints for ITEM, and its face, as (TEXT . FACE)."
+  (let ((entry (plist-get item :entry)))
+    (if (eq (plist-get item :kind) 'departure)
+        (cons (or (plist-get entry :against) "") 'classicist-apparatus-departure)
+      (cons (or (and (classicist-apparatus--against-p)
+                     (plist-get entry :against))
+                (plist-get entry :note)
+                "")
+            (and (eq (plist-get entry :lemma-found) 'missing)
+                 'classicist-apparatus-unplaced)))))
+
+(defun classicist-apparatus--echo (item)
+  "The help echo for ITEM: what its sigla mean, and how it was placed."
+  (let* ((entry (plist-get item :entry))
+         (sigla (plist-get classicist-apparatus--store :sigla))
+         (meanings (delq nil
+                         (mapcar (lambda (siglum)
+                                   (when-let* ((m (cdr (assoc siglum sigla))))
+                                     (format "%s  %s" siglum m)))
+                                 (plist-get entry :sigla)))))
+    (string-join
+     (delq nil
+           (list (and (eq (plist-get item :kind) 'departure)
+                      (format "The TLG's text and %s's differ here; no note."
+                              (classicist-apparatus--whose
+                               classicist-apparatus--store)))
+                 (and (eq (plist-get entry :lemma-found) 'missing)
+                      (format "Lemma not found in the text: filed by the \
+apparatus' own line, %s." (plist-get entry :oct)))
+                 (and (plist-get entry :oct)
+                      (not (equal (plist-get entry :oct)
+                                  (plist-get entry :cite)))
+                      (format "The apparatus' line is %s." (plist-get entry :oct)))
+                 (and meanings (string-join meanings "\n"))))
+     "\n")))
+
+(defun classicist-apparatus--render (visible shown)
+  "Fill this bar with SHOWN, the entries about VISIBLE, the browser\\='s
+citations in order.
+
+A REFERENCE ONCE FOR SEVERAL NOTES ON ONE LINE, as an edition prints them.
+The note wraps under itself and not under the reference, by `wrap-prefix\\='.
+A note whose lemma was not found is marked `?\\=' and shown faintly."
+  (let* ((labels (mapcar (lambda (item)
+                           (concat
+                            (classicist-apparatus--range-label
+                             (plist-get item :from) (plist-get item :to))
+                            (if (eq (plist-get (plist-get item :entry)
+                                               :lemma-found)
+                                    'missing)
+                                "?" "")))
+                         shown))
+         (width (1+ (apply #'max 6 (mapcar #'length labels))))
+         (indent (make-string width ?\s))
+         (inhibit-read-only t)
+         (last nil))
+    (erase-buffer)
+    (cl-loop for item in shown
+             for label in labels
+             do (let ((start (point))
+                      (text (classicist-apparatus--text-of item))
+                      (echo (classicist-apparatus--echo item)))
+                  (if (equal label last)
+                      (insert indent)
+                    (insert-text-button label
+                                        'face 'classicist-apparatus-cite
+                                        'action #'classicist-apparatus--button
+                                        'follow-link t
+                                        'help-echo "Go to this line in the text")
+                    (insert (make-string (- width (length label)) ?\s)))
+                  (insert (if (cdr text)
+                              (propertize (car text) 'face (cdr text))
+                            (car text))
+                          "\n")
+                  (add-text-properties start (point)
+                                       (list 'classicist-apparatus-item item
+                                             'wrap-prefix indent))
+                  (when (and echo (not (string-empty-p echo)))
+                    (put-text-property (+ start (length label)) (1- (point))
+                                       'help-echo echo))
+                  (setq last label)))
+    (when (null shown)
+      (insert (propertize (if visible
+                              "Nothing in this apparatus on these lines."
+                            "No lines of the text on the screen.")
+                          'face 'shadow)))
+    (setq header-line-format (classicist-apparatus--header (length shown)
+                                                           visible))
+    (goto-char (point-min))
+    ;; THE WINDOW TOO, which keeps its own point and would otherwise stay
+    ;; wherever it was in text that is no longer there.
+    (dolist (window (get-buffer-window-list (current-buffer) nil t))
+      (set-window-point window (point-min))
+      (set-window-start window (point-min)))))
+
+(defun classicist-apparatus-toggle-against ()
+  "Switch every bar between the apparatus read against the text, and as printed.
+See `classicist-apparatus-against\\='."
+  (interactive)
+  (setq classicist-apparatus-against (not classicist-apparatus-against))
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and (derived-mode-p 'classicist-apparatus-mode)
+                 (buffer-live-p classicist-apparatus--source))
+        (classicist-apparatus--refresh classicist-apparatus--source))))
+  (message (if classicist-apparatus-against
+               "Apparatus read against the text"
+             "Apparatus as printed")))
+
+;;;;; Going to a line
+
+(defun classicist-apparatus--button (button)
+  "Go to the line of the entry BUTTON heads."
+  (classicist-apparatus-goto (button-start button)))
+
+(defun classicist-apparatus-goto (&optional position)
+  "Go to the line in the text that the entry at POSITION, or point, is about.
+
+ONLY AMONG THE LINES LOADED.  The browser holds what has been fetched, and an
+entry is shown only when its line is on the screen -- so from the bar the
+line is always there to be found.  A bar left showing an older page says so
+rather than fetching."
+  (interactive)
+  (let ((item (get-text-property (or position (point))
+                                 'classicist-apparatus-item))
+        (source classicist-apparatus--source))
+    (unless item
+      (user-error "No entry here"))
+    (unless (buffer-live-p source)
+      (user-error "The text this bar followed is gone"))
+    (let* ((from (plist-get item :from))
+           (n (length from))
+           (found
+            (with-current-buffer source
+              (save-excursion
+                (goto-char (point-min))
+                (let ((match (text-property-search-forward
+                              'cit nil
+                              (lambda (_ value)
+                                (and value
+                                     (equal (classicist-apparatus--align
+                                             (classicist-apparatus--cit-tokens
+                                              value)
+                                             n)
+                                            from))))))
+                  (and match (prop-match-beginning match)))))))
+      (if (not found)
+          (message "%s is not among the lines loaded"
+                   (classicist-apparatus--label from))
+        (let ((window (get-buffer-window source t)))
+          (if window
+              (progn (select-window window)
+                     (goto-char found))
+            (pop-to-buffer source)
+            (goto-char found)))))))
+
+;;;;; Showing it
+
+(defun classicist-apparatus--revert (&rest _)
+  "Read this bar\\='s store again, and redraw."
+  (let* ((store classicist-apparatus--store)
+         (fresh (classicist-apparatus-read (plist-get store :corpus)
+                                           (plist-get store :author)
+                                           (plist-get store :work))))
+    (when fresh
+      (setq classicist-apparatus--store fresh
+            classicist-apparatus--items-cache
+            (classicist-apparatus--items fresh)))
+    (if (buffer-live-p classicist-apparatus--source)
+        (classicist-apparatus--refresh classicist-apparatus--source)
+      (classicist-apparatus--render nil nil))))
+
+(defun classicist-apparatus--bar-for (browser store labels)
+  "The bar for STORE, following BROWSER, made if need be.
+LABELS are the browser\\='s names for its work\\='s levels.
+
+ONE BAR TO A WORK, named as its store is.  Two browsers on one work share
+it, and it shows whichever was last moved."
+  (let ((bar (get-buffer-create
+              (format "*Apparatus %s%s-%s*"
+                      (plist-get store :corpus)
+                      (plist-get store :author)
+                      (plist-get store :work)))))
+    (with-current-buffer bar
+      (unless (derived-mode-p 'classicist-apparatus-mode)
+        (classicist-apparatus-mode))
+      ;; AFTER THE MODE, which kills local variables.
+      (setq classicist-apparatus--store store
+            classicist-apparatus--items-cache
+            (classicist-apparatus--items store)
+            classicist-apparatus--labels labels
+            classicist-apparatus--source browser))
+    (with-current-buffer browser
+      (setq classicist-apparatus--bar bar))
+    bar))
+
+(defun classicist-apparatus--ask-direction ()
+  "Ask which side, one character, and remember it for the session."
+  (let ((char (read-char-choice
+               "Apparatus: (l)eft (r)ight (a)bove (b)elow "
+               (mapcar #'car classicist-apparatus--directions))))
+    (setq classicist-apparatus--direction
+          (cdr (assq char classicist-apparatus--directions)))))
+
+(defun classicist-apparatus--action (browser-window)
+  "The `display-buffer\\=' action for the bar beside BROWSER-WINDOW, or nil.
+
+THE READER\\='S `apparatus\\=' ENTRY IN `classicist-display-actions\\=' FIRST,
+then `classicist-apparatus-display-action\\='.  A side chosen this session
+replaces the direction either gives, and its size is carried across to the
+other axis: a third of the width on the right is a third of the height
+below.
+
+THE BROWSER\\='S WINDOW IS NAMED as the one to divide, unless the action
+names one, so that the bar goes beside the text even when the command was
+given from somewhere else."
+  (let ((base (or (and (boundp 'classicist-display-actions)
+                       (cdr (assq 'apparatus classicist-display-actions)))
+                  classicist-apparatus-display-action)))
+    (when base
+      (let* ((functions (car base))
+             (alist (cdr base))
+             (direction classicist-apparatus--direction)
+             (size (or (cdr (assq 'window-width alist))
+                       (cdr (assq 'window-height alist)))))
+        (when direction
+          (setq alist
+                (append (list (cons 'direction direction))
+                        (when size
+                          (list (cons (if (memq direction '(left right))
+                                          'window-width
+                                        'window-height)
+                                      size)))
+                        (seq-remove (lambda (cell)
+                                      (memq (car cell)
+                                            '(direction window-width
+                                                        window-height)))
+                                    alist))))
+        (when (and (window-live-p browser-window)
+                   (not (assq 'window alist)))
+          (setq alist (cons (cons 'window browser-window) alist)))
+        (cons functions alist)))))
+
+(defun classicist-apparatus--show (bar browser-window)
+  "Put BAR on the screen beside BROWSER-WINDOW, without selecting it."
+  (let ((action (classicist-apparatus--action browser-window)))
+    (if (fboundp 'classicist-display-buffer)
+        (classicist-display-buffer bar :kind 'apparatus :action action
+                                   :no-select t)
+      (display-buffer bar (or action '(nil (inhibit-same-window . t)))))))
+
+(defun classicist-apparatus--close (bar)
+  "Put away every window showing BAR, as `quit-window\\=' would.
+A window made for it is deleted, a frame made for it too, and a window it
+merely borrowed goes back to what it showed before.  The buffer stays."
+  (dolist (window (get-buffer-window-list bar nil t))
+    (when (window-live-p window)
+      (ignore-errors (quit-restore-window window 'bury)))))
+
+;;;###autoload
+(defun classicist-apparatus-bar (&optional move)
+  "Show this work\\='s apparatus beside the text, or put it away.
+
+THE ENTRIES FOR THE LINES ON THE SCREEN, and they follow the text: scroll,
+page, add a page, and the bar changes with it.  Each reference is a button
+to its line.
+
+A TOGGLE.  Pressed again, with the bar showing, it is put away and stops
+following.  From inside the bar it is put away too.
+
+MOVE, a prefix argument, asks for a side -- left, right, above, below -- and
+keeps the answer for the session, moving a bar already showing.
+
+THE APPARATUS IS ONE IMPORTED, by `classicist-apparatus-import\\=', and the
+header says whose it is."
+  (interactive "P")
+  (if (derived-mode-p 'classicist-apparatus-mode)
+      (let ((source classicist-apparatus--source)
+            (bar (current-buffer)))
+        (when (buffer-live-p source)
+          (with-current-buffer source (classicist-apparatus-follow-mode -1)))
+        (classicist-apparatus--close bar))
+    (let ((reference (and (fboundp 'classicist-browser-reference)
+                          (classicist-browser-reference))))
+      (unless reference
+        (user-error "Not in a Diogenes browser"))
+      (let* ((corpus (plist-get reference :corpus))
+             (author (plist-get reference :author))
+             (work (plist-get reference :work))
+             (store (classicist-apparatus-read corpus author work)))
+        (unless store
+          (user-error
+           (substitute-command-keys
+            "No apparatus for %s %s:%s -- \\[classicist-apparatus-import] \
+to import one")
+           (upcase corpus) author work))
+        (let* ((browser (current-buffer))
+               (bar (classicist-apparatus--bar-for
+                     browser store (plist-get reference :labels)))
+               (shown (get-buffer-window bar t)))
+          (cond
+           ((and shown (not move))
+            (classicist-apparatus-follow-mode -1)
+            (classicist-apparatus--close bar)
+            (message "Apparatus put away"))
+           (t
+            (when move
+              (classicist-apparatus--ask-direction)
+              (classicist-apparatus--close bar))
+            (classicist-apparatus--show bar (selected-window))
+            (classicist-apparatus-follow-mode 1)
+            (classicist-apparatus--refresh browser))))))))
+
+;;;; ------------------------------------------------------------------
+;;;; KEYS
+
+(defcustom classicist-apparatus-keys
+  '((classicist-apparatus-bar . "C-c v v")
+    (classicist-apparatus-import . "C-c v i"))
+  "The keys this file binds in a browser buffer, as (COMMAND . KEY).
+Nil for a KEY binds nothing.  Consulted when the keys are installed, so set
+it before the browser loads.
+
+`v\\=' FOR VARIANTS, `C-c a\\=' and `C-c C-a\\=' being taken.  A key another
+module has bound in the browser is left to it."
+  :type '(alist :key-type function
+                :value-type (choice key-sequence (const :tag "Unbound" nil)))
+  :group 'classicist-apparatus)
+
+;;;###autoload
+(defun classicist-apparatus-install-keys ()
+  "Bind `classicist-apparatus-keys\\=' in the browser.
+Interactive, so that a reader who wakes the `apparatus\\=' feature in a
+running Emacs need not restart."
+  (interactive)
+  (when (boundp 'classicist-browser-mode-map)
+    (let ((map (symbol-value 'classicist-browser-mode-map)))
+      (pcase-dolist (`(,command . ,key) classicist-apparatus-keys)
+        (when key
+          (let ((taken (keymap-lookup map key)))
+            ;; A NUMBER is `lookup-key' saying a prefix of KEY is bound to
+            ;; a command, which is taken as surely as KEY itself.
+            (if (and taken (not (eq taken command)) (not (keymapp taken)))
+                (message "classicist-apparatus: %s is %s already; not bound"
+                         key taken)
+              (keymap-set map key command))))))))
+
+;; INSTALLED WHEN THE BROWSER LOADS, and only when the feature is awake.  The
+;; cookie copies this into the generated autoloads, where it runs before this
+;; file is loaded -- so it asks nothing of this file beyond a name, and
+;; `classicist-apparatus-install-keys' is autoloaded and therefore nameable.
+;;;###autoload
+(with-eval-after-load 'classicist-browser
+  (when (and (fboundp 'classicist-feature-p)
+             (classicist-feature-p 'apparatus))
+    (classicist-apparatus-install-keys)))
 
 (provide 'classicist-apparatus)
 

@@ -1,0 +1,1135 @@
+#!/usr/bin/env python3
+r"""An apparatus saved out of Oxford Scholarly Editions, filed against the TLG.
+
+    python3 oseo-apparatus.py PAGE.html --corpus tlg --author 0059 --work 008 \
+        [--tlg TEXT.tsv] [--short "Duke et al."] --out STORE.eld
+
+WHY THE SAVED PAGE AND NOT A PASTE.  A paste is the apparatus as printed, and
+Burnet prints a page only when it changes: the Statesman's paste lost the
+names of its first eleven pages, and every note was filed by the reference it
+prints -- in the OCT's lineation.  The saved page ties every note to a
+MILESTONE in the text, and every milestone carries its full Stephanus
+reference: `sortable-milestone="0257d0002-"' is 257d2.  And it carries the
+OCT's text, line by line, which is what makes the second half possible.
+
+WHY THE TLG TEXT.  The browser shows the TLG, which is Burnet's text of 1900;
+the apparatus is the OCT of 1995.  Where the two divide lines differently a
+note filed by the OCT's line lands on the wrong line of the TLG, and where
+they read differently there is nothing on the screen to say so.  So the two
+texts are ALIGNED word by word, and
+
+  each note goes to the TLG line its LEMMA is on -- the words it is about,
+  found on its OCT line and carried across the alignment; a note with no
+  Greek lemma goes where the first word of its OCT line goes;
+
+  every place the two texts differ is recorded as a DEPARTURE: what the OCT
+  prints, what the TLG prints, and the TLG line.
+
+Words are compared without accents, breathings, case, punctuation or
+brackets, so a departure is a different word and not a different accent.
+
+TEXT.tsv is the TLG text, one line to a row, `CITATION<TAB>TEXT', the
+citation as `classicist-citation-to-key' writes it: `258.b.1'.  Emacs writes
+it; see `classicist-apparatus-import-oseo'.  Without it the notes are filed
+by the OCT's own lines and no departures are found.
+
+NOTHING HERE IS SHIPPED.  The page is the reader's, saved from a subscription
+they hold; the store this writes stays on their machine.
+"""
+import argparse
+import datetime
+import difflib
+import html.parser
+import re
+import sys
+import unicodedata
+
+LINE_MS = re.compile(r"^(\d{4})([a-e])(\d{4})-$")
+GREEK = r"\u0370-\u03ff\u1f00-\u1fff"
+GREEK_WORD = re.compile(r"[%s\u0300-\u036f'’ʼ]+" % GREEK)
+STRIP = "\u200e\u200f"
+
+
+def clean(text):
+    for c in STRIP:
+        text = text.replace(c, "")
+    return text.replace("\xa0", " ")
+
+
+# LATIN LETTERS STANDING IN FOR GREEK, which the saved Statesman has: a Latin
+# `o' for omicron fifteen times, `v' for nu five, `p' for rho and `e' for
+# epsilon twice each.  `τακτικὸν' with a Latin o fell into two words and
+# matched nothing.  Mapped only inside a word that has Greek in it, so a
+# siglum or an editor's name is left alone.
+#
+# LOWER CASE ONLY, and never in a token with a Latin capital in it: `βTW' is
+# three sigla, and mapping its T to a tau made it a Greek word.
+LOOKALIKE = str.maketrans({
+    "a": "α", "e": "ε", "o": "ο", "v": "ν", "p": "ρ", "r": "ρ", "s": "σ",
+    "i": "ι", "k": "κ", "t": "τ", "u": "υ", "x": "χ", "n": "η"})
+
+# THE GREEK SIGLA, read off the page: `β', `Π', `Π2'.  Added to by `main'.
+GREEK_SIGLA = {"β", "Π"}
+
+
+def is_sigla(token):
+    """Whether TOKEN is sigla rather than a word: `βT', `βTW', `Wsv', `Π1'.
+
+    One with a Latin capital in it, or one beginning with a Greek siglum and
+    going on in Latin letters or digits.  A Greek word has neither."""
+    t = clean(token).strip(".,;:()[]〈〉")
+    if not t:
+        return False
+    if re.search(r"[A-Z]", t):
+        return True
+    for g in sorted(GREEK_SIGLA, key=len, reverse=True):
+        if t.startswith(g) and re.fullmatch(r"[A-Za-z0-9]*", t[len(g):]):
+            return True
+    return False
+
+
+def greekish(raw):
+    """RAW with Latin look-alikes made Greek, in each word of it that is
+    Greek: one with a Greek letter and no Latin capital.
+
+    WORD BY WORD, not the whole string: applied to a note's head at once it
+    made the Latin `om.' a Greek omicron, which joined the lemma forty times,
+    and `post' into `ροστ'."""
+    return re.sub(r"\S+", lambda m: m.group(0).translate(LOOKALIKE)
+                  if re.search("[%s]" % GREEK, m.group(0))
+                  and not re.search(r"[A-Z]", m.group(0)) else m.group(0),
+                  raw)
+
+
+def norm(word):
+    """WORD for comparison: no accents, no case, no punctuation, sigma one."""
+    w = unicodedata.normalize("NFD", word)
+    w = "".join(c for c in w if unicodedata.category(c) != "Mn")
+    w = w.lower().replace("ς", "σ").replace("ϲ", "σ")
+    return "".join(c for c in w if "\u03b1" <= c <= "\u03c9")
+
+
+def accented(word):
+    """WORD for comparison WITH its accents, breathings and elision.
+
+    For the cases where only they tell a lemma from a recorded variant:
+    `τούτοισι' and the deictic `τουτοισί', `νομίσασʼ' and `νομίσας'.  A grave
+    is an acute, being only the word's place in the sentence."""
+    w = unicodedata.normalize("NFD", greekish(clean(word)))
+    w = w.replace("\u0300", "\u0301").lower()
+    w = re.sub("[’ʼ']", "’", w)
+    w = "".join(c for c in w if unicodedata.category(c) == "Mn"
+                or "\u03b1" <= c <= "\u03c9" or c in "ςϲ’")
+    w = w.replace("ς", "σ").replace("ϲ", "σ")
+    return unicodedata.normalize("NFC", w)
+
+
+def words(text):
+    """The Greek words of TEXT, as (ORIGINAL, NORMALISED).
+
+    A word wholly in capitals is a SPEAKER -- `ΣΩ.' -- which the TLG prints in
+    the line and the OCT sets apart, and is left out of both."""
+    out = []
+    for raw in clean(text).split():
+        for w in GREEK_WORD.findall(greekish(raw)):
+            letters = [c for c in w if c.isalpha()]
+            if len(letters) >= 2 and all(c.isupper() for c in letters):
+                continue
+            n = norm(w)
+            if n:
+                out.append((w, n))
+    return out
+
+
+class Page(html.parser.HTMLParser):
+    """The saved page, read for its lines, its notes and its sigla."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.milestones = {}          # id -> sortable value
+        self.lines = []               # [(KEY, TEXT)] in order
+        self.notes = []               # [(MILESTONE-ID, PIECES)]
+        self.sigla = {}               # siglum -> what it means
+        self.editors = None
+        self.published = None
+        self.stack = []               # [(TAG, ROLE)]
+        self.line = None
+        self.container = None         # milestone id of the note container
+        self.pieces = None            # [(TEXT, IN-ABBR)] of the current note
+        self.abbr = None              # title of the abbr being read
+        self.meta = None
+
+    def role(self):
+        for _, r in reversed(self.stack):
+            if r:
+                return r
+        return None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = (a.get("class") or "").split()
+        role = None
+        if tag == "span" and "lineMilestone" in cls and a.get("id"):
+            v = a.get("sortable-milestone") or ""
+            self.milestones[a["id"]] = v
+            if LINE_MS.match(v):
+                self.line = v
+                self.lines.append([v, ""])
+        if tag == "div" and "paratextContainer" in cls:
+            if "paradiamond" in cls:
+                self.container = next((c[len("legend-"):] for c in cls
+                                       if c.startswith("legend-")), None)
+                role = "apparatus"
+            else:
+                role = "other-note"
+        elif tag == "div" and "notep" in cls and self.role() == "apparatus":
+            self.pieces = []
+            role = "notep"
+        elif tag == "span" and "textNode" in cls and self.role() is None:
+            role = "text"
+        elif tag == "span" and ("speaker" in cls or "lineNumber" in cls
+                                or "legend" in cls or "page-break" in cls):
+            role = "skip"
+        elif tag == "abbr" and self.pieces is not None:
+            self.abbr = a.get("title")
+        elif "editors" in cls:
+            role = "editors"
+        elif "metadataLabel" in cls:
+            role = "meta-label"
+        elif "metadataValue" in cls:
+            role = "meta-value"
+        if tag in ("br", "img", "input", "meta", "link", "hr"):
+            return
+        self.stack.append((tag, role))
+
+    def handle_endtag(self, tag):
+        if tag == "abbr":
+            self.abbr = None
+        while self.stack:
+            t, r = self.stack.pop()
+            if r == "notep" and self.pieces is not None:
+                self.notes.append((self.container, self.pieces))
+                self.pieces = None
+            if t == tag:
+                break
+
+    def handle_data(self, data):
+        r = self.role()
+        if self.pieces is not None and r in ("notep",):
+            if self.abbr is not None:
+                siglum = clean(data).strip()
+                if siglum:
+                    self.sigla.setdefault(siglum, self.abbr)
+                self.pieces.append((data, True))
+            else:
+                self.pieces.append((data, False))
+        elif r == "text" and self.line is not None:
+            self.lines[-1][1] += data
+        elif r == "editors" and self.editors is None:
+            if data.strip():
+                self.editors = clean(data).strip()
+        elif r == "meta-label":
+            self.meta = clean(data).strip()
+        elif r == "meta-value" and self.meta and data.strip():
+            if self.meta.lower().startswith("published in print"):
+                self.published = self.published or clean(data).strip()
+
+
+REF = re.compile(r"^\s*(?:(\d{3,4})\s+)?([a-e])\s*(\d+)\s+")
+RANGE_END = re.compile(r"^\s*[-–—]\s*(?:(\d{3,4})\s*)?(?:([a-e])\s*)?(\d+)\s+")
+
+
+def key_of(value):
+    m = LINE_MS.match(value)
+    return (int(m.group(1)), m.group(2), int(m.group(3)))
+
+
+def lemma(pieces):
+    """(WORDS, END, MODEL) of a note, from its PIECES as the page gives them.
+
+    WORDS are the Greek it is about, normalised: the text BEFORE THE FIRST
+    SIGLUM, the page marking every siglum as an abbreviation -- `β' is a
+    Greek letter, and read as text it made `διαναπαύσωμεν β' a lemma nothing
+    contains.  And before a `]' or a `:', which end a lemma in either model.
+
+    END is (PAGE SECTION LINE WORD) for `καὶ-8 ἀκηκόαμεν', parts nil where the
+    note leaves them to the start.  MODEL is `]' or `:'."""
+    head = []
+    for text, in_abbr in pieces:
+        if in_abbr:
+            break
+        head.append(text)
+    t = REF.sub("", clean("".join(head)), count=1)
+    model = "]" if "]" in t else ":"
+    t = re.split(r"[\]:]", t, maxsplit=1)[0]
+    t = greekish(t)
+    first = []
+    occurrence = 1
+    rest = t
+    while True:
+        # A DIGIT RIGHT AFTER A WORD is its occurrence on the line: `καὶ1 et
+        # καὶ3' is the first and the third καί.  Not a range, which a dash
+        # introduces.
+        m = re.match(r"\s*([%s\u0300-\u036f'’ʼ]+)(\d?)(?![\d])" % GREEK, rest)
+        if not m:
+            break
+        if not first and m.group(2):
+            occurrence = int(m.group(2))
+        first.append(m.group(1))
+        rest = rest[m.end():]
+    end = None
+    m = RANGE_END.match(rest)
+    if first and m:
+        after = rest[m.end():]
+        w = re.match(r"\s*([%s\u0300-\u036f'’ʼ]+)" % GREEK, after)
+        if w:
+            end = (m.group(1), m.group(2), int(m.group(3)), w.group(1))
+    return [norm(w) for w in first if norm(w)], end, model
+
+
+def lemma_occurrence(pieces):
+    """Which occurrence on its line a note's first lemma word is: `καὶ3' is
+    the third καί.  1 where the note does not say."""
+    head = []
+    for text, in_abbr in pieces:
+        if in_abbr:
+            break
+        head.append(text)
+    t = REF.sub("", clean("".join(head)), count=1)
+    m = re.match(r"\s*[%s\u0300-\u036f'’ʼ]+(\d)(?!\d)" % GREEK, greekish(t))
+    return int(m.group(1)) if m else 1
+
+
+def read_tlg(path):
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line or "\t" not in line:
+                continue
+            cit, text = line.split("\t", 1)
+            parts = [p for p in re.split(r"[.\s]+", cit) if p]
+            toks = []
+            for p in parts:
+                for run in re.findall(r"\d+|[a-zA-Z]+", p):
+                    toks.append(int(run) if run.isdigit() else run.lower())
+            rows.append((tuple(toks), text))
+    return rows
+
+
+def cite(key):
+    """A key as the store writes a citation: (258, 'b', 1) is 258b.1."""
+    if len(key) == 3 and isinstance(key[1], str):
+        return "%d%s.%d" % key
+    return ".".join(str(k) for k in key)
+
+
+class Aligned:
+    """The OCT and TLG word streams, and a map from one to the other."""
+
+    def __init__(self, oct_lines, tlg_lines):
+        self.a, self.b = [], []          # [(ORIG, NORM, KEY)]
+        self.a_by_line = {}
+        for key, text in oct_lines:
+            for w, n in words(text):
+                self.a_by_line.setdefault(key, []).append(len(self.a))
+                self.a.append((w, n, key))
+        for key, text in tlg_lines:
+            for w, n in words(text):
+                self.b.append((w, n, key))
+        sm = difflib.SequenceMatcher(None, [x[1] for x in self.a],
+                                     [x[1] for x in self.b], autojunk=False)
+        self.ops = sm.get_opcodes()
+        self.to_b = [None] * len(self.a)
+        for tag, i1, i2, j1, j2 in self.ops:
+            for k in range(i1, i2):
+                if tag == "equal":
+                    self.to_b[k] = j1 + (k - i1)
+                elif j2 > j1:
+                    # PROPORTIONALLY across a replacement: the nearest the
+                    # word can be said to have gone.
+                    self.to_b[k] = j1 + (k - i1) * (j2 - j1) // (i2 - i1)
+                else:
+                    self.to_b[k] = max(j1 - 1, 0) if self.b else None
+        self.matched = sum(i2 - i1 for t, i1, i2, _, _ in self.ops
+                           if t == "equal")
+
+    def find(self, oct_key, first_words, search=1, occurrence=1):
+        """The OCT word index where FIRST_WORDS begin, on OCT_KEY or a line
+        either side, or None.
+
+        EXACTLY FIRST, then BY SIMILARITY: the saved Statesman prints its own
+        lemma as `διαναπαυσωμζν' in the text, a zeta for an epsilon, and an
+        exact search found nothing.  Similar means difflib's ratio of 0.75 or
+        more on the first word, the nearest line winning."""
+        page, sec, line = oct_key
+        candidates = [oct_key]
+        for d in range(1, search + 1):
+            candidates += [(page, sec, line + d), (page, sec, line - d)]
+        n = len(first_words)
+        for k in candidates:
+            idx = self.a_by_line.get(k, [])
+            seen = 0
+            for pos in range(len(idx)):
+                seq = [self.a[j][1] for j in self.a_by_line_span(k, pos, n)]
+                if seq == first_words:
+                    seen += 1
+                    if seen == occurrence:
+                        return idx[pos]
+        # BY SIMILARITY, EVERY WORD OF IT: a lemma that is a manuscript's
+        # reading and not the printed text -- `τινὰ ἐν αὐτῇ W' -- shares a
+        # first word with the line and nothing else, and matched on the first
+        # word alone it was found where it is not.
+        def ratio(x, y):
+            return difflib.SequenceMatcher(None, x, y).ratio()
+        best, best_score = None, 0.0
+        for k in candidates:
+            idx = self.a_by_line.get(k, [])
+            for pos in range(len(idx)):
+                span = list(self.a_by_line_span(k, pos, n))
+                if len(span) < n:
+                    continue
+                scores = [ratio(self.a[j][1], w)
+                          for j, w in zip(span, first_words)]
+                if min(scores) >= 0.6 and sum(scores) / n >= 0.8 and \
+                        sum(scores) / n > best_score:
+                    best, best_score = idx[pos], sum(scores) / n
+            if best is not None:
+                return best
+        return None
+
+    def a_by_line_span(self, key, pos, n):
+        """N OCT word indices from POS on line KEY, running onto the next."""
+        start = self.a_by_line[key][pos]
+        return range(start, min(start + n, len(self.a)))
+
+    def place(self, oct_key, first_words, search=1, occurrence=1):
+        """(TLG-KEY, FOUND, OCT-INDEX) for a note on OCT_KEY about FIRST_WORDS.
+        A note with no lemma, or one not found, goes where the first word of
+        its OCT line goes."""
+        i = (self.find(oct_key, first_words, search, occurrence)
+             if first_words else None)
+        found = i is not None
+        if i is None:
+            idx = self.a_by_line.get(oct_key)
+            i = idx[0] if idx else None
+        if i is None:
+            return None, False, None
+        j = self.to_b[i]
+        if j is None or j >= len(self.b):
+            return None, False, None
+        return self.b[j][2], found, i
+
+    def tlg_spans(self, i1, i2):
+        """The TLG spans that could stand for OCT words I1 to I2: the span
+        itself, then with an insertion at either edge taken in.
+
+        AN INSERTION AT THE EDGE MAY BE THE LEMMA'S OR ITS NEIGHBOUR'S.  The
+        OCT's `εἰς τὸ γῆρας' against a TLG's `καὶ εἰς γῆρας' aligns as `καὶ'
+        inserted before `εἰς' -- at the lemma's edge, and left out of the
+        span, the reading came out `εἰς γῆρας' and matched the wrong variant.
+        The caller tries each and keeps the one a note recognises."""
+        core = self.tlg_span(i1, i2)
+        if core is None:
+            return []
+        out = [core]
+        left = [b1 for tag, a1, a2, b1, b2 in self.ops
+                if tag == "insert" and a1 == i1]
+        right = [b2 for tag, a1, a2, b1, b2 in self.ops
+                 if tag == "insert" and a1 == i2]
+        if left:
+            out.append((min(left[0], core[0]), core[1]))
+        if right:
+            out.append((core[0], max(right[0], core[1])))
+        if left and right:
+            out.append((min(left[0], core[0]), max(right[0], core[1])))
+        return out
+
+    def tlg_span(self, i1, i2):
+        """The TLG words standing where OCT words I1 to I2 stand, as (J1, J2).
+
+        FROM THE OPCODES AND NOT THE WORD MAP, which inside a replacement is
+        only proportional: every block the OCT span touches is taken whole on
+        the TLG side, and an insertion strictly inside the span with it."""
+        j1 = j2 = None
+        for tag, a1, a2, b1, b2 in self.ops:
+            if tag == "insert":
+                if i1 < a1 < i2:
+                    j1 = b1 if j1 is None else min(j1, b1)
+                    j2 = b2 if j2 is None else max(j2, b2)
+                continue
+            lo, hi = max(a1, i1), min(a2, i2)
+            if lo >= hi:
+                continue
+            # ONE FOR ONE where the lengths agree, equal or replaced: three
+            # words replaced by three are three substitutions, and taking the
+            # block whole gave a one-word lemma its neighbours.
+            if tag == "equal" or (a2 - a1) == (b2 - b1):
+                b_lo, b_hi = b1 + (lo - a1), b1 + (hi - a1)
+            else:
+                b_lo, b_hi = b1, b2
+            j1 = b_lo if j1 is None else min(j1, b_lo)
+            j2 = b_hi if j2 is None else max(j2, b_hi)
+        if j1 is None:
+            return None
+        return j1, j2
+
+    def departures(self):
+        out = []
+        for tag, i1, i2, j1, j2 in self.ops:
+            if tag == "equal":
+                continue
+            if j2 > j1:
+                at, to = self.b[j1][2], self.b[j2 - 1][2]
+            elif self.b:
+                at = to = self.b[max(j1 - 1, 0)][2]
+            else:
+                continue
+            out.append({
+                "cite": cite(at),
+                "to": cite(to) if to != at else None,
+                "oct": " ".join(x[0] for x in self.a[i1:i2]) or None,
+                "oct-cite": cite(self.a[i1][2]) if i2 > i1 else None,
+                "tlg": " ".join(x[0] for x in self.b[j1:j2]) or None,
+            })
+        return out
+
+
+# ---------------------------------------------------------------------------
+# THE NOTE READ AGAINST THE TLG
+#
+# THE USER'S RULE, in the forms the apparatus itself uses.  An editor is cited
+# by surname where a siglum would stand -- `tunc Smith: tum codd.' -- so the
+# TLG's editor joins the witnesses for whatever he prints, and the OCT's
+# editors join their own lemma:
+#
+#   Burnet prints a variant the note gives:
+#       ἀναπαύσομεν W Burnet: διαναπαύσωμεν βT Duke et al.
+#   Burnet prints neither:
+#       [what he prints] Burnet: διαναπαύσωμεν βT Duke et al.: ἀναπαύσομεν W
+#   Burnet prints nothing there (`lemma om. W', 46 times in this OCT, and
+#   `lemma βT: om. W', 16): he joins an `om.' the note already has, or the
+#   entry ends `: om. Burnet'.  He prints nothing, so nothing of his leads.
+#
+# THE `]' MODEL is a negative apparatus: `lemma] variant W', the lemma standing
+# for every witness not named.  Once Burnet's reading leads, `the others' no
+# longer goes without saying, so it is written: `cett.'.
+#
+# A lemma that was not found, or that runs over lines, is left as printed.
+
+def split_top(text, sep):
+    """TEXT split at SEP where it is not inside parentheses."""
+    out, depth, cur = [], 0, ""
+    for c in text:
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth = max(depth - 1, 0)
+        if c == sep and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += c
+    out.append(cur.strip())
+    return [x for x in out if x]
+
+
+def reading_of(segment):
+    """The normalised Greek a segment of a note begins with, or [] for om."""
+    if re.match(r"\s*om\.", segment):
+        return []
+    t = greekish(segment)
+    first = []
+    rest = t
+    while True:
+        m = re.match(r"\s*([%s\u0300-\u036f'’ʼ]+)" % GREEK, rest)
+        if not m:
+            break
+        first.append(m.group(1))
+        rest = rest[m.end():]
+    return [norm(w) for w in first if norm(w)]
+
+
+def against(note, burnet, tlg_editor, oct_editor, others="cett."):
+    """NOTE as it reads against the TLG, given BURNET's words over its lemma.
+
+    BURNET is (ORIGINAL, NORMALISED) word lists; None where it agrees with
+    the lemma, so that nothing is to be said.  Returns the new note, or None
+    where the note is better left as printed."""
+    if burnet is None:
+        return None
+    b_orig, b_norm = burnet
+    if "]" in note:
+        lemma_part, rest = note.split("]", 1)
+        lemma_part = lemma_part.strip()
+        segs = split_top(rest, ":")
+        sep, own = "]", " " + others
+    else:
+        parts = split_top(note, ":")
+        lemma_part, segs = parts[0], parts[1:]
+        sep, own = ":", ""
+    # `LEMMA om. W' IN ONE SEGMENT, the form this OCT uses 46 times.  Burnet
+    # omitting too joins the omission as the OCT writes it; anything else
+    # needs the two apart, the lemma being what he is compared with.
+    inline = re.match(r"^(.*?\S)\s+(om\.\s.*)$", lemma_part)
+    if inline and reading_of(inline.group(1)):
+        if not b_norm:
+            return "%s %s" % (lemma_part, tlg_editor)
+        lemma_part, segs = inline.group(1), [inline.group(2)] + segs
+    oct_side = "%s%s %s" % (lemma_part, own, oct_editor)
+    if not b_norm:
+        # BURNET OMITS: he joins an om. already there, or is one at the end.
+        for k, seg in enumerate(segs):
+            if re.match(r"\s*om\.", seg):
+                segs = segs[:k] + [seg + " " + tlg_editor] + segs[k + 1:]
+                return (oct_side if sep == ":" else lemma_part + "]") + (
+                    (": " if sep == ":" else " ") + ": ".join(segs))
+        tail = segs + ["om. " + tlg_editor]
+        return (oct_side if sep == ":" else lemma_part + "]") + (
+            (": " if sep == ":" else " ") + ": ".join(tail))
+    for k, seg in enumerate(segs):
+        if reading_of(seg) == b_norm:
+            others_ = segs[:k] + segs[k + 1:]
+            head = "%s %s%s %s" % (seg, tlg_editor, sep, oct_side)
+            return head + "".join(": " + x for x in others_)
+    head = "%s %s%s %s" % (" ".join(b_orig), tlg_editor, sep, oct_side)
+    return head + "".join(": " + x for x in segs)
+
+
+def departure_text(oct_words, tlg_words, before, tlg_editor, oct_editor):
+    """A departure written as an entry: replaced, omitted or added."""
+    if oct_words and tlg_words:
+        return "%s %s: %s %s" % (tlg_words, tlg_editor, oct_words, oct_editor)
+    if oct_words:
+        return "%s om. %s" % (oct_words, tlg_editor)
+    if before:
+        return "post %s add. %s %s" % (before, tlg_words, tlg_editor)
+    return "add. %s %s" % (tlg_words, tlg_editor)
+
+
+def short_name(text):
+    """The first surname in TEXT, and `et al.' after more than two."""
+    names = re.split(r"[(:]", text or "")[0]
+    chunks = [c.strip() for c in re.split(r",\s*(?:and\s+)?|\s+(?:and|&)\s+",
+                                          names) if c.strip()]
+    surnames = []
+    for c in chunks:
+        ws = [w for w in c.split()
+              if re.match(r"^[A-Z][A-Za-z'’-]*[a-z][A-Za-z'’-]*$", w)]
+        if ws:
+            surnames.append(ws[-1])
+    if not surnames:
+        return None
+    if len(surnames) == 1:
+        return surnames[0]
+    if len(surnames) == 2:
+        return "%s and %s" % tuple(surnames)
+    return surnames[0] + " et al."
+
+
+# ---------------------------------------------------------------------------
+# THE NOTE AS IT WOULD READ AGAINST THE TLG
+#
+# THE INPUT'S LAYOUT, ALWAYS.  Nothing here writes a form of its own: the
+# conventions are read off the apparatus being converted -- which separator
+# ends a lemma, where an omission goes, how an addition is written -- and the
+# rewritten note uses them.  A note in a shape not recognised is left exactly
+# as printed, and a difference there is shown as a departure of its own.
+#
+# THE SHAPES, as an OCT prints them:
+#
+#   A   LEMMA SIGLA: READING SIGLA[: ...]      the lemma's witnesses named
+#   B   LEMMA om. SIGLA                        those omit it; the rest have it
+#   C   LEMMA] READING SIGLA[: ...]            the lemma is the other MSS'
+#
+# AND THE RULE, the user's: what the TLG's editor prints leads, named; the
+# OCT's lemma follows, named; the other readings follow it.  Where the TLG
+# prints one of the readings, that reading leads with its witnesses.  An
+# omission never leads -- this apparatus never opens a note with `om.' -- so
+# the TLG's editor joins the omitters in the form the note already uses.
+
+SEGMENT = re.compile(r":(?![^()]*\))")
+
+
+def split_top(text, sep):
+    """TEXT split at SEP where it is not inside parentheses.
+    `a W (b: c): d' is `a W (b: c)' and `d'."""
+    out, depth, cur = [], 0, []
+    for c in text:
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth = max(depth - 1, 0)
+        if c == sep and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(c)
+    out.append("".join(cur).strip())
+    return out
+
+
+def reading(segment):
+    """(WORDS, OM) of a segment: its leading Greek, normalised, and whether
+    it is an omission.  `om. βT' is (None, True).
+
+    THE READING ENDS AT ITS WITNESSES, or at the first word that is not
+    Greek: `προσρηθήσεται βTW' is one word, and read with its sigla it was
+    two, which nothing agreed with.  A digit after a word is its occurrence,
+    `καὶ1'."""
+    seg = segment.strip()
+    if seg.startswith("om."):
+        return None, True
+    out = []
+    for token in seg.split():
+        if is_sigla(token):
+            break
+        word = re.fullmatch(r"([%s\u0300-\u036f'’ʼ]+)\d?[,.;]?"
+                            % GREEK, greekish(clean(token)))
+        if not word:
+            break
+        n = norm(word.group(1))
+        if n:
+            out.append(n)
+    return (out or None), False
+
+
+def reading_accented(segment):
+    """A segment's leading Greek as `accented' writes it, or None."""
+    seg = segment.strip()
+    if seg.startswith("om."):
+        return None
+    out = []
+    for token in seg.split():
+        if is_sigla(token):
+            break
+        word = re.fullmatch(r"([%s\u0300-\u036f'’ʼ]+)\d?[,.;]?"
+                            % GREEK, greekish(clean(token)))
+        if not word:
+            break
+        a = accented(word.group(1))
+        if a:
+            out.append(a)
+    return out or None
+
+
+def same(tlg_words, segment, accents):
+    """Whether TLG_WORDS print SEGMENT's reading -- with ACCENTS, or not."""
+    if accents:
+        return [accented(w) for w, _ in tlg_words] == reading_accented(segment)
+    return [n for _, n in tlg_words] == reading(segment)[0]
+
+
+def shape(note):
+    """(SHAPE, PARTS) of a note's text, the reference already off.
+
+    A: PARTS is (LEMMA-SEGMENT, [SEGMENTS], SEPARATOR)
+    B: PARTS is (LEMMA, SIGLA)
+    C: PARTS is (LEMMA, [SEGMENTS], BRACKET, SEPARATOR)
+    None where the note is not a reading -- `secl.', `cf.', Latin prose."""
+    m = re.match(r"^([^:\]]*?)(\s*\]\s*)(.*)$", note)
+    if m and reading(m.group(1))[0]:
+        rest = [x.strip() for x in SEGMENT.split(m.group(3))]
+        if all(reading(x)[0] or reading(x)[1] for x in rest[:1]):
+            return "C", (m.group(1).strip(), rest, m.group(2), ": ")
+    parts = [x.strip() for x in SEGMENT.split(note)]
+    if len(parts) >= 2 and reading(parts[0])[0] and (
+            reading(parts[1])[0] or reading(parts[1])[1]):
+        return "A", (parts[0], parts[1:], ": ")
+    m = re.match(r"^(.*?\S)\s+om\.\s+(.+)$", note)
+    if len(parts) == 1 and m and reading(m.group(1))[0] and \
+            "," not in m.group(2):
+        return "B", (m.group(1), m.group(2))
+    return None, None
+
+
+def against(note, tlg_words, tlg_name, oct_name, oct_text=None,
+            oct_accented=None, others_word="cett."):
+    """NOTE rewritten with what the TLG prints, or None to leave it be.
+
+    TLG_WORDS are the TLG's words where the lemma stands, as (ORIGINAL,
+    NORMALISED); an empty list is an omission.  OCT_TEXT and OCT_ACCENTED are
+    what the OCT's TEXT prints there, without accents and with.
+
+    NONE WHERE THE TLG AGREES with the OCT's text OR its lemma.  The two can
+    differ: the Statesman's text prints `μείξομεν' where its note cites
+    `μίξομεν', and its text has a typo, `διαναπαυσωμζν', where the note has
+    it right.  Agreeing with either is agreeing with Duke et al.
+
+    ACCENTS COUNT ONLY WHERE THEY ARE THE DIFFERENCE: where the lemma and a
+    recorded variant are the same letters -- `τούτοισι βW: τουτοισί T' --
+    the TLG's accents decide which it prints.  Elsewhere a different accent
+    is not a different reading."""
+    if tlg_words is None:
+        return None
+    # (ORIGINALS, NORMALISED), two lists, as the alignment gives them.
+    if isinstance(tlg_words, tuple) and len(tlg_words) == 2 and \
+            isinstance(tlg_words[0], list):
+        tlg_words = list(zip(tlg_words[0], tlg_words[1]))
+    kind, parts = shape(note)
+    if kind is None:
+        return None
+    printed = " ".join(w for w, _ in tlg_words)
+    normed = [n for _, n in tlg_words]
+    omits = not tlg_words
+    if kind == "A":
+        lemma_seg, others = parts[0], parts[1]
+    elif kind == "C":
+        lemma_seg, others = parts[0], parts[1]
+    else:
+        lemma_seg, others = parts[0], []
+    accents = any(reading(x)[0] == reading(lemma_seg)[0] for x in others
+                  if reading(x)[0])
+
+    def agrees():
+        if omits:
+            return False
+        if accents:
+            acc = [accented(w) for w, _ in tlg_words]
+            return acc == reading_accented(lemma_seg) or (
+                oct_accented is not None and acc == oct_accented)
+        return normed == reading(lemma_seg)[0] or (
+            oct_text is not None and normed == oct_text)
+
+    if agrees():
+        return None
+
+    def named(text, name):
+        return text + " " + name
+
+    if kind == "A":
+        lemma_seg, others, sep = parts
+        if omits:
+            for k, seg in enumerate(others):
+                if reading(seg)[1]:
+                    rest = others[:k] + [named(seg, tlg_name)] + others[k + 1:]
+                    return sep.join([named(lemma_seg, oct_name)] + rest)
+            return sep.join([named(lemma_seg, oct_name)] + others +
+                            ["om. " + tlg_name])
+        for k, seg in enumerate(others):
+            if same(tlg_words, seg, accents):
+                rest = others[:k] + others[k + 1:]
+                return sep.join([named(seg, tlg_name),
+                                 named(lemma_seg, oct_name)] + rest)
+        return sep.join([named(printed, tlg_name),
+                         named(lemma_seg, oct_name)] + others)
+
+    if kind == "B":
+        lemma_text, sigla = parts
+        if omits:
+            return "%s om. %s" % (lemma_text, named(sigla, tlg_name))
+        return ": ".join([named(printed, tlg_name),
+                          named(lemma_text, oct_name),
+                          "om. " + sigla])
+
+    if kind == "C":
+        lemma_text, others, bracket, sep = parts
+        if omits:
+            for k, seg in enumerate(others):
+                if reading(seg)[1]:
+                    rest = others[:k] + [named(seg, tlg_name)] + others[k + 1:]
+                    return lemma_text + bracket + sep.join(rest)
+            return lemma_text + bracket + sep.join(others + ["om. " + tlg_name])
+        # `others' IS THE NOTE'S LIST OF READINGS in this function; the word
+        # a `]' lemma stands for is OTHERS_WORD.  Named alike, the word was
+        # shadowed by the list and every `]' note raised a TypeError.
+        cett = named(lemma_text + " " + others_word, oct_name)
+        for k, seg in enumerate(others):
+            if same(tlg_words, seg, accents):
+                rest = others[:k] + others[k + 1:]
+                return named(seg, tlg_name) + bracket + sep.join([cett] + rest)
+        return named(printed, tlg_name) + bracket + sep.join([cett] + others)
+    return None
+
+
+def conventions(notes):
+    """How THIS apparatus writes things, read off its notes.
+
+    `model': `]' or `:', whichever more notes use.  `omission': `after' for
+    `LEMMA om. SIGLA', `segment' for `...: om. SIGLA'.  `addition': `post'
+    or `ante', for `post X add. Y'.  Ties go to what the OCT does."""
+    colon = sum(1 for n in notes if ":" in n)
+    bracket = sum(1 for n in notes if re.search(r"\S\s*\]", n))
+    after = sum(1 for n in notes if re.search(r"[%s]\S*\s+om\.\s" % GREEK,
+                                               greekish(n)))
+    seg = sum(1 for n in notes if re.search(r":\s*om\.\s", n))
+    post = sum(1 for n in notes if re.search(r"\bpost\s.*\badd\.", n))
+    ante = sum(1 for n in notes if re.search(r"\bante\s.*\badd\.", n))
+    return {"model": "]" if bracket > colon else ":",
+            "omission": "segment" if seg > after else "after",
+            "addition": "ante" if ante > post else "post"}
+
+
+def departure_note(oct_words, tlg_words, before, after, conv,
+                   tlg_name, oct_name):
+    """A departure written as this apparatus writes a note.
+
+    A different reading: what the TLG prints first, as every rewritten note
+    has it.  An omission: in the apparatus's own place for one.  An addition:
+    `post X add. Y', or `ante', as the apparatus does it, X the OCT's word
+    beside it."""
+    sep = conv["model"] + " " if conv["model"] == "]" else ": "
+    if oct_words and tlg_words:
+        return named_join(tlg_words, tlg_name) + sep + \
+            named_join(oct_words, oct_name)
+    if oct_words:
+        if conv["omission"] == "segment":
+            return named_join(oct_words, oct_name) + sep + "om. " + tlg_name
+        return "%s om. %s" % (oct_words, tlg_name)
+    if conv["addition"] == "ante" and after:
+        return "ante %s add. %s %s" % (after, tlg_words, tlg_name)
+    if before:
+        return "post %s add. %s %s" % (before, tlg_words, tlg_name)
+    if after:
+        return "ante %s add. %s %s" % (after, tlg_words, tlg_name)
+    return "add. %s %s" % (tlg_words, tlg_name)
+
+
+def departure_text(oct_words, tlg_words, before, tlg_name, oct_name,
+                   conv=None, after=None):
+    """A departure as a note: OCT_WORDS and TLG_WORDS as strings, None for
+    none.  BEFORE and AFTER are the OCT's words beside it, for an addition.
+    CONV is the apparatus' conventions; this OCT's where not given."""
+    conv = conv or {"model": ":", "omission": "after", "addition": "post"}
+    return departure_note(oct_words or "", tlg_words or "", before, after,
+                          conv, tlg_name, oct_name)
+
+
+def named_join(words, name):
+    return words + " " + name
+
+
+def surname_short(text):
+    """The first surname, and `et al.' after two: Duke et al."""
+    names = re.split(r"[(:]", text or "")[0]
+    chunks = [c.strip() for c in re.split(r",\s*(?:and\s+)?|\s+(?:and|&)\s+",
+                                          names) if c.strip()]
+    out = []
+    for c in chunks:
+        ws = [w for w in c.split() if re.match(r"^[A-Z][A-Za-z'’-]*[a-z][A-Za-z'’-]*$", w)]
+        if ws:
+            out.append(ws[-1])
+    if not out:
+        return None
+    if len(out) == 1:
+        return out[0]
+    if len(out) == 2:
+        return "%s and %s" % tuple(out)
+    return out[0] + " et al."
+
+
+def lisp(value):
+    """VALUE printed so that Emacs's `read' gives it back."""
+    if value is None or value is False:
+        return "nil"
+    if value is True:
+        return "t"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, Sym):
+        return str(value)
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, Cons):
+        return "(" + lisp(value.car) + " . " + lisp(value.cdr) + ")"
+    if isinstance(value, dict):
+        return "(" + " ".join(":%s %s" % (k, lisp(v))
+                              for k, v in value.items()) + ")"
+    return "(" + " ".join(lisp(v) for v in value) + ")"
+
+
+class Sym(str):
+    pass
+
+
+class Cons:
+    def __init__(self, car, cdr):
+        self.car, self.cdr = car, cdr
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("page")
+    ap.add_argument("--corpus", required=True)
+    ap.add_argument("--author", required=True)
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--tlg", help="the TLG text, CITATION<TAB>TEXT per line")
+    ap.add_argument("--tlg-editor", default="TLG",
+                    help="the TLG text's editor, as the notes name him")
+    ap.add_argument("--short", help="the OCT's editors, as the notes name "
+                    "them; derived from the page where not given")
+    ap.add_argument("--others", default="cett.",
+                    help="what a `]' lemma stands for, when written out")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args(argv)
+
+    p = Page()
+    with open(args.page, encoding="utf-8", errors="replace") as f:
+        p.feed(f.read())
+    if not p.notes:
+        sys.exit("no critical apparatus in %s -- is it a saved OSEO page?"
+                 % args.page)
+
+    GREEK_SIGLA.update(k for k in p.sigla if re.match("[%s]" % GREEK, k))
+    editors = p.editors or "the OCT"
+    oct_name = args.short or surname_short(editors) or "OCT"
+    tlg_name = args.tlg_editor
+    oct_lines = [(key_of(v), t) for v, t in p.lines]
+    aligned = None
+    if args.tlg:
+        tlg = read_tlg(args.tlg)
+        if not any(words(t) for _, t in tlg[:50]):
+            sys.exit("the TLG text has no Greek in it -- beta code?")
+        aligned = Aligned(oct_lines, tlg)
+
+    texts = []
+    for mid, pieces in p.notes:
+        text = re.sub(r"\s+", " ", clean("".join(t for t, _ in pieces)).strip())
+        texts.append(REF.sub("", text, count=1) if REF.match(text) else text)
+    conv = conventions(texts)
+
+    entries, covered = [], set()
+    found = moved = rewritten = 0
+    for (mid, pieces), note in zip(p.notes, texts):
+        oct_key = key_of(p.milestones[mid])
+        used = sorted({clean(t).strip() for t, ab in pieces
+                       if ab and clean(t).strip()})
+        first, end, _model = lemma(pieces)
+        occurrence = lemma_occurrence(pieces)
+        key, to_key, ok, smart = oct_key, None, False, None
+        if aligned:
+            placed, ok, i = aligned.place(oct_key, first,
+                                          occurrence=occurrence)
+            if placed is not None:
+                key = placed
+            if ok:
+                found += 1
+            if end:
+                ep, es, el, ew = end
+                ekey = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
+                tk, _, _ = aligned.place(ekey, [norm(ew)])
+                if tk and tk != key:
+                    to_key = tk
+            # THE TLG'S READING UNDER THE LEMMA, for a lemma found and not a
+            # range: a range is a testimonium or a transposition, not a
+            # reading, and is left as printed.
+            if ok and not end:
+                oct_text = [aligned.a[x][1] for x in range(i, i + len(first))]
+                spans = aligned.tlg_spans(i, i + len(first))
+                # THE SPAN THE NOTE RECOGNISES.  An edge insertion taken in
+                # FIRST, where it gives a reading the note records: `καὶ
+                # αὐτῷ' against the lemma `αὐτῷ' agrees with the OCT on the
+                # bare span, and the added word would go unexplained.  Then
+                # the bare span.
+                variants = [reading(x)[0] for x in SEGMENT.split(
+                    re.split(r"\]", note, maxsplit=1)[-1])[1 if "]" not in
+                                                           note else 0:]]
+                variants = [v for v in variants if v]
+                chosen = spans[0] if spans else None
+                for sp in spans[1:]:
+                    if [n for _, n, _ in aligned.b[sp[0]:sp[1]]] in variants:
+                        chosen = sp
+                        break
+                if chosen:
+                    j1, j2 = chosen
+                    tlg_words = [(w, n) for w, n, _ in aligned.b[j1:j2]]
+                    oct_acc = [accented(aligned.a[x][0])
+                               for x in range(i, i + len(first))]
+                    smart = against(note, tlg_words, tlg_name, oct_name,
+                                    oct_text, oct_acc, args.others)
+                    if smart is not None:
+                        rewritten += 1
+                        covered.update(range(i, i + len(first)))
+        elif end:
+            ep, es, el, ew = end
+            to_key = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
+        if key != oct_key:
+            moved += 1
+        three = len(key) == 3 and isinstance(key[1], str)
+        entries.append({
+            "cite": cite(key),
+            "page": str(key[0]) if three else None,
+            "section": key[1] if three else None,
+            "line": key[2] if three else None,
+            "to": cite(to_key) if to_key else None,
+            "note": note,
+            # `:against' IS WHAT THE BAR READS, the note as it reads against
+            # the TLG; nil where the TLG agrees or the note is not a reading.
+            "against": smart,
+            "oct": cite(oct_key),
+            # t found; `missing' looked for and not found, which the bar
+            # shows faintly with a `?'; nil where there was no Greek lemma
+            # to look for, or no TLG to look in.
+            "lemma-found": (True if ok else (Sym("missing") if first else None))
+                           if aligned else None,
+            "sigla": used,
+        })
+
+    departures = []
+    if aligned:
+        for tag, i1, i2, j1, j2 in aligned.ops:
+            if tag == "equal":
+                continue
+            # SHOWN BY A NOTE ALREADY, where a rewritten note's lemma covers
+            # it: the note says what the TLG prints there.  KEPT AND MARKED:
+            # the store records every difference, and the bar decides what to
+            # show -- it leaves covered ones out.
+            is_covered = (i2 > i1 and all(k in covered for k in range(i1, i2))) \
+                or (i2 == i1 and i1 in covered and i1 - 1 in covered)
+            if j2 > j1:
+                at, to = aligned.b[j1][2], aligned.b[j2 - 1][2]
+            elif aligned.b:
+                at = to = aligned.b[max(j1 - 1, 0)][2]
+            else:
+                continue
+            o = " ".join(x[0] for x in aligned.a[i1:i2])
+            t = " ".join(x[0] for x in aligned.b[j1:j2])
+            before = aligned.a[i1 - 1][0] if i1 > 0 else None
+            after = aligned.a[i2][0] if i2 < len(aligned.a) else None
+            departures.append({
+                "cite": cite(at),
+                "to": cite(to) if to != at else None,
+                "oct": o or None,
+                "tlg": t or None,
+                "oct-cite": cite(aligned.a[i1][2]) if i2 > i1 else None,
+                "against": departure_note(o, t, before, after, conv,
+                                          tlg_name, oct_name),
+                "covered": is_covered,
+            })
+
+    edition = editors + (", Oxford Classical Texts, %s" % p.published
+                         if p.published else ", Oxford Classical Texts")
+    store = {
+        "corpus": args.corpus, "author": args.author, "work": args.work,
+        "edition": edition, "apparatus": edition,
+        # NIL UNLESS GIVEN: the bar derives one from `:apparatus' as it does
+        # for a paste, and a name frozen here would outlive a better one.
+        "short": args.short,
+        "tlg-editor": tlg_name if aligned else None,
+        "grammar": Sym("oseo"),
+        "aligned": bool(aligned),
+        "conventions": [Cons(Sym(k), v) for k, v in conv.items()],
+        "imported": datetime.date.today().isoformat(),
+        "sigla": [Cons(k, v) for k, v in sorted(p.sigla.items())],
+        "books": [{"book": None, "entries": entries}],
+        "departures": departures or None,
+    }
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(";; -*- coding: utf-8 -*-\n")
+        f.write(lisp(store))
+        f.write("\n")
+
+    summary = "%d notes from %d OCT lines" % (len(entries), len(oct_lines))
+    if aligned:
+        summary += ("; %d of %d OCT words matched in the TLG; %d lemmata "
+                    "found; %d notes rewritten against %s; %d on a different "
+                    "line from the OCT's; %d departures besides"
+                    % (aligned.matched, len(aligned.a), found, rewritten,
+                       tlg_name, moved,
+                       sum(1 for d in departures if not d["covered"])))
+    print(summary)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

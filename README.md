@@ -2,15 +2,16 @@
 
 Browse and search the TLG and the PHI, look a word up in a dozen dictionaries,
 parse it, read the Perseus editions as TEI, search ten million lemmatised words
-of Greek, annotate a sentence as a dependency tree, and keep notes joined to the
-passages they are about — without leaving Emacs.
+of Greek, annotate a sentence as a dependency tree, keep notes joined to the
+passages they are about, and read an apparatus you have beside the text —
+without leaving Emacs.
 
 **On Windows?** Read [`INSTALLING.md`'s Windows section][windows] before you
 begin. Most of what goes wrong there fails without saying why.
 
 ## What it adds
 
-Eleven features, and you name the ones you want — see
+Twelve features, and you name the ones you want — see
 [Modularity](docs/modularity.md). The default is the two that
 match what `diogenes.el` itself does.
 
@@ -27,6 +28,7 @@ match what `diogenes.el` itself does.
 | **Notes in org** | a note on the passage in hand, and what has been said about these lines |
 | **Notes in phi-notes** | the same three things in Bruno Conte's `phi-notes` instead — markdown, a YAML-ish frontmatter, wikilinks. An **alternative** to the org notes and not an addition: a reader keeps one Zettelkasten, not two. Wants that package, which is its own |
 | **Windows and frames** | where a buffer lands, and whether a perspective claims it |
+| **A critical apparatus** | an apparatus you have access to, pasted in once, then shown beside the text and following the lines on the screen. Ships none |
 
 **Two of those want no Diogenes data at all.** Diorisis and the TEI editions
 read their own files, so a reader with no CD-ROMs can set two paths and still
@@ -141,9 +143,9 @@ Windows.
 
 | | |
 |---|---|
-| [Choosing what is awake](docs/modularity.md) | which of the eleven features you want, and what each wants in turn |
+| [Choosing what is awake](docs/modularity.md) | which of the twelve features you want, and what each wants in turn |
 | [Searching the corpora](docs/searching.md) | a query of several elements, and what a result does |
-| [Reading a text](docs/reading.md) | the browser, `C-c C-c` on anything, the TEI editions |
+| [Reading a text](docs/reading.md) | the browser, `C-c C-c` on anything, the TEI editions, a critical apparatus beside the text |
 | [Looking a word up](docs/dictionaries.md) | the dictionaries, the scans, and what to do when an analysis is wrong |
 | [The Diorisis corpus and the treebank](docs/diorisis.md) | ten million parsed words, and a sentence as a tree |
 | [Notes joined to passages](docs/notes.md) | org-roam or phi-notes, filed by author and work |

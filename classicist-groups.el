@@ -77,27 +77,28 @@ does.
                   own
   `windows\='       the suite placing buffers, rather than leaving that to
                   whatever you have arranged
+  `apparatus\='     a critical apparatus beside the text, pasted out of an
+                  edition the reader has access to, and following the lines
+                  on the screen.  Ships none: an apparatus is somebody\='s
+                  edition
 
 TEXTS AND LEXICA BY DEFAULT, because that is what Diogenes itself does: a
 reader who installs this and reads no further gets a browser and a dictionary,
-and nothing they did not ask for.  The four that are new to this suite are
-opted into.
+and nothing they did not ask for.  The other ten are opted into.
 
-AND THE CORPORA ARE NOT ALL DIOGENES\='.  `tei-corpora\=' reads editions from
-disk and wants nothing of the CD-ROMs; `diorisis\=' reads its own index, and
-will open a hit in its own reader where the browser cannot.  So
-`(diorisis tei-corpora)\=', with no Diogenes data at all, is a working
-answer.
-WHICH WANTS WHICH.  Five of the eleven are not free-standing:
+WHICH WANTS WHICH.  Seven of the twelve are not free-standing, as
+`classicist-feature-wants\=' records:
 
-  `treebank\='      wants `diorisis\=': it annotates that corpus\='s sentences,
-                  requires its file, and puts its keys in its results buffer.
+  `treebank\='      wants `diorisis\=': it annotates that corpus\='s sentences.
   `dictionaries\='  wants `lexica\=': the printed ones are reached from the
                   banner at the head of an LSJ or Lewis & Short entry.
-  `notes\='         wants `texts\=' or `tei-corpora\=': a note is about a
-                  passage, and either browser will do.
+  `lemmata\='       wants `texts\=' or `lexica\=': it completes their prompts.
+  `books\='         wants `texts\=': the books are found in a corpus text.
+  `notes\=', `phi-notes\='  want `texts\=' or `tei-corpora\=': a note is about
+                  a passage, and either browser will do.
+  `apparatus\='     wants `texts\=': it follows the Diogenes browser.
 
-The other six stand alone.  `diorisis\=' and `tei-corpora\=' in particular
+The other five stand alone.  `diorisis\=' and `tei-corpora\=' in particular
 want nothing of Diogenes\=' own data: both read their own, and a hit in the
 Diorisis corpus opens in its own reader where the browser cannot.  So
 `(diorisis tei-corpora)\=', with no `diogenes-path\=' at all, is a working
@@ -113,7 +114,8 @@ answer.
               (const :tag "A work at one of its books" books)
               (const :tag "Notes in org" notes)
               (const :tag "Notes in phi-notes (markdown)" phi-notes)
-              (const :tag "Frame, window and buffer managing" windows))
+              (const :tag "Frame, window and buffer managing" windows)
+              (const :tag "A critical apparatus beside the text" apparatus))
   :group 'classicist)
 
 ;;;###autoload
@@ -148,7 +150,11 @@ reads as a question and the answer can change without editing eleven places."
     ;; corpus text -- and the declared ones are opened in the browser.  Both
     ;; want Diogenes' own corpora; neither the TEI editions nor Diorisis can
     ;; answer, the braced titles being the CD-ROM texts' own.
-    (books        texts))
+    (books        texts)
+    ;; THE BAR FOLLOWS THE DIOGENES BROWSER, reading the citation every line
+    ;; of it carries.  The TEI reader's lines carry none of that shape, so
+    ;; `tei-corpora' is not enough.
+    (apparatus    texts))
   "What a feature wants, as (FEATURE . ONE-OF).
 A feature is useful when one of the features it wants is also awake -- so
 `notes\=' is content with either browser, and `treebank\=' wants the one corpus

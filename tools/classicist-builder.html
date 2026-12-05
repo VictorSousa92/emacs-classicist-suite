@@ -686,9 +686,11 @@
 
   <h2 id="s-features">The features</h2>
   <p class="note">What is awake. <code>classicist-features</code> &mdash; and
-     three of the eight want another: the printed dictionaries are a banner on
-     a lexicon entry, the treebank annotates Diorisis sentences, and a note is
-     about a passage in some browser. Ticking one ticks what it wants.</p>
+     seven of the twelve want another: the printed dictionaries are a banner on
+     a lexicon entry, the treebank annotates Diorisis sentences, the lemma
+     completion and the books serve the corpora, a note is about a passage in
+     some browser, and the apparatus follows the Diogenes browser. Ticking one
+     ticks what it wants.</p>
   <p class="note"><b>No Diogenes CD-ROMs?</b> The Diorisis corpus and the TEI
      editions want none of that data &mdash; both read their own. Tick those
      two, set two paths below, and leave <code>diogenes-path</code> empty.</p>
@@ -732,6 +734,10 @@
     <label class="featurerow" data-feature="phi-notes" data-wants="texts tei-corpora">
       <input type="checkbox" id="f-phi-notes" data-feature="phi-notes">
       <div><b>Notes in phi-notes</b><span>the same three things in markdown instead of org &mdash; Bruno Conte&rsquo;s phi-notes, a YAML-ish frontmatter and <code>[[0002]]</code> wikilinks. An ALTERNATIVE to the org notes and not an addition: a reader keeps one Zettelkasten, not two. Wants the phi-notes package, which is its own, and a browser</span></div>
+    </label>
+    <label class="featurerow child" data-feature="apparatus" data-wants="texts">
+      <input type="checkbox" id="f-apparatus" data-feature="apparatus">
+      <div><b>A critical apparatus beside the text</b><span>an apparatus you have access to &mdash; copied out of Oxford Scholarly Editions, say &mdash; pasted in once with <code>classicist-apparatus-import</code>, then shown beside the text by <code>classicist-apparatus-bar</code> and following the lines on the screen. Burnet&rsquo;s references and Bywater&rsquo;s are both read. <b>Ships none</b>: an apparatus is somebody&rsquo;s edition, and the header says whose on every screen</span></div>
     </label>
     <label class="featurerow" data-feature="windows">
       <input type="checkbox" id="f-windows" data-feature="windows">
@@ -1809,6 +1815,43 @@
       <button data-record="1" title="Press the keys instead of typing them">⌨</button>
     </div>
     <div data-warnfor="ok2" class="warnline"></div>
+  </div>
+
+  <h2 data-feature="apparatus">A critical apparatus beside the text</h2>
+  <p class="note" data-feature="apparatus"><b>The suite ships no apparatus.</b>
+     You paste one in from an edition you have access to, once per work
+     &mdash; <code>C-c v i</code> in a browser &mdash; and
+     <code>C-c v v</code> then shows it beside the text.</p>
+  <p class="note" data-feature="apparatus"><b>Not a kind under
+     &ldquo;Where the buffers go&rdquo;</b>, and deliberately. The bar is
+     placed by its own setting, below, and a behaviour chosen there would
+     never be consulted. <i>Leave it to the windows layer</i> hands it over,
+     which is the consistent answer and the worse one under
+     <code>reuse</code>: the bar would take the window of the text it is
+     about.</p>
+
+  <div class="field" data-feature="apparatus">
+    <span>Which side of the text the bar opens on
+      <em><code>classicist-apparatus-display-action</code> &mdash; the right by default. <code>C-u C-c v v</code> moves it for the session without changing this</em></span>
+    <select id="c-appside">
+      <option value="right">right</option>
+      <option value="left">left</option>
+      <option value="above">above</option>
+      <option value="below">below</option>
+      <option value="defer">leave it to the windows layer</option>
+    </select>
+  </div>
+
+  <div class="field" data-feature="apparatus">
+    <span>How much of the text&rsquo;s window it takes
+      <em>0.35 by default, a fraction of the width beside the text or of the height above and below it. A whole number is taken as columns or lines</em></span>
+    <input type="text" id="c-appsize" placeholder="0.35">
+  </div>
+
+  <div class="field" data-feature="apparatus">
+    <span>Where the imported apparatus is kept
+      <em><code>classicist-apparatus-directory</code> &mdash; one file to a work. Empty keeps <code>apparatus/</code> in your Emacs directory</em></span>
+    <input type="text" id="c-appdir" placeholder="~/.emacs.d/apparatus/" data-drop="1">
   </div>
 
 </section>
@@ -4159,6 +4202,25 @@ function configText() {
   // PHI-NOTES, when it is awake.  The defaults are left out as everywhere
   // else here: a setting written at its default is a line a reader has to
   // read and decide about for no gain.
+  // THE APPARATUS, when it is awake: only where the bar goes and where the
+  // stores are.  The default side and size write nothing.
+  if (awake('apparatus')) {
+    const side = el('c-appside') && el('c-appside').value;
+    const rawSize = el('c-appsize') && el('c-appsize').value.trim();
+    const size = rawSize && /^[0-9]*\.?[0-9]+$/.test(rawSize) ? rawSize : '0.35';
+    if (side === 'defer') {
+      block.push('  (setq classicist-apparatus-display-action nil)');
+    } else if (side && (side !== 'right' || size !== '0.35')) {
+      const axis = ['left', 'right'].includes(side) ? 'window-width'
+                                                    : 'window-height';
+      block.push("  (setq classicist-apparatus-display-action");
+      block.push(`        '((display-buffer-in-direction) (direction . ${side})`);
+      block.push(`          (${axis} . ${size})))`);
+    }
+    const dir = el('c-appdir') && normalisePath(el('c-appdir').value);
+    if (dir)
+      block.push(`  (setq classicist-apparatus-directory ${JSON.stringify(dir)})`);
+  }
   if (awake('phi-notes')) {
     const repo = el('c-phirepo') && el('c-phirepo').value.trim();
     if (repo) block.push(`  (setq classicist-phi-repository ${JSON.stringify(repo)})`);
@@ -5313,7 +5375,7 @@ function renderWhereNote() {
 }
 
 // ---------- the features, and what wants what ----------
-// THE FIVE RULES ARE THE ELISP'S, in `classicist-feature-wants'.  Repeated
+// THE SEVEN RULES ARE THE ELISP'S, in `classicist-feature-wants'.  Repeated
 // here because this is a static page and cannot read the package -- but
 // repeated as DATA and in the same shape, so that a change there is a change
 // of one line here rather than of an argument buried in a handler.
@@ -5322,7 +5384,12 @@ const WANTS = {
   dictionaries: ['lexica'],
   notes:        ['texts', 'tei-corpora'],
   'phi-notes':  ['texts', 'tei-corpora'],
-  books:        ['texts']
+  books:        ['texts'],
+  // MISSING UNTIL THE APPARATUS WAS ADDED, though the elisp and the row's
+  // data-wants both had it.  Harmless, the row being disabled until one of
+  // the two is ticked -- but this table is meant to be the elisp's, whole.
+  lemmata:      ['texts', 'lexica'],
+  apparatus:    ['texts']
 };
 const FEATURE_LABEL = {
   texts: "Diogenes' corpora", lexica: 'the lexica',
@@ -5331,7 +5398,8 @@ const FEATURE_LABEL = {
   books: 'a work at one of its books',
   lemmata: 'completing a lemma prompt',
   notes: 'notes in org', 'phi-notes': 'notes in phi-notes',
-  windows: 'where the buffers go'
+  windows: 'where the buffers go',
+  apparatus: 'a critical apparatus beside the text'
 };
 const ALL_FEATURES = Object.keys(FEATURE_LABEL);
 
@@ -5972,7 +6040,7 @@ const START = {
     // nothing was ever in conflict, so nothing ever asked.
     features: ['texts', 'lexica', 'dictionaries', 'diorisis', 'treebank',
                'tei-corpora', 'notes', 'phi-notes', 'windows', 'books',
-               'lemmata'],
+               'lemmata', 'apparatus'],
     'c-useroam': true,
     // The above, plus what the package is for.
     'c-headerline': true, 'c-citations': true, 'c-analysis': true,
