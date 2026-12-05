@@ -152,6 +152,49 @@ def words(text):
     return out
 
 
+def words_marked(text, state):
+    """TEXT's words as `words' gives them, each with whether an editor has
+    bracketed it -- (ORIGINAL, NORMALISED, BRACKETED) -- and STATE carried
+    from line to line: a list, [DEPTH, WORDS SINCE IT OPENED].
+
+    A BRACKETED WORD IS ONE THE EDITOR PRINTS AND REJECTS: Burnet's `Τάχα δέ
+    [γε]'.  `[ ]' and `{ }' both, editions differing in which they use --
+    older ones put much in `[ ]', modern ones keep `{ }' for deletions.  A
+    bracket opened and closed in one token counts for nothing, the TLG's
+    speakers being `{ΞΕ.}' and `{ΝΕ. ΣΩ.}'; one left open past thirty words
+    is a stray mark, and dropped."""
+    out = []
+    raws = [part for raw in clean(text).split()
+            for part in re.split(r"(?<=[’ʼ'])(?=\S)", raw) if part]
+    for raw in raws:
+        g = greekish(raw)
+        pos = 0
+        for m in GREEK_WORD.finditer(g):
+            before = raw[pos:m.start()]
+            state[0] += before.count("[") + before.count("{")
+            state[0] -= before.count("]") + before.count("}")
+            state[0] = max(state[0], 0)
+            pos = m.start()
+            w = m.group(0)
+            letters = [c for c in w if c.isalpha()]
+            if len(letters) >= 2 and all(c.isupper() for c in letters):
+                continue
+            n = norm(w)
+            if n:
+                if state[0] > 0:
+                    state[1] += 1
+                    if state[1] > 30:
+                        state[0], state[1] = 0, 0
+                else:
+                    state[1] = 0
+                out.append((w, n, state[0] > 0))
+        rest = raw[pos:]
+        state[0] += rest.count("[") + rest.count("{")
+        state[0] -= rest.count("]") + rest.count("}")
+        state[0] = max(state[0], 0)
+    return out
+
+
 class Page(html.parser.HTMLParser):
     """The saved page, read for its lines, its notes and its sigla."""
 
@@ -669,18 +712,25 @@ class Aligned:
 
     def __init__(self, oct_lines, tlg_lines):
         self.a, self.b = [], []          # [(ORIG, NORM, KEY)]
+        # WHETHER EACH WORD IS BRACKETED, its editor printing and rejecting
+        # it; see `words_marked'.
+        self.a_br, self.b_br = [], []
         self.a_by_line = {}
+        state = [0, 0]
         for key, text in oct_lines:
-            for w, n in words(text):
+            for w, n, br in words_marked(text, state):
                 self.a_by_line.setdefault(key, []).append(len(self.a))
                 self.a.append((w, n, key))
+                self.a_br.append(br)
         self.b_by_line, self.b_order = {}, []
+        state = [0, 0]
         for key, text in tlg_lines:
             if key not in self.b_by_line:
                 self.b_order.append(key)
-            for w, n in words(text):
+            for w, n, br in words_marked(text, state):
                 self.b_by_line.setdefault(key, []).append(len(self.b))
                 self.b.append((w, n, key))
+                self.b_br.append(br)
         sm = difflib.SequenceMatcher(None, [x[1] for x in self.a],
                                      [x[1] for x in self.b], autojunk=False)
         self.ops = sm.get_opcodes()
@@ -1816,6 +1866,7 @@ def main(argv=None):
     # EACH NOTE'S GREEK, normalised, by the TLG line it is filed on: a
     # departure a note already prints is not shown twice.
     note_words_at = {}
+    note_raw_at = {}
     # THE READER'S LEMMATA for notes the page lost them from: {cite, note,
     # lemma}.  An empty lemma is an answer too -- leave the note as it is.
     lemmata_given = {(c["cite"], c["note"]): c["lemma"] for c in corrections
@@ -1918,6 +1969,7 @@ def main(argv=None):
                     rewritten += 1
         note_words_at.setdefault(key, []).append(
             [n for _, n in words(unglue(note))])
+        note_raw_at.setdefault(key, []).append(note)
         three = len(key) == 3 and isinstance(key[1], str)
         entries.append({
             "cite": cite(key),
@@ -1942,6 +1994,47 @@ def main(argv=None):
     if aligned:
         for tag, i1, i2, j1, j2 in aligned.ops:
             if tag == "equal":
+                # ONE EDITOR REJECTS WHAT THE OTHER PRINTS: the same word,
+                # bracketed in one text and not in the other.  Written as
+                # this apparatus writes a deletion -- `γε secl. Burnet' --
+                # unless a note on the line already says so, `secl.' or
+                # `del.' and the word in it.
+                k = 0
+                while k < i2 - i1:
+                    if aligned.a_br[i1 + k] == aligned.b_br[j1 + k]:
+                        k += 1
+                        continue
+                    start, burnet = k, aligned.b_br[j1 + k]
+                    while k < i2 - i1 and aligned.b_br[j1 + k] == burnet and \
+                            aligned.a_br[i1 + k] != burnet:
+                        k += 1
+                    ws = [aligned.a[i1 + x] for x in range(start, k)]
+                    at = aligned.b[j1 + start][2]
+                    to = aligned.b[j1 + k - 1][2]
+                    said = False
+                    if at in aligned.b_by_line:
+                        at_ = aligned.b_order.index(at)
+                        for nk in aligned.b_order[max(0, at_ - 1):at_ + 2]:
+                            for raw_note in note_raw_at.get(nk, []):
+                                if re.search(r"\b(secl|del)\.", raw_note) and \
+                                        all(n in [m for _, m in words(raw_note)]
+                                            for _, n, _ in ws):
+                                    said = True
+                    departures.append({
+                        "cite": cite(at), "to": cite(to) if to != at else None,
+                        "oct": None, "tlg": None, "oct-cite": None,
+                        "against": "%s secl. %s" % (
+                            " ".join(w for w, _, _ in ws),
+                            tlg_name if burnet else oct_name),
+                        "covered": said})
+                continue
+            # A BRACKETED WORD IS NO READING: one editor printing and
+            # rejecting a word the other does not print at all is no
+            # difference between them.  Only the words neither rejects are
+            # compared.
+            oi = [x for x in range(i1, i2) if not aligned.a_br[x]]
+            tj = [x for x in range(j1, j2) if not aligned.b_br[x]]
+            if not oi and not tj:
                 continue
             # SHOWN BY A NOTE ALREADY, where a rewritten note's lemma covers
             # it: the note says what the TLG prints there.  KEPT AND MARKED:
@@ -1977,8 +2070,8 @@ def main(argv=None):
                 at = to = aligned.b[max(j1 - 1, 0)][2]
             else:
                 continue
-            o = " ".join(x[0] for x in aligned.a[i1:i2])
-            t = " ".join(x[0] for x in aligned.b[j1:j2])
+            o = " ".join(aligned.a[x][0] for x in oi)
+            t = " ".join(aligned.b[x][0] for x in tj)
             # THE NEIGHBOURS ON THE LINE ITSELF, with their occurrence there
             # where they appear twice: `post τῆς add. τε' names a place.
             line = aligned.a[i1][2] if i1 < len(aligned.a) else None

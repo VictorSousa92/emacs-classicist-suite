@@ -129,6 +129,21 @@ class Texts(unittest.TestCase):
         # and the majority alone would have cut nothing, which was the fault
         self.assertEqual(oa.trim_levels(rows)[1], 0)
 
+    def test_brackets_are_marked(self):
+        got = oa.words_marked("Τάχα δέ [γε], ὦ Σώκρατες", [0, 0])
+        self.assertEqual([(w, br) for w, _, br in got],
+                         [("Τάχα", False), ("δέ", False), ("γε", True),
+                          ("ὦ", False), ("Σώκρατες", False)])
+        # the TLG's speakers are in braces, and bracket nothing
+        got = oa.words_marked("{ΝΕ. ΣΩ.} Λέγοις ἄν.", [0, 0])
+        self.assertEqual([(w, br) for w, _, br in got],
+                         [("Λέγοις", False), ("ἄν", False)])
+        # a bracket carried over a line
+        state = [0, 0]
+        oa.words_marked("καὶ {τοῦτο", state)
+        got = oa.words_marked("μὲν} ἔστι", state)
+        self.assertEqual([br for _, _, br in got], [True, False])
+
     def test_a_neighbour_named_with_its_occurrence(self):
         al = oa.Aligned([((257, "a", 1), "καὶ σὺ καὶ ἐγώ")], [])
         self.assertEqual(al.word_on_line(2, (257, "a", 1)), "καὶ2")
@@ -766,6 +781,34 @@ class Whole(unittest.TestCase):
             [("0283b0006-", "b 6 μακάριε %s: μακάριοι καὶ %s" % (T, W))],
             [("283.b.6", "ἀλλὰ καὶ τάχ' ἄν, ὦ μακάριε,")])
         self.assertIn(":covered nil", store)
+
+    def test_burnets_deletion_where_the_oct_has_no_word(self):
+        # Burnet prints [γε] and rejects it; the OCT does not print it
+        # a note Burnet agrees with: a page must have an apparatus
+        store = self.store_for([("0257a0003-", "Τάχα δέ, ὦ Σώκρατες")],
+                               [("0257a0003-", "a 3 Σώκρατες %s" % T)],
+                               [("257.a.3", "Τάχα δέ [γε], ὦ Σώκρατες")])
+        self.assertNotIn(":covered nil", store)
+
+    def test_the_octs_deletion_where_burnet_has_no_word(self):
+        store = self.store_for([("0257c0003-", "ἐγκεχειρήκαμεν, [καὶ] οὐκ")],
+                               [("0257c0003-", "c 3 οὐκ %s" % T)],
+                               [("257.c.3", "ἐγκεχειρήκαμεν, οὐκ")])
+        self.assertNotIn(":covered nil", store)
+
+    def test_one_rejects_what_the_other_prints(self):
+        store = self.store_for([("0257a0003-", "Τάχα δέ γε, ὦ Σώκρατες")],
+                               [("0257a0003-", "a 3 Σώκρατες %s" % T)],
+                               [("257.a.3", "Τάχα δέ [γε], ὦ Σώκρατες")])
+        self.assertIn('"γε secl. Burnet"', store)
+        self.assertIn(":covered nil", store)
+
+    def test_a_deletion_the_note_already_records(self):
+        store = self.store_for(
+            [("0257a0003-", "Τάχα δέ γε, ὦ Σώκρατες")],
+            [("0257a0003-", "a 3 γε secl. Stallbaum")],
+            [("257.a.3", "Τάχα δέ [γε], ὦ Σώκρατες")])
+        self.assertNotIn(":covered nil", store)
 
     def test_a_departure_with_no_note(self):
         store = self.run_tool([
