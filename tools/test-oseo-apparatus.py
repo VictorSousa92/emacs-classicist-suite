@@ -138,6 +138,59 @@ class Typos(unittest.TestCase):
         self.assertEqual(found[0]["suggest"], "Διαναπαύσωμεν")
         self.assertEqual(found[0]["lemma"], "διαναπαύσωμεν")
 
+    def test_two_letters_wrong_in_a_short_word(self):
+        # μσζτὰ for μετὰ: an epsilon become sigma-zeta, which a ratio missed
+        forms = {oa.norm(w) for w in ["ἀλλὰ", "μετὰ"]}
+        al = oa.Aligned([((258, "b", 2), "ἀλλὰ μσζτὰ")],
+                        [((258, "b", 2), "ἀλλὰ μετὰ")])
+        found = oa.typo_candidates(al, forms, {})
+        self.assertEqual([c["printed"] for c in found], ["μσζτὰ"])
+        self.assertEqual(found[0]["suggest"], "μετὰ")
+
+    def test_a_typo_that_split_a_word(self):
+        # two OCT words against one of Burnet's: the aligner pairs no words,
+        # and each unattested one is compared with the nearest
+        forms = {oa.norm(w) for w in ["ἀλλὰ", "ἀκηκοέναι"]}
+        al = oa.Aligned([((263, "b", 3), "ἀλλὰ ἀκηκο ζναι")],
+                        [((263, "b", 3), "ἀλλὰ ἀκηκοέναι")])
+        found = oa.typo_candidates(al, forms, {})
+        self.assertEqual([(c["printed"], c["suggest"], c["why"])
+                          for c in found],
+                         [("ἀκηκο ζναι", "ἀκηκοέναι", "split")])
+
+    def test_a_typo_that_merged_two_words(self):
+        forms = {oa.norm(w) for w in ["ἀλλὰ", "μετὰ", "ταῦτα"]}
+        al = oa.Aligned([((263, "b", 3), "ἀλλὰ μετὰταῦτα")],
+                        [((263, "b", 3), "ἀλλὰ μετὰ ταῦτα")])
+        found = oa.typo_candidates(al, forms, {})
+        self.assertEqual([(c["printed"], c["suggest"], c["why"])
+                          for c in found],
+                         [("μετὰταῦτα", "μετὰ ταῦτα", "merged")])
+
+    def test_a_typo_beside_a_word_burnet_adds(self):
+        # 309b6: the OCT prints τεινοὺεας and Burnet δὲ τεινούσας.  One edit
+        # from τεινούσας alone; as a merge it brought Burnet's δὲ into the
+        # OCT.  The correction is the word, and δὲ stays a departure.
+        forms = {oa.norm(w) for w in ["ἐναντία", "δὲ", "τεινούσας"]}
+        al = oa.Aligned([((309, "b", 6), "ἐναντία τεινοὺεας")],
+                        [((309, "b", 6), "ἐναντία δὲ τεινούσας")])
+        found = oa.typo_candidates(al, forms, {})
+        self.assertEqual([(c["printed"], c["suggest"]) for c in found],
+                         [("τεινοὺεας", "τεινούσας")])
+
+    def test_a_division_both_editions_could_print(self):
+        # ὅ τι and ὅτι are both Greek: no typo, nothing asked
+        forms = {oa.norm(w) for w in ["ἀλλὰ", "ὅ", "τι", "ὅτι"]}
+        al = oa.Aligned([((263, "b", 3), "ἀλλὰ ὅ τι")],
+                        [((263, "b", 3), "ἀλλὰ ὅτι")])
+        self.assertEqual(oa.typo_candidates(al, forms, {}), [])
+
+    def test_edits(self):
+        self.assertEqual(oa.edits("μσζτα", "μετα"), 2)
+        self.assertEqual(oa.edits("ψνχη", "ψυχη"), 1)
+        self.assertTrue(oa.near("μσζτα", "μετα"))
+        self.assertFalse(oa.near("ταυτα", "εκεινο"))
+
     def test_a_real_variant_is_not_a_typo(self):
         # both attested: a reading, for the apparatus, not a typo
         self.assertEqual(self.candidates("ἀλλὰ σοφώτατον", "ἀλλὰ ἔστιν"), [])
@@ -166,6 +219,28 @@ class Typos(unittest.TestCase):
         found = oa.typo_candidates(al, forms, {}, {("ν", "υ")})
         self.assertEqual([c["printed"] for c in found], ["ἄνεν"])
         self.assertEqual(found[0]["why"], "attested")
+
+    def test_a_correction_where_the_text_has_a_latin_letter(self):
+        # 258b2 prints μsζτὰ with a Latin s: the question showed μσζτὰ, the
+        # answer named it so, and the correction must still be made
+        unapplied = []
+        lines = oa.apply_corrections(
+            [((258, "b", 2), "τὸ μsζτὰ ταῦτα")],
+            [{"cite": "258b.2", "printed": "μσζτὰ", "as": "μετὰ"}],
+            unapplied)
+        self.assertEqual(lines[0][1], "τὸ μετὰ ταῦτα")
+        self.assertEqual(unapplied, [])
+
+    def test_an_answer_that_matches_nothing_is_said(self):
+        unapplied = []
+        oa.apply_corrections([((258, "b", 2), "τὸ μετὰ ταῦτα")],
+                             [{"cite": "258b.3", "printed": "ψνχὴ",
+                               "as": "ψυχὴ"},
+                              {"cite": "258b.2", "printed": "ἄνεν",
+                               "as": "ἄνευ"}],
+                             unapplied)
+        self.assertEqual(sorted(unapplied),
+                         [("258b.2", "ἄνεν"), ("258b.3", "ψνχὴ")])
 
     def test_a_correction_does_not_bring_punctuation(self):
         # two answers came with Burnet's raised dot, U+0387

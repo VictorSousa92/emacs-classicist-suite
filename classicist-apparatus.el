@@ -988,12 +988,16 @@ asking: neither is recorded, and the next import asks again."
                       (format "%s (%d of %d): the OCT prints %s%s; Burnet %s%s.
 Correct to %s?  y yes  n keep as printed  e edit  s skip  q stop asking "
                               (plist-get c :cite) n total printed
-                              ;; A REAL WORD is asked about for a letter
-                              ;; this text is known to confuse, and says so.
-                              (if (equal (plist-get c :why) "attested")
-                                  ", a word, but with a letter this text \
-confuses"
-                                "")
+                              ;; WHY, where the word is not plain nonsense:
+                              ;; a real word with a letter this text is
+                              ;; known to confuse, or a word split or run
+                              ;; into the next.
+                              (pcase (plist-get c :why)
+                                ("attested" ", a word, but with a letter \
+this text confuses")
+                                ("split" ", one word broken in two")
+                                ("merged" ", two words run together")
+                                (_ ""))
                               (plist-get c :tlg)
                               (if (plist-get c :lemma)
                                   (format "; its note %s" (plist-get c :lemma))

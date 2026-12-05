@@ -408,6 +408,29 @@ def load_forms(path):
     return forms
 
 
+def edits(a, b):
+    """How many letters must change to make A into B: put in, taken out, or
+    replaced, each one."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def near(a, b):
+    """Whether A could be a typo for B: two edits, three in a long word.
+
+    EDITS AND NOT A RATIO: `μσζτὰ' for `μετὰ' is two letters wrong, an
+    epsilon turned to sigma-zeta, and on a word so short the ratio fell
+    below any threshold that kept out real variants -- so the commonest
+    preposition went unasked."""
+    return edits(a, b) <= (3 if max(len(a), len(b)) >= 8 else 2)
+
+
 def confusions(corrections):
     """The letters this text confuses, learnt from the reader's answers.
 
@@ -448,13 +471,83 @@ def typo_candidates(aligned, forms, lemmata, pairs=frozenset()):
             return n in forms
         return False
 
+    def pairs_of(i1, i2, j1, j2):
+        """(OCT INDEX, TLG INDEX, ONE-FOR-ONE) for a replaced stretch.
+
+        WORD FOR WORD where the lengths agree.  WHERE THEY DO NOT -- a typo
+        that split or merged a word, `μσζ τὰ' against `μετὰ' -- each OCT
+        word against the TLG word nearest it in letters, and only where it is
+        unattested: a confusion of one letter is judged one for one."""
+        if i2 - i1 == j2 - j1:
+            return [(i1 + k, j1 + k, True) for k in range(i2 - i1)]
+        out = []
+        for i in range(i1, i2):
+            best = min(range(j1, j2),
+                       key=lambda j: edits(aligned.a[i][1], aligned.b[j][1]))
+            out.append((i, best, False))
+        return out
+
+    def capital(o_orig, suggest):
+        """SUGGEST with O_ORIG's capital: the lemma is cited in lower case."""
+        if o_orig[:1].isupper() and suggest[:1].islower():
+            return suggest[:1].upper() + suggest[1:]
+        return suggest
+
     out = []
     for tag, i1, i2, j1, j2 in aligned.ops:
-        if tag != "replace" or (i2 - i1) != (j2 - j1):
+        if tag != "replace":
             continue
-        for k in range(i2 - i1):
-            o_orig, o_n, key = aligned.a[i1 + k]
-            t_orig, t_n, _ = aligned.b[j1 + k]
+        # A WORD SPLIT OR MERGED BY A TYPO, judged by its pieces together:
+        # `ἀκηκο ζναι' is one letter from `ἀκηκοέναι', and neither piece is
+        # near it alone.  Only where a piece is unattested -- editions divide
+        # `ὅ τι' and `ὅτι' differently on purpose, and that is no typo.
+        taken = set()
+
+        def best_single(n):
+            """The fewest edits from N to any one TLG word in the stretch."""
+            return min(edits(n, aligned.b[j][1]) for j in range(j1, j2))
+
+        # THE SIMPLEST EXPLANATION WINS: a split or merge only where it
+        # explains the word with strictly fewer edits than one word does.
+        # `τεινοὺεας' against Burnet's `δὲ τεινούσας' is three edits as a
+        # merge and one from `τεινούσας' alone; taken as a merge, the
+        # correction wrote Burnet's δὲ into the OCT, which does not print it.
+        if i2 - i1 != j2 - j1:
+            for i in range(i1, i2 - 1):
+                (w1, n1, key), (w2, n2, _) = aligned.a[i], aligned.a[i + 1]
+                if forms is not None and attested(n1) and attested(n2):
+                    continue
+                for j in range(j1, j2):
+                    t_orig, t_n, _ = aligned.b[j]
+                    if (forms is None or attested(t_n)) and \
+                            near(n1 + n2, t_n) and \
+                            edits(n1 + n2, t_n) < min(best_single(n1),
+                                                      best_single(n2)):
+                        out.append({"cite": cite(key),
+                                    "printed": w1 + " " + w2, "tlg": t_orig,
+                                    "suggest": capital(w1, t_orig),
+                                    "lemma": None, "why": "split"})
+                        taken.update((i, i + 1))
+                        break
+            for j in range(j1, j2 - 1):
+                (t1, m1, _), (t2, m2, _) = aligned.b[j], aligned.b[j + 1]
+                for i in range(i1, i2):
+                    o_orig, o_n, key = aligned.a[i]
+                    if i in taken or (forms is not None and attested(o_n)):
+                        continue
+                    if near(o_n, m1 + m2) and \
+                            edits(o_n, m1 + m2) < best_single(o_n):
+                        out.append({"cite": cite(key), "printed": o_orig,
+                                    "tlg": t1 + " " + t2,
+                                    "suggest": capital(o_orig, t1 + " " + t2),
+                                    "lemma": None, "why": "merged"})
+                        taken.add(i)
+                        break
+        for oi, tj, one_for_one in pairs_of(i1, i2, j1, j2):
+            if oi in taken:
+                continue
+            o_orig, o_n, key = aligned.a[oi]
+            t_orig, t_n, _ = aligned.b[tj]
             if o_n == t_n or len(o_n) <= 3:
                 continue
             lemma_fit = [w for w, n in lemmata.get(key, [])
@@ -465,14 +558,13 @@ def typo_candidates(aligned, forms, lemmata, pairs=frozenset()):
             # A TYPO THAT MADE A REAL WORD, which the forms cannot see: asked
             # about where the OCT's word is the TLG's with exactly one of the
             # letters this text is known to confuse.
-            confused = one_confusion(o_n, t_n, pairs)
+            confused = one_for_one and one_confusion(o_n, t_n, pairs)
             if not (unattested or confused):
                 continue
             if forms is not None and not (attested(t_n) or lemma_fit) \
                     and not confused:
                 continue
-            if difflib.SequenceMatcher(None, o_n, t_n).ratio() < 0.75 and \
-                    not lemma_fit:
+            if not (lemma_fit or confused or near(o_n, t_n)):
                 continue
             suggest = lemma_fit[0] if lemma_fit else t_orig
             # THE TEXT'S CAPITAL KEPT: the lemma is cited in lower case.
@@ -486,9 +578,18 @@ def typo_candidates(aligned, forms, lemmata, pairs=frozenset()):
     return out
 
 
-def apply_corrections(oct_lines, corrections):
+def apply_corrections(oct_lines, corrections, unapplied=None):
     """OCT_LINES with the reader's corrections made: each (CITE PRINTED AS)
-    replaces PRINTED by AS once on that line.  AS null keeps it."""
+    replaces PRINTED by AS once on that line.  AS null keeps it.
+
+    ON THE TEXT AS THE CONVERTER READS IT, look-alikes made Greek: the
+    question shows the word that way, so the answer names it that way.  The
+    Statesman's 258b2 prints `μsζτὰ' with a Latin s; asked about as `μσζτὰ'
+    and corrected, the correction was looked for with the Latin s and not
+    found, and nothing was said.
+
+    UNAPPLIED, a list, gets every answer whose word was not on its line --
+    so that it can be said, not lost."""
     fix = {}
     for c in corrections:
         if c.get("as"):
@@ -505,9 +606,19 @@ def apply_corrections(oct_lines, corrections):
             fix.setdefault(c["cite"], []).append((c["printed"], as_))
     out = []
     for key, text in oct_lines:
+        text = greekish(text)
         for printed, as_ in fix.get(cite(key), []):
-            text = text.replace(printed, as_, 1)
+            if printed in text:
+                text = text.replace(printed, as_, 1)
+            elif unapplied is not None and as_ not in text:
+                unapplied.append((cite(key), printed))
         out.append((key, text))
+    # AN ANSWER FOR A LINE THE TEXT DOES NOT HAVE is lost the same way.
+    if unapplied is not None:
+        seen = {cite(key) for key, _ in oct_lines}
+        for c, pairs_ in fix.items():
+            if c not in seen:
+                unapplied.extend((c, printed) for printed, _ in pairs_)
     return out
 
 
@@ -1203,7 +1314,9 @@ def main(argv=None):
             corrections = json.load(f) or []
     # THE OCT'S BROKEN WORDS JOINED before the corrections, which name the
     # word whole, on the line where it begins.
-    oct_lines = apply_corrections(join_hyphens(oct_lines), corrections)
+    unapplied = []
+    oct_lines = apply_corrections(join_hyphens(oct_lines), corrections,
+                                  unapplied)
     aligned = None
     if args.tlg:
         tlg = join_hyphens(read_tlg(args.tlg))
@@ -1379,6 +1492,12 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    # AN ANSWER THAT MATCHED NOTHING IS SAID, never dropped: the reader
+    # asked for that correction and has not got it.
+    if unapplied:
+        summary += ("; %d corrections not found in the text: %s"
+                    % (len(unapplied), ", ".join("%s %s" % u
+                                                 for u in unapplied)))
     print(summary)
     return 0
 
