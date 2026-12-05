@@ -366,6 +366,64 @@ class Variants(unittest.TestCase):
                          "ἡμᾶς δίχα")
 
 
+class Transpositions(unittest.TestCase):
+
+    def keys(self, *ks):
+        return [(k, "x") for k in ks]
+
+    def test_lines_moved_up(self):
+        # the Statesman's OCT: b5, b6, then Robinson's d4-6, then b7
+        got = oa.transposed_blocks(self.keys(
+            (259, "b", 5), (259, "b", 6), (259, "d", 4), (259, "d", 5),
+            (259, "d", 6), (259, "b", 7), (259, "b", 8)))
+        self.assertEqual(got, [([(259, "d", 4), (259, "d", 5), (259, "d", 6)],
+                                (259, "b", 6))])
+
+    def test_lines_moved_down(self):
+        # b6-7 printed after b9: the shorter run is the one moved
+        got = oa.transposed_blocks(self.keys(
+            (259, "b", 5), (259, "b", 8), (259, "b", 9), (259, "b", 6),
+            (259, "b", 7), (259, "c", 1), (259, "c", 2), (259, "c", 3)))
+        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got[0][0]), 2)
+
+    def test_no_transposition(self):
+        self.assertEqual(oa.transposed_blocks(self.keys(
+            (259, "b", 5), (259, "b", 6), (259, "b", 7))), [])
+
+    def test_the_passage_stated_once_where_burnet_prints_it(self):
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        out = os.path.join(d, "s.eld")
+        lines = [("0259b0006-", "Δίκαιον γοῦν."),
+                 ("0259d0004-", "Τὴν ἄρα πολιτικὴν καὶ βασιλικὴν"),
+                 ("0259d0005-", "εἰς ταὐτὸν πάντα ταῦτα συνθήσομεν;"),
+                 ("0259b0007-", "Καὶ μὴν οἰκονόμος γε")]
+        notes = [("0259d0004-", "d 4–6 hic reposuit Robinson"),
+                 ("0259d0004-", "d 4 τὴν ἄρα %s%s%s: τί ἆρα D" % (AB, T, W))]
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, notes))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("259.b.6\tΔίκαιον γοῦν.\n"
+                    "259.b.7\tΚαὶ μὴν οἰκονόμος γε\n"
+                    "259.d.4\tΤὴν ἄρα πολιτικὴν καὶ βασιλικὴν\n"
+                    "259.d.5\tεἰς ταὐτὸν πάντα ταῦτα συνθήσομεν;\n")
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main([html, "--corpus", "tlg", "--author", "0059", "--work",
+                     "008", "--tlg", tsv, "--tlg-editor", "Burnet",
+                     "--out", out])
+        with open(out, encoding="utf-8") as f:
+            store = f.read()
+        # the moved lines' notes where Burnet prints the words
+        self.assertIn(':cite "259d.4"', store)
+        self.assertNotIn("om. Burnet", store)
+        self.assertNotIn("om. Duke", store)
+        # stated once, at Burnet's place, with who moved it; a pointer at b6
+        self.assertIn("hic Burnet: post b 6 γοῦν transp. Robinson, ", store)
+        self.assertIn("hic transp. Robinson, ", store)
+
+
 class Lemma(unittest.TestCase):
 
     def pieces(self, html):

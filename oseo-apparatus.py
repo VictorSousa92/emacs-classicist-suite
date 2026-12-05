@@ -1163,6 +1163,72 @@ def shape(note):
     return None, None
 
 
+def transposed_blocks(oct_lines):
+    """The runs of OCT lines an editor has moved, as (KEYS, AFTER).
+
+    AN EDITION PRINTS A TRANSPOSITION OUT OF ORDER, under the lines' own
+    numbers: the Statesman's OCT has b5, b6, then d4, d5, d6 -- Robinson's
+    transposition -- then b7.  So where the numbers fall back (b7 after d6),
+    the moved run is either the one before it whose numbers are all past
+    the line that follows (d4-d6, past b7), or the one after it whose
+    numbers are all short of the line that went before.
+
+    THE ONE WHOSE REMOVAL CLOSES THE GAP: take d4-6 out and b6 is followed
+    by b7, the next line.  Shorter-is-moved, which this first used, chose
+    b7-8 in a short text, the run after being the shorter there; it is the
+    tie-break only.  AFTER is the line the run follows."""
+    keys = [k for k, _ in oct_lines]
+
+    def runs_on(a, b):
+        """Whether line B comes straight after A: the next line, or the
+        first of the next section or page."""
+        if a is None or b is None or len(a) != 3 or len(b) != 3:
+            return False
+        if b == (a[0], a[1], a[2] + 1):
+            return True
+        if b[2] == 1 and b[0] == a[0] and len(a[1]) == 1 and \
+                b[1] == chr(ord(a[1]) + 1):
+            return True
+        return b[2] == 1 and b[1] == "a" and b[0] == a[0] + 1
+
+    def closes(run):
+        before = keys[run[0] - 1] if run[0] > 0 else None
+        after = keys[run[-1] + 1] if run[-1] + 1 < len(keys) else None
+        return runs_on(before, after)
+
+    out = []
+    for i in range(1, len(keys)):
+        if keys[i] >= keys[i - 1]:
+            continue
+        j = i
+        while j > 0 and keys[j - 1] > keys[i]:
+            j -= 1
+        before = list(range(j, i))
+        k = i
+        while k < len(keys) and keys[k] < keys[i - 1]:
+            k += 1
+        after = list(range(i, k))
+        candidates = [r for r in (before, after) if r]
+        closing = [r for r in candidates if closes(r)]
+        pool = closing or candidates
+        if not pool:
+            continue
+        run = min(pool, key=len)
+        if run and run[0] > 0:
+            out.append(([keys[x] for x in run], keys[run[0] - 1]))
+    return out
+
+
+def ref(key, page=None):
+    """KEY as an apparatus writes a line: `d 4', with the page where it is
+    not PAGE: `260 a 1'."""
+    if len(key) != 3:
+        return cite(key)
+    if page is not None and key[0] == page:
+        return "%s %d" % (key[1], key[2])
+    return "%d %s %d" % key
+
+
 def strays(notes, milestones, oct_lines):
     """Which notes are another work's, and which might be.
 
@@ -1515,13 +1581,20 @@ def main(argv=None):
                                   unapplied)
     aligned = None
     levels_cut = 0
+    blocks = []
     if args.tlg:
         oct_levels = max((len(k) for k, _ in oct_lines), default=None)
         tlg, levels_cut = trim_levels(read_tlg(args.tlg), oct_levels)
         tlg = join_hyphens(tlg)
         if not any(words(t) for _, t in tlg[:50]):
             sys.exit("the TLG text has no Greek in it -- beta code?")
-        aligned = Aligned(oct_lines, tlg)
+        # THE MANUSCRIPTS' ORDER FOR ALIGNING, where the OCT has moved
+        # lines: aligned in its printed order, Robinson's d4-6 after b6 read
+        # as an addition there and an omission at d4, and their notes went
+        # to b6, where Burnet does not print the words.
+        blocks = transposed_blocks(oct_lines)
+        aligned = Aligned(sorted(oct_lines, key=lambda kv: kv[0])
+                          if blocks else oct_lines, tlg)
 
     left_out, ask = strays(p.notes, p.milestones, oct_lines)
     # THE READER'S ANSWERS ABOUT STRAYS: {cite, note, exclude}.
@@ -1747,6 +1820,58 @@ def main(argv=None):
                 "covered": is_covered,
             })
 
+    # A TRANSPOSITION, stated once and as one: at Burnet's place, what he
+    # prints there and where the OCT moves it; at the OCT's place, a pointer.
+    # The OCT's own note on it -- `d 4-6 hic reposuit Robinson' -- becomes
+    # the first, read against the TLG, and gives the name of who moved it.
+    if aligned:
+        for keys, after in blocks:
+            first = [i for i, w in enumerate(aligned.a) if w[2] == keys[0]]
+            last = [i for i, w in enumerate(aligned.a) if w[2] == keys[-1]]
+            prev = [i for i, w in enumerate(aligned.a) if w[2] == after]
+            if not (first and last and prev):
+                continue
+            j_first = aligned.to_b[first[0]]
+            j_last = aligned.to_b[last[-1]]
+            j_prev = aligned.to_b[prev[-1]]
+            if None in (j_first, j_last, j_prev):
+                continue
+            at, to = aligned.b[j_first][2], aligned.b[j_last][2]
+            where = aligned.b[j_prev][2]
+            span_words = [aligned.a[i][0] for i in range(first[0], last[-1] + 1)]
+            shown = (" ".join(span_words[:2]) + " … " + span_words[-1]
+                     if len(span_words) > 3 else " ".join(span_words))
+            span_ref = ref(at, at[0]) + (
+                "–%d" % to[2] if to[:2] == at[:2] else "–" + ref(to, at[0]))
+            own = None
+            for e in entries:
+                if e["oct"] in [cite(k) for k in keys] and re.search(
+                        r"\b(reposuit|transp\w*)\b", e["note"]):
+                    own = e
+                    break
+            who = ""
+            if own:
+                m = re.search(r"\b(?:reposuit|transp\w*)\s+([A-Z][\w’'-]+)",
+                              own["note"])
+                if m:
+                    who = m.group(1) + ", "
+            main = "%s %s hic %s: post %s %s transp. %s%s" % (
+                span_ref, shown, tlg_name, ref(where, at[0]),
+                aligned.b[j_prev][0], who, oct_name)
+            pointer = "%s %s hic transp. %s%s" % (
+                ref(at, where[0]) + ("–%d" % to[2] if to[:2] == at[:2]
+                                     else "–" + ref(to, where[0])),
+                shown, who, oct_name)
+            if own:
+                own["against"] = main
+            else:
+                departures.append({"cite": cite(at), "to": cite(to),
+                                   "oct": None, "tlg": None, "oct-cite": None,
+                                   "against": main, "covered": False})
+            departures.append({"cite": cite(where), "to": None, "oct": None,
+                               "tlg": None, "oct-cite": None,
+                               "against": pointer, "covered": False})
+
     edition = editors + (", Oxford Classical Texts, %s" % p.published
                          if p.published else ", Oxford Classical Texts")
     store = {
@@ -1781,6 +1906,10 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if blocks:
+        summary += ("; %d passages transposed by the OCT: %s"
+                    % (len(blocks), ", ".join(
+                        "%s-%s" % (cite(k[0]), cite(k[-1])) for k, _ in blocks)))
     if left_out_record:
         summary += ("; %d notes left out as another work's: %s"
                     % (len(left_out_record),
