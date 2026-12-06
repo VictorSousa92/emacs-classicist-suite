@@ -454,6 +454,19 @@ class Transpositions(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertEqual(len(got[0][0]), 2)
 
+    def test_a_number_used_twice_is_a_misprint(self):
+        # Laws 8: 858a8 printed `858a1', after a7 -- not a moved line
+        lines = self.keys((858, "a", 1), (858, "a", 7), (858, "a", 8),
+                          (858, "a", 1), (858, "b", 1))
+        fixed, renumbered = oa.renumber_repeats(lines)
+        self.assertEqual([k for k, _ in fixed][3], (858, "a", 9))
+        self.assertEqual(renumbered, [((858, "a", 1), (858, "a", 9))])
+        self.assertEqual(oa.transposed_blocks(fixed), [])
+        # a real transposition uses its numbers once, and is untouched
+        moved = self.keys((259, "b", 6), (259, "d", 4), (259, "d", 5),
+                          (259, "b", 7))
+        self.assertEqual(oa.renumber_repeats(moved)[1], [])
+
     def test_no_transposition(self):
         self.assertEqual(oa.transposed_blocks(self.keys(
             (259, "b", 5), (259, "b", 6), (259, "b", 7))), [])
@@ -809,6 +822,43 @@ class Whole(unittest.TestCase):
             [("0257a0003-", "a 3 γε secl. Stallbaum")],
             [("257.a.3", "Τάχα δέ [γε], ὦ Σώκρατες")])
         self.assertNotIn(":covered nil", store)
+
+    def test_one_edition_two_copies(self):
+        # OSEO's Laws is Burnet's OCT, as the TLG's text is: a note has
+        # nothing to be read against, and a difference is a copy's error
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        out = os.path.join(d, "s.eld")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page([("0624a0001-", "Θεὸς ἤ τις ἀνθρώπων ὑμῖν, ὦ ξένοι")],
+                         [("0624a0001-", "a 1 τις %s: τι %s" % (T, W))]))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("624.a.1\tΘεὸς ἢ τι ἀνθρώπων ὑμῖν, ὦ ξένει\n"
+                    # THE SAME WORDS FIFTY PAGES ON, not to be aligned with
+                    "674.a.1\tΘεὸς ἤ τις ἀνθρώπων ὑμῖν, ὦ ξένοι\n")
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main([html, "--corpus", "tlg", "--author", "0059", "--work",
+                     "034", "--tlg", tsv, "--tlg-editor", "Burnet",
+                     "--same-edition", "yes", "--out", out])
+        with open(out, encoding="utf-8") as f:
+            store = f.read()
+        self.assertIn(":same-edition t", store)
+        self.assertIn(":pages (624 624)", store)
+        # the note as printed, though `τι' is what the TLG copy has
+        self.assertIn(':note "τις T: τι W" :against nil', store)
+        self.assertIn('"ξένει TLG: ξένοι OSEO"', store)
+        self.assertNotIn("674a", store)
+        self.assertIn("the same edition as the TLG's", buf.getvalue())
+
+    def test_which_copy_is_wrong(self):
+        forms = {oa.norm("ξένοι"), oa.norm("νόμους")}
+        self.assertEqual(oa.suspect_copy("ξένοι", "ξένει", forms), "tlg")
+        self.assertEqual(oa.suspect_copy("νόμονς", "νόμους", forms), "oseo")
+        self.assertIsNone(oa.suspect_copy("ξένοι", "νόμους", forms))
+        self.assertIsNone(oa.suspect_copy("ξένοι", "", forms))
+        self.assertIsNone(oa.suspect_copy("ξένοι", "ξένει", None))
 
     def test_a_departure_with_no_note(self):
         store = self.run_tool([

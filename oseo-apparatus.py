@@ -293,6 +293,44 @@ REF = re.compile(r"^\s*(?:(\d{3,4})\s+)?([a-e])\s*(\d+)\s+")
 RANGE_END = re.compile(r"^\s*[-–—]\s*(?:(\d{3,4})\s*)?(?:([a-e])\s*)?(\d+)\s+")
 
 
+def rekey_notes(p):
+    """Give every note of page P a line's milestone.
+
+    SOME HANG FROM ONE THAT IS NOT A LINE'S: OSEO's Laws 6 has `e 1 δὴ] δὲ
+    Stob.' under `00000751e-', a page and section with no line, and a book
+    can have notes under its title's.  The note's own reference gives the
+    section and line; the page comes from the milestone, or from the page's
+    first line under a title.  A note with no reference takes the line of
+    the note before it under the same milestone, as a continuation does."""
+    first = None
+    for value, _ in p.lines:
+        if LINE_MS.match(value):
+            first = key_of(value)[0]
+            break
+    last = {}
+    for n, (mid, pieces) in enumerate(p.notes):
+        value = p.milestones.get(mid) or ""
+        if LINE_MS.match(value):
+            continue
+        ref = REF.match(clean("".join(t for t, _ in pieces)))
+        if not ref and mid in last:
+            p.notes[n] = (last[mid], pieces)
+            continue
+        sm = re.match(r"0*(\d+)([a-e])?-", value)
+        page_ = (int(ref.group(1)) if ref and ref.group(1) else
+                 int(sm.group(1)) if sm else first)
+        if page_ is None:
+            continue
+        section = ref.group(2) if ref else (
+            sm.group(2) if sm and sm.group(2) else "a")
+        line = int(ref.group(3)) if ref else 1
+        made = "%04d%s%04d-" % (page_, section, line)
+        new_id = "%s#%s" % (mid, made)
+        p.milestones[new_id] = made
+        p.notes[n] = (new_id, pieces)
+        last[mid] = new_id
+
+
 def key_of(value):
     m = LINE_MS.match(value)
     return (int(m.group(1)), m.group(2), int(m.group(3)))
@@ -1263,6 +1301,30 @@ def shape(note):
     return None, None
 
 
+def renumber_repeats(oct_lines):
+    """OCT_LINES with a line the page numbers twice given the next number,
+    and the list of what was renumbered, ((PRINTED, AS), ...).
+
+    OSEO'S LAWS 8 NUMBERS 858a8 `858a1', a number it has used for the
+    section's first line: the numbers fell back after a7, and it read as a
+    transposition.  A moved line keeps its own number, which the page uses
+    once; a number used twice is a misprint.  The second line so numbered
+    becomes the one after the line before it, where that number is free."""
+    used = {k for k, _ in oct_lines}
+    seen, out, fixed = set(), [], []
+    for k, t in oct_lines:
+        if k in seen and out and len(k) == 3 and len(out[-1][0]) == 3:
+            prev = out[-1][0]
+            after = (prev[0], prev[1], prev[2] + 1)
+            if after not in used:
+                fixed.append((k, after))
+                used.add(after)
+                k = after
+        seen.add(k)
+        out.append((k, t))
+    return out, fixed
+
+
 def transposed_blocks(oct_lines):
     """The runs of OCT lines an editor has moved, as (KEYS, AFTER).
 
@@ -1639,6 +1701,25 @@ def conventions(notes):
             "addition": "ante" if ante > post else "post"}
 
 
+def suspect_copy(oct_words, tlg_words, forms):
+    """Which copy of one edition is likely wrong where they differ: `oseo'
+    where the page's word is unknown to Diogenes' FORMS and the TLG's known,
+    `tlg' the other way round, None where both or neither are known, where
+    a word is missing, or where there are no forms to ask."""
+    if not forms or not oct_words or not tlg_words:
+        return None
+    o = [n for _, n in words(oct_words)]
+    t = [n for _, n in words(tlg_words)]
+    if len(o) != 1 or len(t) != 1:
+        return None
+    o_known, t_known = o[0] in forms, t[0] in forms
+    if t_known and not o_known:
+        return "oseo"
+    if o_known and not t_known:
+        return "tlg"
+    return None
+
+
 def departure_note(oct_words, tlg_words, before, after, conv,
                    tlg_name, oct_name):
     """A departure written as this apparatus writes a note.
@@ -1754,6 +1835,10 @@ def main(argv=None):
                     help="print the typos not yet answered, as JSON, and stop")
     ap.add_argument("--others", default="cett.",
                     help="what a `]' lemma stands for, when written out")
+    ap.add_argument("--same-edition", choices=("auto", "yes", "no"),
+                    default="auto",
+                    help="whether the page and the TLG text are one edition; "
+                    "by default, whether the TLG's editor is among the page's")
     ap.add_argument("--out", required=True)
     args = ap.parse_args(argv)
 
@@ -1765,6 +1850,7 @@ def main(argv=None):
                  % args.page)
 
     GREEK_SIGLA.update(k for k in p.sigla if re.match("[%s]" % GREEK, k))
+    rekey_notes(p)
     # NOTES RUN TOGETHER SPLIT, before anything reads them: each entry is
     # placed, read and rewritten on its own, under the same milestone.
     expanded = []
@@ -1780,6 +1866,18 @@ def main(argv=None):
     oct_name = args.short or surname_short(editors) or "OCT"
     tlg_name = args.tlg_editor
     oct_lines = [(key_of(v), t) for v, t in p.lines]
+    # ONE EDITION, THE PAGE'S AND THE TLG'S: OSEO's Laws is Burnet's OCT of
+    # 1907, which is the TLG's.  Then a note has nothing to be read against
+    # -- `ἀναπαύσωμεν W Burnet: ... Burnet' -- and where the texts differ, one
+    # of the two copies is wrong.  The notes are left as printed, and the
+    # differences are written as the copies': `X TLG: Y OSEO'.
+    same = args.same_edition == "yes" or (
+        args.same_edition == "auto" and tlg_name not in (None, "", "TLG")
+        and re.search(r"\b%s\b" % re.escape(tlg_name), editors, re.I)
+        is not None)
+    dep_tlg, dep_oct = ("TLG", "OSEO") if same else (tlg_name, oct_name)
+    stephanus_pages = [k[0] for k, _ in oct_lines
+                       if k and len(k) == 3 and isinstance(k[0], int)]
     # THE READER'S ANSWERS ABOUT TYPOS, made before anything is aligned.
     corrections = []
     if args.corrections and os.path.exists(args.corrections):
@@ -1788,6 +1886,7 @@ def main(argv=None):
     # THE OCT'S BROKEN WORDS JOINED before the corrections, which name the
     # word whole, on the line where it begins.
     unapplied = []
+    oct_lines, renumbered = renumber_repeats(oct_lines)
     oct_lines = apply_corrections(join_hyphens(oct_lines), corrections,
                                   unapplied)
     aligned = None
@@ -1797,6 +1896,19 @@ def main(argv=None):
         oct_levels = max((len(k) for k, _ in oct_lines), default=None)
         tlg, levels_cut = trim_levels(read_tlg(args.tlg), oct_levels)
         tlg = join_hyphens(tlg)
+        # THE PAGE'S STRETCH OF THE TLG TEXT, a Stephanus page either side:
+        # OSEO gives the Laws a page a book, and the TLG text is the twelve
+        # books.  Aligned against all of it, a book's words found their
+        # like in the other eleven.
+        stephanus = [k[0] for k, _ in oct_lines
+                     if len(k) == 3 and isinstance(k[0], int)]
+        if stephanus:
+            lo, hi = min(stephanus) - 1, max(stephanus) + 1
+            narrowed = [(k, t) for k, t in tlg
+                        if not (len(k) == 3 and isinstance(k[0], int))
+                        or lo <= k[0] <= hi]
+            if narrowed:
+                tlg = narrowed
         if not any(words(t) for _, t in tlg[:50]):
             sys.exit("the TLG text has no Greek in it -- beta code?")
         # THE MANUSCRIPTS' ORDER FOR ALIGNING, where the OCT has moved
@@ -1807,6 +1919,8 @@ def main(argv=None):
         aligned = Aligned(sorted(oct_lines, key=lambda kv: kv[0])
                           if blocks else oct_lines, tlg)
 
+    forms_main = load_forms(args.forms) if same and args.forms and \
+        os.path.exists(args.forms) else None
     left_out, ask = strays(p.notes, p.milestones, oct_lines)
     # THE READER'S ANSWERS ABOUT STRAYS: {cite, note, exclude}.
     excluded = {(c["cite"], c["note"]) for c in corrections
@@ -1917,7 +2031,8 @@ def main(argv=None):
             # THE TLG'S READING UNDER THE LEMMA, for a lemma found and not a
             # range: a range is a testimonium or a transposition, not a
             # reading, and is left as printed.
-            if ok and not end and not getattr(aligned, "partial", False):
+            if ok and not end and not same and \
+                    not getattr(aligned, "partial", False):
                 oct_text = [aligned.a[x][1] for x in range(i, i + len(first))]
                 spans = aligned.tlg_spans(i, i + len(first))
                 # THE SPAN THE NOTE RECOGNISES.  An edge insertion taken in
@@ -2025,7 +2140,7 @@ def main(argv=None):
                         "oct": None, "tlg": None, "oct-cite": None,
                         "against": "%s secl. %s" % (
                             " ".join(w for w, _, _ in ws),
-                            tlg_name if burnet else oct_name),
+                            dep_tlg if burnet else dep_oct),
                         "covered": said})
                 continue
             # A BRACKETED WORD IS NO READING: one editor printing and
@@ -2087,8 +2202,11 @@ def main(argv=None):
                 "tlg": t or None,
                 "oct-cite": cite(aligned.a[i1][2]) if i2 > i1 else None,
                 "against": departure_note(o, t, before, after, conv,
-                                          tlg_name, oct_name),
+                                          dep_tlg, dep_oct),
                 "covered": is_covered,
+                # WHICH COPY IS LIKELY WRONG, where the edition is one: the
+                # word Diogenes' forms do not know, the other's being known.
+                "suspect": suspect_copy(o, t, forms_main) if same else None,
             })
 
     # A TRANSPOSITION, stated once and as one: at Burnet's place, what he
@@ -2158,11 +2276,22 @@ def main(argv=None):
         "imported": datetime.date.today().isoformat(),
         "sigla": [Cons(k, v) for k, v in sorted(p.sigla.items())],
         "books": [{"book": None, "entries": entries}],
+        # ONE EDITION, the page's and the TLG's: the departures are where
+        # the two copies differ.
+        "same-edition": bool(same),
+        # THE STEPHANUS PAGES THIS PAGE COVERS, for an import that files
+        # one OSEO page of a work among the others: it replaces what the
+        # store has on these pages and keeps the rest.
+        "pages": [min(stephanus_pages), max(stephanus_pages)]
+                 if stephanus_pages else None,
         "departures": departures or None,
         # WHAT WAS LEFT OUT, and why: `repeated' for a set of notes under a
         # repeated reference sharing no word with the line, `reader' for a
         # note the reader said was not this work's.
         "left-out": left_out_record or None,
+        # LINES THE PAGE NUMBERED TWICE, and the number each was given
+        "renumbered": [{"printed": cite(a), "as": cite(b)}
+                       for a, b in renumbered] or None,
     }
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(";; -*- coding: utf-8 -*-\n")
@@ -2170,13 +2299,29 @@ def main(argv=None):
         f.write("\n")
 
     summary = "%d notes from %d OCT lines" % (len(entries), len(oct_lines))
-    if aligned:
+    if aligned and same:
+        open_ = [d for d in departures if not d["covered"]]
+        summary += ("; the same edition as the TLG's (%s), its notes shown as "
+                    "printed; %d of %d words matched; %d lemmata found; %d "
+                    "places where the two copies differ"
+                    % (tlg_name, aligned.matched, len(aligned.a), found,
+                       len(open_)))
+        if forms_main:
+            summary += (" (%d likely errors in OSEO's copy, %d in the TLG's)"
+                        % (sum(1 for d in open_ if d.get("suspect") == "oseo"),
+                           sum(1 for d in open_ if d.get("suspect") == "tlg")))
+    elif aligned:
         summary += ("; %d of %d OCT words matched in the TLG; %d lemmata "
                     "found; %d notes rewritten against %s; %d on a different "
                     "line from the OCT's; %d departures besides"
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if renumbered:
+        summary += ("; %d lines numbered twice by the page, renumbered: %s"
+                    % (len(renumbered), ", ".join(
+                        "%s as %s" % (cite(a), cite(b))
+                        for a, b in renumbered)))
     if blocks:
         summary += ("; %d passages transposed by the OCT: %s"
                     % (len(blocks), ", ".join(

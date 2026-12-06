@@ -1064,6 +1064,81 @@ this text confuses")
             (?q (throw 'stop nil))))))))
     (nreverse answers)))
 
+(defun classicist-apparatus--cite-key (cite)
+  "CITE, `624a.1\\=', as (PAGE SECTION LINE) for sorting; nil if it is not
+a Stephanus reference."
+  (when (and (stringp cite)
+             (string-match "\\`\\([0-9]+\\)\\([a-e]\\)?\\.?\\([0-9]+\\)?" cite))
+    (list (string-to-number (match-string 1 cite))
+          (or (match-string 2 cite) "")
+          (if (match-string 3 cite) (string-to-number (match-string 3 cite)) 0))))
+
+(defun classicist-apparatus--cite< (a b)
+  "Whether item A comes before item B, by their `:cite\\='."
+  (let ((ka (classicist-apparatus--cite-key (plist-get a :cite)))
+        (kb (classicist-apparatus--cite-key (plist-get b :cite))))
+    (cond ((null ka) nil)
+          ((null kb) t)
+          ((/= (nth 0 ka) (nth 0 kb)) (< (nth 0 ka) (nth 0 kb)))
+          ((not (string= (nth 1 ka) (nth 1 kb)))
+           (string< (nth 1 ka) (nth 1 kb)))
+          (t (< (nth 2 ka) (nth 2 kb))))))
+
+(defun classicist-apparatus--merge-pages (old new)
+  "NEW, a store made from one OSEO page, filed into OLD, the work\\='s store.
+
+ONE PAGE OF SEVERAL: OSEO gives the Laws a page a book, and a store made
+from Book 2 alone would put away Book 1.  NEW\\='s `:pages\\=' are the
+Stephanus pages its page covers: what OLD has on them -- notes, departures,
+notes left out -- is replaced by NEW\\='s, and the rest kept, in order.
+
+NEW WHOLE where there is nothing to merge into: no OLD, an OLD that is not
+an OSEO import, or a NEW that does not say its pages."
+  (let ((pages (plist-get new :pages)))
+    (if (not (and old pages (eq (plist-get old :grammar) 'oseo)))
+        new
+      (let* ((lo (car pages)) (hi (cadr pages))
+             (outside (lambda (item)
+                        (let ((k (classicist-apparatus--cite-key
+                                  (plist-get item :cite))))
+                          (or (null k) (< (car k) lo) (> (car k) hi)))))
+             (entries-of (lambda (store)
+                           (apply #'append
+                                  (mapcar (lambda (b) (plist-get b :entries))
+                                          (plist-get store :books)))))
+             (kept (lambda (key)
+                     (sort (append (seq-filter outside (plist-get old key))
+                                   (copy-sequence (plist-get new key)))
+                           #'classicist-apparatus--cite<)))
+             (old-pages (plist-get old :pages))
+             (merged (copy-sequence new)))
+        (setq merged
+              (plist-put merged :books
+                         (list (list :book nil
+                                     :entries
+                                     (sort (append
+                                            (seq-filter outside
+                                                        (funcall entries-of old))
+                                            (copy-sequence
+                                             (funcall entries-of new)))
+                                           #'classicist-apparatus--cite<)))))
+        (setq merged (plist-put merged :departures (funcall kept :departures)))
+        (setq merged (plist-put merged :left-out (funcall kept :left-out)))
+        ;; THE SIGLA OF EVERY PAGE, the new page's meaning first
+        (setq merged
+              (plist-put merged :sigla
+                         (append (plist-get new :sigla)
+                                 (seq-remove (lambda (c)
+                                               (assoc (car c)
+                                                      (plist-get new :sigla)))
+                                             (plist-get old :sigla)))))
+        ;; THE PAGES THE STORE NOW COVERS, from first to last
+        (when old-pages
+          (setq merged (plist-put merged :pages
+                                  (list (min lo (car old-pages))
+                                        (max hi (cadr old-pages))))))
+        merged))))
+
 (defun classicist-apparatus--import-oseo-run (page corpus author work script
                                                    header lines old)
   "Write LINES for SCRIPT, run it on PAGE, and file the store it writes."
@@ -1079,6 +1154,8 @@ this text confuses")
                  nil nil (plist-get old :short)))
          (tsv (make-temp-file "apparatus-tlg-" nil ".tsv"))
          (file (classicist-apparatus--file corpus author work))
+         ;; THE PAGE'S STORE, merged into the work's after the run
+         (made (make-temp-file "apparatus-page-" nil ".eld"))
          (out (generate-new-buffer " *oseo-apparatus*"))
          (typo-args nil))
     (unwind-protect
@@ -1145,19 +1222,37 @@ this text confuses")
                                 typo-args
                                 (list "--tlg-editor" editor
                                       "--others" classicist-apparatus-others
-                                      "--out" file)
+                                      "--out" made)
                                 (unless (string-blank-p (or short ""))
                                   (list "--short" short)))))))
             (if (eq status 0)
-                (progn
+                (let* ((new (with-temp-buffer
+                              (insert-file-contents made)
+                              (read (current-buffer))))
+                       (merged (classicist-apparatus--merge-pages
+                                (classicist-apparatus-read corpus author work)
+                                new))
+                       (count (length (plist-get
+                                       (car (plist-get merged :books))
+                                       :entries))))
+                  (classicist-apparatus-write corpus author work merged)
                   (classicist-apparatus--revert-bars corpus author work)
-                  (message "%s" (string-trim
-                                 (with-current-buffer out (buffer-string)))))
+                  (message "%s%s"
+                           (string-trim
+                            (with-current-buffer out (buffer-string)))
+                           (if (eq merged new)
+                               ""
+                             (format "; filed with the rest: %d notes, \
+pages %s-%s"
+                                     count
+                                     (car (plist-get merged :pages))
+                                     (cadr (plist-get merged :pages))))))
               (pop-to-buffer out)
               (setq out nil)
               (user-error "%s failed; its output is shown"
                           (file-name-nondirectory script)))))
       (ignore-errors (delete-file tsv))
+      (ignore-errors (delete-file made))
       (when (buffer-live-p out) (kill-buffer out)))))
 
 ;;;; ------------------------------------------------------------------
@@ -1316,6 +1411,28 @@ the list says what was found and decided, not what might be."
                         (if (equal (plist-get d :why) "repeated")
                             "a second set under the same reference"
                           "by the reader's answer"))))
+      ;; THE PAGE'S OWN LINE NUMBERS, where it used one twice
+      (let ((renumbered (plist-get store :renumbered)))
+        (when renumbered
+          (insert (format "\nTHE PAGE'S LINE NUMBERS: %d used twice\n\n"
+                          (length renumbered)))
+          (dolist (r renumbered)
+            (insert (format "  %-8s numbered %s; read as %s\n"
+                            (plist-get r :as) (plist-get r :printed)
+                            (plist-get r :as))))))
+      ;; ONE EDITION, TWO COPIES: where they differ, one of them is wrong.
+      (when (plist-get store :same-edition)
+        (let ((differ (seq-remove (lambda (d) (plist-get d :covered))
+                                  (plist-get store :departures))))
+          (insert (format "\nTHE TEXT: %d places where OSEO's copy and the \
+TLG's differ\n\n" (length differ)))
+          (dolist (d differ)
+            (insert (format "  %-8s %s%s\n" (plist-get d :cite)
+                            (plist-get d :against)
+                            (pcase (plist-get d :suspect)
+                              ("oseo" "   (probably OSEO's)")
+                              ("tlg" "   (probably the TLG's)")
+                              (_ "")))))))
       (buffer-string))))
 
 ;;;###autoload

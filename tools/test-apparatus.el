@@ -388,6 +388,49 @@ names its work as a browser does -- which is all the bar asks."
           (should buffer-read-only))
       (kill-buffer buffer))))
 
+;;;; One work, several OSEO pages
+
+(ert-deftest classicist-apparatus-test-merge-pages ()
+  "A second book is filed beside the first; the same book imported again
+replaces only its own pages."
+  (let* ((entry (lambda (cite) (list :cite cite :note cite)))
+         (book1 (list :grammar 'oseo :pages '(624 650)
+                      :books (list (list :book nil
+                                         :entries (list (funcall entry "624a.1")
+                                                        (funcall entry "640b.2"))))
+                      :departures (list (list :cite "630a.1" :against "x"))
+                      :sigla '(("A" . "Paris. gr. 1807"))))
+         (book2 (list :grammar 'oseo :pages '(652 674)
+                      :books (list (list :book nil
+                                         :entries (list (funcall entry "652a.1"))))
+                      :departures (list (list :cite "660b.1" :against "y"))
+                      :sigla '(("O" . "Vat. gr. 1"))))
+         (both (classicist-apparatus--merge-pages book1 book2))
+         (cites (lambda (store key)
+                  (mapcar (lambda (x) (plist-get x :cite))
+                          (if (eq key :entries)
+                              (plist-get (car (plist-get store :books)) :entries)
+                            (plist-get store key))))))
+    (should (equal (funcall cites both :entries) '("624a.1" "640b.2" "652a.1")))
+    (should (equal (funcall cites both :departures) '("630a.1" "660b.1")))
+    (should (equal (plist-get both :pages) '(624 674)))
+    (should (assoc "A" (plist-get both :sigla)))
+    (should (assoc "O" (plist-get both :sigla)))
+    ;; BOOK 1 AGAIN: its own pages replaced, Book 2 kept
+    (let ((again (classicist-apparatus--merge-pages
+                  both
+                  (list :grammar 'oseo :pages '(624 650)
+                        :books (list (list :book nil
+                                           :entries (list (funcall entry "625b.3"))))
+                        :departures nil))))
+      (should (equal (funcall cites again :entries) '("625b.3" "652a.1")))
+      (should (equal (funcall cites again :departures) '("660b.1"))))
+    ;; NOTHING TO MERGE INTO: the new store whole
+    (should (eq (classicist-apparatus--merge-pages nil book2) book2))
+    (should (eq (classicist-apparatus--merge-pages
+                 (list :grammar 'burnet :books nil) book2)
+                book2))))
+
 (provide 'test-apparatus)
 
 ;;; test-apparatus.el ends here
