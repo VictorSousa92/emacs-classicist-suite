@@ -852,6 +852,23 @@ class Whole(unittest.TestCase):
         self.assertNotIn("674a", store)
         self.assertIn("the same edition as the TLG's", buf.getvalue())
 
+    def test_a_page_described(self):
+        d = tempfile.mkdtemp()
+        html = os.path.join(d, "p.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page([("0624a0001-", "Θεὸς ἤ τις"),
+                          ("0650b0010-", "Πάνυ μὲν οὖν.")],
+                         [("0624a0001-", "a 1 τις %s: τι %s" % (T, W))]))
+        import contextlib, io, json
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main([html, "--corpus", "tlg", "--author", "0059", "--work",
+                     "034", "--describe"])
+        got = json.loads(buf.getvalue())
+        self.assertEqual((got["first"], got["last"]), ("624a.1", "650b.10"))
+        self.assertEqual(got["first-key"], [624, "a", 1])
+        self.assertEqual((got["lines"], got["notes"]), (2, 1))
+
     def test_which_copy_is_wrong(self):
         forms = {oa.norm("ξένοι"), oa.norm("νόμους")}
         self.assertEqual(oa.suspect_copy("ξένοι", "ξένει", forms), "tlg")

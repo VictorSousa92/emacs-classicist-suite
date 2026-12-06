@@ -906,11 +906,17 @@ read against what the TLG prints there -- see `classicist-apparatus-against\\='
 -- and every place the two texts differ is recorded.  The page is the
 edition\\='s HTML, saved from the browser with \\=`Save Page As\\='.
 
-REPLACES the work\\='s store, which is kept beside itself as
+A FOLDER OF PAGES, or one: OSEO gives some works a page a book, the Laws
+eleven.  Every page in the folder is read, put in the work\\='s order and
+shown; then the text is fetched once, the questions of all of them asked
+together, and each page filed among the others.
+
+FILES EACH PAGE among what the store has, replacing what it has on that
+page\\='s Stephanus pages; the store is kept beside itself as
 `.before-oseo\\=' first.  Asks for the TLG editor\\='s name, guessed from the
 browser\\='s header, and for the apparatus\\=' short name."
   (interactive
-   (list (read-file-name "Saved OSEO page: " nil nil t nil
+   (list (read-file-name "Saved OSEO page, or a folder of them: " nil nil t nil
                          (lambda (f) (or (file-directory-p f)
                                          (string-match-p "\\.html?\\'" f))))))
   (let ((reference (classicist-apparatus--reference)))
@@ -927,12 +933,96 @@ browser\\='s header, and for the apparatus\\=' short name."
         (user-error "No %s -- set `classicist-apparatus-oseo-script'" script))
       (unless (executable-find "python3")
         (user-error "No python3 to run %s" (file-name-nondirectory script)))
-      (message "Fetching the text of %s %s:%s..." (upcase corpus) author work)
-      (classicist-apparatus--fetch-text
-       corpus author work
-       (lambda (header lines)
-         (classicist-apparatus--import-oseo-run
-          page corpus author work script header lines old))))))
+      (let ((pages (classicist-apparatus--pages-of script page corpus author
+                                                   work)))
+        (message "Fetching the text of %s %s:%s..." (upcase corpus) author work)
+        (classicist-apparatus--fetch-text
+         corpus author work
+         (lambda (header lines)
+           (classicist-apparatus--import-oseo-run
+            pages corpus author work script header lines old)))))))
+
+(defun classicist-apparatus--describe-page (script page corpus author work)
+  "What SCRIPT says PAGE is, as a plist: `:first\\=', `:last\\=',
+`:first-key\\=', `:editors\\=', `:published\\=', `:lines\\=', `:notes\\='."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8))
+      (when (eq 0 (call-process "python3" nil (list t nil) nil script
+                                (expand-file-name page)
+                                "--corpus" corpus "--author" author
+                                "--work" work "--describe"))
+        (goto-char (point-min))
+        (classicist-apparatus--json-read)))))
+
+(defun classicist-apparatus--key< (a b)
+  "Whether `:first-key\\=' A comes before B: page, then section, then line."
+  (let ((ka (plist-get a :first-key)) (kb (plist-get b :first-key)))
+    (cond ((null ka) nil)
+          ((null kb) t)
+          (t (catch 'done
+               (while (and ka kb)
+                 (let ((x (car ka)) (y (car kb)))
+                   (unless (equal x y)
+                     (throw 'done (if (and (numberp x) (numberp y))
+                                      (< x y)
+                                    (string< (format "%s" x)
+                                             (format "%s" y))))))
+                 (setq ka (cdr ka) kb (cdr kb)))
+               nil)))))
+
+(defun classicist-apparatus--pages-of (script target corpus author work)
+  "The OSEO pages TARGET names: itself, or every saved page in a folder.
+
+A FOLDER\\='S PAGES IN THE WORK\\='S ORDER, by their first line -- OSEO
+names the Laws\\=' pages by book numerals, `A\\=', `Β\\=', `1Β\\=', which
+sort as nothing.  Pages with no lines or no notes are left out and named.
+The reader is shown the set -- how many, from where to where, whose -- and
+confirms; mixed editions are pointed out."
+  (if (not (file-directory-p target))
+      (list target)
+    (let* ((files (directory-files target t "\\.html?\\'"))
+           (described (delq nil (mapcar
+                                 (lambda (f)
+                                   (classicist-apparatus--describe-page
+                                    script f corpus author work))
+                                 files)))
+           (good (seq-filter (lambda (d) (and (plist-get d :first)
+                                              (> (or (plist-get d :notes) 0)
+                                                 0)))
+                             described))
+           (bad (seq-remove (lambda (f)
+                              (seq-find (lambda (d)
+                                          (equal (expand-file-name
+                                                  (plist-get d :page))
+                                                 (expand-file-name f)))
+                                        good))
+                            files))
+           (sorted (sort good #'classicist-apparatus--key<))
+           (editions (delete-dups
+                      (mapcar (lambda (d)
+                                (format "%s %s"
+                                        (or (plist-get d :editors) "?")
+                                        (or (plist-get d :published) "")))
+                              sorted))))
+      (unless sorted
+        (user-error "No saved OSEO page with notes in %s" target))
+      (unless (y-or-n-p
+               (format "%d pages, %s to %s, %s%s%s: import them all? "
+                       (length sorted)
+                       (plist-get (car sorted) :first)
+                       (plist-get (car (last sorted)) :last)
+                       (string-trim (car editions))
+                       (if (cdr editions)
+                           (format " -- AND %d OTHER EDITIONS"
+                                   (1- (length editions)))
+                         "")
+                       (if bad
+                           (format " (left out: %s)"
+                                   (mapconcat #'file-name-nondirectory bad
+                                              ", "))
+                         "")))
+        (user-error "Nothing imported"))
+      (mapcar (lambda (d) (plist-get d :page)) sorted))))
 
 (declare-function diogenes--perseus-path "classicist" ())
 
@@ -1139,9 +1229,31 @@ an OSEO import, or a NEW that does not say its pages."
                                         (max hi (cadr old-pages))))))
         merged))))
 
-(defun classicist-apparatus--import-oseo-run (page corpus author work script
-                                                   header lines old)
-  "Write LINES for SCRIPT, run it on PAGE, and file the store it writes."
+;; THE QUESTIONS ASKED, KEPT: the reader's answers, beside what was there.
+(defun classicist-apparatus--save-answers (corrections answers)
+  "Add ANSWERS to the answers in CORRECTIONS, a JSON file."
+  (when answers
+    ;; KEPT AS NULL, a word left as printed: json.el writes nil as null,
+    ;; which the converter reads as `keep'.
+    (let ((json-null nil)
+          (coding-system-for-write 'utf-8))
+      (with-temp-file corrections
+        (insert (json-encode
+                 (vconcat
+                  (append (classicist-apparatus--read-json-file corrections)
+                          answers))))))))
+
+(defun classicist-apparatus--import-oseo-run (pages corpus author work script
+                                                    header lines old)
+  "Write LINES for SCRIPT, run it on each of PAGES, and file what it writes.
+
+ONE PAGE OR MANY, a work's OSEO pages: the text was fetched once, the
+editor and short name are asked once, and the questions about typos and
+strays of every page are asked together, before anything is converted --
+the answers are the work's, and a later page may need an earlier one's.
+Then each page in turn is converted and filed among the others, by
+`classicist-apparatus--merge-pages'; one that fails is reported, and the
+others go on."
   (unless lines
     (user-error "No text came back for %s %s:%s" corpus author work))
   (let* ((editor (read-string
@@ -1154,10 +1266,25 @@ an OSEO import, or a NEW that does not say its pages."
                  nil nil (plist-get old :short)))
          (tsv (make-temp-file "apparatus-tlg-" nil ".tsv"))
          (file (classicist-apparatus--file corpus author work))
-         ;; THE PAGE'S STORE, merged into the work's after the run
          (made (make-temp-file "apparatus-page-" nil ".eld"))
          (out (generate-new-buffer " *oseo-apparatus*"))
-         (typo-args nil))
+         (forms (classicist-apparatus--forms-file))
+         (corrections (classicist-apparatus--corrections-file
+                       corpus author work))
+         (args-of (lambda (page)
+                    (append
+                     (list script (expand-file-name page)
+                           "--corpus" corpus "--author" author
+                           "--work" work "--tlg" tsv
+                           "--corrections" corrections)
+                     (and forms (list "--forms" forms)))))
+         (run (lambda (args)
+                (with-current-buffer out (erase-buffer))
+                (let ((coding-system-for-read 'utf-8))
+                  (apply #'call-process "python3" nil (list out nil) nil
+                         args))))
+         (report nil)
+         (failed 0))
     (unwind-protect
         (progn
           (let ((coding-system-for-write 'utf-8))
@@ -1172,85 +1299,81 @@ an OSEO import, or a NEW that does not say its pages."
                                                   (format "%s" (cdr line)))
                         "\n"))))
           (make-directory classicist-apparatus-directory t)
-          ;; THE TYPOS FIRST: the converter lists the ones not yet answered,
-          ;; the reader answers, and the answers go to the file the real
-          ;; run reads -- so the text is corrected before it is aligned.
-          (let* ((forms (classicist-apparatus--forms-file))
-                 (corrections (classicist-apparatus--corrections-file
-                               corpus author work))
-                 (common (append
-                          (list script (expand-file-name page)
-                                "--corpus" corpus "--author" author
-                                "--work" work "--tlg" tsv
-                                "--corrections" corrections)
-                          (and forms (list "--forms" forms)))))
-            (setq typo-args common)
-            (with-current-buffer out (erase-buffer))
-            (if (eq 0 (let ((coding-system-for-read 'utf-8))
-                        (apply #'call-process "python3" nil (list out nil) nil
-                             (append common
-                                     ;; NOT THE TEXT'S PATH: a converter
-                                     ;; that ignored --list-typos would
-                                     ;; write there.
-                                     (list "--out" (concat tsv ".unused")
-                                           "--list-typos")))))
-                (let* ((candidates (with-current-buffer out
-                                     (goto-char (point-min))
-                                     (classicist-apparatus--json-read)))
-                       (answers (and candidates
-                                     (classicist-apparatus--ask-typos
-                                      candidates))))
-                  (when answers
-                    ;; KEPT AS NULL, a word left as printed: json.el writes
-                    ;; nil as null, which the converter reads as `keep'.
-                    (let ((json-null nil)
-                          (coding-system-for-write 'utf-8))
-                      (with-temp-file corrections
-                        (insert (json-encode
-                                 (vconcat
-                                  (append (classicist-apparatus--read-json-file
-                                           corrections)
-                                          answers))))))))
-              (message "No typo check: %s"
-                       (string-trim (with-current-buffer out (buffer-string)))))
-            (with-current-buffer out (erase-buffer)))
+          ;; THE QUESTIONS FIRST, OF EVERY PAGE: the converter lists the
+          ;; ones not yet answered, the reader answers, and the answers go
+          ;; to the file every real run reads -- so the text is corrected
+          ;; before it is aligned.
+          (let ((candidates nil))
+            (dolist (page pages)
+              (if (eq 0 (funcall run (append (funcall args-of page)
+                                             ;; NOT THE TEXT'S PATH: a
+                                             ;; converter that ignored
+                                             ;; --list-typos would write there.
+                                             (list "--out" (concat tsv ".unused")
+                                                   "--list-typos"))))
+                  (setq candidates
+                        (append candidates
+                                (with-current-buffer out
+                                  (goto-char (point-min))
+                                  (classicist-apparatus--json-read))))
+                (message "No typo check for %s: %s" (file-name-nondirectory page)
+                         (string-trim (with-current-buffer out
+                                        (buffer-string))))))
+            (classicist-apparatus--save-answers
+             corrections
+             (and candidates
+                  (classicist-apparatus--ask-typos candidates))))
           (when (file-exists-p file)
             (copy-file file (concat file ".before-oseo") t))
-          (let ((status (let ((coding-system-for-read 'utf-8))
-                          (apply #'call-process "python3" nil out nil
-                               (append
-                                typo-args
-                                (list "--tlg-editor" editor
-                                      "--others" classicist-apparatus-others
-                                      "--out" made)
-                                (unless (string-blank-p (or short ""))
-                                  (list "--short" short)))))))
-            (if (eq status 0)
+          (dolist (page pages)
+            (if (eq 0 (funcall run (append (funcall args-of page)
+                                           (list "--tlg-editor" editor
+                                                 "--others"
+                                                 classicist-apparatus-others
+                                                 "--out" made)
+                                           (unless (string-blank-p
+                                                    (or short ""))
+                                             (list "--short" short)))))
                 (let* ((new (with-temp-buffer
                               (insert-file-contents made)
                               (read (current-buffer))))
                        (merged (classicist-apparatus--merge-pages
                                 (classicist-apparatus-read corpus author work)
-                                new))
-                       (count (length (plist-get
-                                       (car (plist-get merged :books))
-                                       :entries))))
+                                new)))
                   (classicist-apparatus-write corpus author work merged)
-                  (classicist-apparatus--revert-bars corpus author work)
-                  (message "%s%s"
-                           (string-trim
-                            (with-current-buffer out (buffer-string)))
-                           (if (eq merged new)
-                               ""
-                             (format "; filed with the rest: %d notes, \
-pages %s-%s"
-                                     count
-                                     (car (plist-get merged :pages))
-                                     (cadr (plist-get merged :pages))))))
-              (pop-to-buffer out)
-              (setq out nil)
-              (user-error "%s failed; its output is shown"
-                          (file-name-nondirectory script)))))
+                  (push (format "%s: %s" (file-name-nondirectory page)
+                                (string-trim (with-current-buffer out
+                                               (buffer-string))))
+                        report))
+              (setq failed (1+ failed))
+              (push (format "%s FAILED:\n%s" (file-name-nondirectory page)
+                            (string-trim (with-current-buffer out
+                                           (buffer-string))))
+                    report)))
+          (classicist-apparatus--revert-bars corpus author work)
+          (setq report (nreverse report))
+          (let* ((store (classicist-apparatus-read corpus author work))
+                 (count (length (plist-get (car (plist-get store :books))
+                                           :entries)))
+                 (pages-span (plist-get store :pages))
+                 (total (format "%d notes in the store%s"
+                                count
+                                (if pages-span
+                                    (format ", pages %s-%s" (car pages-span)
+                                            (cadr pages-span))
+                                  ""))))
+            (if (and (= (length pages) 1) (= failed 0))
+                (message "%s; %s" (car report) total)
+              (with-current-buffer (get-buffer-create "*OSEO import*")
+                (let ((inhibit-read-only t))
+                  (erase-buffer)
+                  (insert (format "%d of %d pages filed for %s %s:%s; %s\n\n"
+                                  (- (length pages) failed) (length pages)
+                                  (upcase corpus) author work total))
+                  (dolist (r report) (insert r "\n\n")))
+                (special-mode)
+                (goto-char (point-min))
+                (pop-to-buffer (current-buffer))))))
       (ignore-errors (delete-file tsv))
       (ignore-errors (delete-file made))
       (when (buffer-live-p out) (kill-buffer out)))))

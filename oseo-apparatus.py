@@ -1839,12 +1839,32 @@ def main(argv=None):
                     default="auto",
                     help="whether the page and the TLG text are one edition; "
                     "by default, whether the TLG's editor is among the page's")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--describe", action="store_true",
+                    help="say what the page is, as JSON -- its first and last "
+                    "lines, edition and counts -- and stop")
+    ap.add_argument("--out")
     args = ap.parse_args(argv)
 
     p = Page()
     with open(args.page, encoding="utf-8", errors="replace") as f:
         p.feed(f.read())
+    if args.describe:
+        # WHAT AN IMPORT OF A FOLDER NEEDS TO ORDER AND SHOW ITS PAGES,
+        # without the TLG text: the first and last line, the edition, the
+        # counts.  A page with no lines or no notes says so, and is left out.
+        keys = [k for k in (key_of(v) if LINE_MS.match(v) else None
+                            for v, _ in p.lines) if k]
+        json.dump({"page": args.page,
+                   "first": cite(keys[0]) if keys else None,
+                   "last": cite(keys[-1]) if keys else None,
+                   "first-key": list(keys[0]) if keys else None,
+                   "editors": p.editors or None,
+                   "published": p.published or None,
+                   "lines": len(p.lines), "notes": len(p.notes)},
+                  sys.stdout, ensure_ascii=False)
+        return 0
+    if not args.out:
+        sys.exit("--out is wanted, the store to write")
     if not p.notes:
         sys.exit("no critical apparatus in %s -- is it a saved OSEO page?"
                  % args.page)

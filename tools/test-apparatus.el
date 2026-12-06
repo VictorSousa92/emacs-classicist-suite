@@ -431,6 +431,20 @@ replaces only its own pages."
                  (list :grammar 'burnet :books nil) book2)
                 book2))))
 
+;;;; A folder of pages
+
+(ert-deftest classicist-apparatus-test-pages-in-order ()
+  "A folder's pages go in the work's order by their first line, not by name:
+OSEO names the Laws' Book 12 `1Β', which sorts before Book 1's `A'."
+  (let ((pages (list (list :page "1Β.html" :first-key '(941 "a" 1))
+                     (list :page "A.html" :first-key '(624 "a" 1))
+                     (list :page "Η.html" :first-key '(828 "a" 1))
+                     (list :page "Γ.html" :first-key '(676 "a" 1))
+                     (list :page "two.html" :first-key '(624 "b" 3)))))
+    (should (equal (mapcar (lambda (d) (plist-get d :page))
+                           (sort pages #'classicist-apparatus--key<))
+                   '("A.html" "two.html" "Γ.html" "Η.html" "1Β.html")))))
+
 (provide 'test-apparatus)
 
 ;;; test-apparatus.el ends here
