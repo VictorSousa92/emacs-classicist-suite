@@ -1886,9 +1886,11 @@ def strays(notes, milestones, oct_lines, sigla=()):
             # added or changed, and none was another work's -- which in the
             # Statesman were notes of another shape, a lemma and a reference
             # or a lemma lost.
-            # ITS REFERENCE OFF FIRST, in any form: `11', `b 35', `1063a 1'
+            # ITS REFERENCE OFF FIRST, in any form: `11', `b 35', `1063a 1',
+            # and a range, `988a 1–2' -- whose `–2' had been left, and
+            # Susemihl's `οὐκ ἄρʼ' for οὐ γὰρ asked about as another work's
             bare_k = re.sub(
-                r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+\s+", "",
+                r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+(?:\s*[–-]\s*\d+)?\s+", "",
                 REF.sub("", clean(text_k).strip(), count=1))
             if variant_only(re.sub(r"\s+", " ", bare_k).strip(), sigla):
                 continue

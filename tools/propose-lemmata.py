@@ -354,7 +354,7 @@ def notes_of(path, sigla_pages=()):
             text = oa.REF.sub("", text, count=1)
         else:
             text = re.sub(
-                r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+\s+", "", text)
+                r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+(?:\s*[–-]\s*\d+)?\s+", "", text)
         out.append((oa.cite(key), note, text.strip(), key, pieces))
     return out, lines, p
 

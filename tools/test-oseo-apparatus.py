@@ -1342,6 +1342,9 @@ class Readings(unittest.TestCase):
     def test_a_reading_and_its_witness_not_asked(self):
         self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν", "1063a 1 μηδὲ Ab"), [])
         self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν", "τε Ab"), [])
+        # A RANGE IN THE REFERENCE, and a scholar for the witness
+        self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν",
+                                  "988a 1–2 οὐκ ἄρʼ Susemihl"), [])
 
     def test_a_lemma_elsewhere_still_asked(self):
         # ANOTHER WORK'S, as the Sophist's were in the Statesman: a lemma
