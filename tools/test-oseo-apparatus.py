@@ -1339,6 +1339,18 @@ class Graphetai(unittest.TestCase):
             "τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν βT")), 2)
 
 
+class ApparatusLatin(unittest.TestCase):
+    """The apparatus's Latin is not a witness, whatever its case."""
+
+    def test_post_holds_the_note_together(self):
+        note = "13 ὥσπερ … 17 κινοῦντα Post πάντα 1070b 35 ponenda ci. Christ"
+        self.assertEqual(oa.split_entries(note), [note])
+        self.assertFalse(oa.is_sigla("Post"))
+        # A SCHOLAR AND A MANUSCRIPT are still witnesses
+        self.assertTrue(oa.is_sigla("Christ"))
+        self.assertTrue(oa.is_sigla("Ab"))
+
+
 class LineOrder(unittest.TestCase):
     """The notes on a line are in its order: a lemma is looked for after
     the note before it on the line, and only then as before."""

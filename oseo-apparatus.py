@@ -108,13 +108,27 @@ CYRILLIC = str.maketrans({
 GREEK_SIGLA = {"β", "Π"}
 
 
+# THE APPARATUS'S OWN LATIN, never a witness whatever its case: OSEO prints
+# `13 ὥσπερ … 17 κινοῦντα Post πάντα 1070b 35 ponenda ci. Christ', and `Post'
+# read as a siglum split Christ's transposition in two at the πάντα after it.
+APPARATUS_LATIN = {
+    "post", "ante", "ad", "inter", "cum", "ex", "in", "et", "sed", "vel",
+    "an", "ut", "ponenda", "ponendum", "ponendus", "ponendam", "transp",
+    "transposuit", "secl", "del", "om", "add", "coni", "ci", "fort", "vid",
+    "cf", "vide", "codd", "cett", "rec", "recc", "mg", "ras", "sup", "lin",
+    "corr", "fecit", "scripsit", "legit", "habet", "s", "l"}
+
+
 def is_sigla(token):
     """Whether TOKEN is sigla rather than a word: `βT', `βTW', `Wsv', `Π1'.
 
     One with a Latin capital in it, or one beginning with a Greek siglum and
-    going on in Latin letters or digits.  A Greek word has neither."""
+    going on in Latin letters or digits.  A Greek word has neither.  NOR A
+    WORD OF THE APPARATUS'S LATIN, `Post' or `Ponenda', capital or not."""
     t = clean(token).strip(".,;:()[]〈〉")
     if not t:
+        return False
+    if t.lower() in APPARATUS_LATIN:
         return False
     if re.search(r"[A-Z]", t):
         return True

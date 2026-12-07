@@ -1490,6 +1490,11 @@ others go on."
          (tsv (make-temp-file "apparatus-tlg-" nil ".tsv"))
          (made (make-temp-file "apparatus-page-" nil ".eld"))
          (out (generate-new-buffer " *oseo-apparatus*"))
+         ;; THE CONVERTER'S ERRORS, kept apart from its output -- which a
+         ;; question run sends as JSON -- and added to it when it fails.
+         ;; Discarded, as they were, every page of a failed run said
+         ;; `FAILED:' and nothing else.
+         (errors (make-temp-file "apparatus-errors-"))
          (forms (classicist-apparatus--forms-file))
          (corrections (classicist-apparatus--corrections-file
                        corpus author work))
@@ -1505,9 +1510,14 @@ others go on."
                              sigla))))
          (run (lambda (args)
                 (with-current-buffer out (erase-buffer))
-                (let ((coding-system-for-read 'utf-8))
-                  (apply #'call-process "python3" nil (list out nil) nil
-                         args))))
+                (let* ((coding-system-for-read 'utf-8)
+                       (status (apply #'call-process "python3" nil
+                                      (list out errors) nil args)))
+                  (unless (eq status 0)
+                    (with-current-buffer out
+                      (goto-char (point-max))
+                      (insert-file-contents errors)))
+                  status)))
          (report nil)
          (target nil)
          (failed 0))
@@ -1623,6 +1633,7 @@ others go on."
                 (pop-to-buffer (current-buffer))))))
       (ignore-errors (delete-file tsv))
       (ignore-errors (delete-file made))
+      (ignore-errors (delete-file errors))
       (when (buffer-live-p out) (kill-buffer out)))))
 
 ;;;; ------------------------------------------------------------------
