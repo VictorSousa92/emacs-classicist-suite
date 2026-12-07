@@ -364,7 +364,8 @@ def edits_of(edited, was=None):
     LEMMA} where its `:LEMMA:' is not what was proposed -- its own
     `:PROPOSED:', or WAS, the list as it was given."""
     def read(path):
-        text = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
         out = {}
         for block in re.split(r"^\*\* ", text, flags=re.M)[1:]:
             props = dict(re.findall(r"^:(CITE|NOTE|LEMMA|PROPOSED):[ \t]*(.*?)"

@@ -27,7 +27,8 @@ PROP = re.compile(r"^:(CITE|NOTE|LEMMA):[ \t]*(.*?)[ \t]*$", re.M)
 
 def read_list(path):
     """[(CITE, NOTE, LEMMA)] of the list at PATH, LEMMA '' where emptied."""
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
     out = []
     for block in HEADING.split(text)[1:]:
         props = {k: v for k, v in PROP.findall(block)}
