@@ -1271,6 +1271,51 @@ class Levels(unittest.TestCase):
                          oa.words("Εἰκὸς μὲν"))
 
 
+class LineOrder(unittest.TestCase):
+    """The notes on a line are in its order: a lemma is looked for after
+    the note before it on the line, and only then as before."""
+
+    def aligned(self):
+        line = "ἐπιστημῶν ἐστί, κἂν εἴ τις τῶν θείων ἐστίν"
+        al = oa.Aligned([((983, "a", 7), line), ((983, "a", 8), "ἐστί δὲ")],
+                        [((983, "a", 7), line), ((983, "a", 8), "ἐστί δὲ")])
+        return al, [oa.norm(w) for w, _ in oa.words(line)]
+
+    def test_after_the_note_before(self):
+        al, ws = self.aligned()
+        at = ws.index(oa.norm("εἴ"))
+        # FROM THE LINE'S START, the first ἐστί; after εἴ τις, the second
+        self.assertEqual(al.find((983, "a", 7), [oa.norm("ἐστί")]), 1)
+        i = al.find((983, "a", 7), [oa.norm("ἐστίν")], floor=at)
+        self.assertEqual(i, len(ws) - 1)
+
+    def test_not_on_another_line(self):
+        al, ws = self.aligned()
+        # NOTHING AFTER THE FLOOR ON ITS LINE: not the next line's ἐστί --
+        # the caller looks as before
+        self.assertIsNone(al.find((983, "a", 7), [oa.norm("δὲ")],
+                                  floor=len(ws) - 1))
+        _, found, i = al.place((983, "a", 7), [oa.norm("ἐστί")],
+                               floor=len(ws))
+        self.assertTrue(found)
+        self.assertEqual(i, 1)
+        self.assertFalse(al.by_order)
+
+    def test_a_numbered_lemma_counts_from_the_start(self):
+        # `τὸ2' is the line's second τὸ, counted from its start whatever came
+        # before: not the second after the note before
+        line = "τὸ μὲν τὸ δὲ τὸ"
+        al = oa.Aligned([((1, "a", 1), line)], [((1, "a", 1), line)])
+        _, found, i = al.place((1, "a", 1), [oa.norm("τὸ")], occurrence=2,
+                               floor=1)
+        self.assertTrue(found)
+        self.assertEqual(i, 2)
+        # and unnumbered, after the note before
+        _, found, i = al.place((1, "a", 1), [oa.norm("τὸ")], floor=3)
+        self.assertEqual(i, 4)
+        self.assertTrue(al.by_order)
+
+
 class Readings(unittest.TestCase):
     """Ross's readings without a lemma, which were asked about as another
     work's notes: 269 of them in the Metaphysics."""

@@ -1093,7 +1093,7 @@ class Aligned:
         n = self.a[i][1]
         return min(len(n), len(lemma_n)) > 3 and near(n, lemma_n)
 
-    def find(self, oct_key, first_words, search=1, occurrence=1):
+    def find(self, oct_key, first_words, search=1, occurrence=1, floor=None):
         """The OCT word index where FIRST_WORDS begin, or None.
 
         WHERE: on OCT_KEY or a line either side -- near words not on the
@@ -1144,12 +1144,24 @@ class Aligned:
             def before(k):
                 return at is not None and self.a_pos.get(k, at) < at
 
+        # WITH A FLOOR, THE NOTE'S OWN LINE ONLY: the order is a fact about
+        # one line.  Searching on through the lines and pages either side
+        # took `ὅσαι E' from 1029b9 to 1031b9; not found on its line, the
+        # lemma is looked for as before, by the caller.
+        if floor is not None:
+            tiers = ([oct_key], [])
+
+            def around(_):
+                return [oct_key]
+
         n = len(first_words)
         for candidates in tiers:
             for k in candidates:
                 idx = self.a_by_line.get(k, [])
                 seen = 0
                 for pos in range(len(idx)):
+                    if floor is not None and idx[pos] < floor:
+                        continue
                     span = list(self.a_by_line_span(k, pos, n))
                     if len(span) == n and all(
                             self.same_word(j, w)
@@ -1166,6 +1178,8 @@ class Aligned:
                     continue
                 idx = self.a_by_line.get(k, [])
                 for pos in range(len(idx)):
+                    if floor is not None and idx[pos] < floor:
+                        continue
                     span = list(self.a_by_line_span(k, pos, n))
                     if len(span) == n and all(
                             self.near_word(j, w)
@@ -1174,6 +1188,8 @@ class Aligned:
         if n > 1:
             for k in around(page):
                 for i in self.a_by_line.get(k, []):
+                    if floor is not None and i < floor:
+                        continue
                     if self.same_word(i, first_words[0]):
                         self.partial = True
                         return i
@@ -1184,12 +1200,33 @@ class Aligned:
         start = self.a_by_line[key][pos]
         return range(start, min(start + n, len(self.a)))
 
-    def place(self, oct_key, first_words, search=1, occurrence=1):
+    def place(self, oct_key, first_words, search=1, occurrence=1,
+              floor=None):
         """(TLG-KEY, FOUND, OCT-INDEX) for a note on OCT_KEY about FIRST_WORDS.
         A note with no lemma, or one not found, goes where the first word of
-        its OCT line goes."""
-        i = (self.find(oct_key, first_words, search, occurrence)
-             if first_words else None)
+        its OCT line goes.
+
+        FLOOR, an OCT word index: where the note before it on its line was
+        found.  THE NOTES ON A LINE ARE IN THE LINE'S ORDER, so its lemma is
+        looked for there or after first; only if it is not found there, as
+        before.  Ross's `7 εἴ τι Ab1: ἥτις E' and then `ἐστί Ab' are about
+        the line's εἴ τις and the εἴη after it, not the ἐστί before."""
+        self.by_order = False
+        i = None
+        if first_words and floor is not None and occurrence == 1:
+            i = self.find(oct_key, first_words, search, occurrence,
+                          floor=floor)
+            if i is not None:
+                # WHETHER THE ORDER DECIDED IT: found from the line's start,
+                # the lemma would have been elsewhere.  `partial' is the
+                # first search's, which the second would overwrite.
+                partial = self.partial
+                plain = self.find(oct_key, first_words, search, occurrence)
+                self.partial = partial
+                self.by_order = plain != i
+        if i is None:
+            i = (self.find(oct_key, first_words, search, occurrence)
+                 if first_words else None)
         found = i is not None
         if i is None:
             idx = self.a_by_line.get(oct_key)
@@ -2570,6 +2607,10 @@ def main(argv=None):
     # lemma}.  An empty lemma is an answer too -- leave the note as it is.
     lemmata_given = {(c["cite"], c["note"]): c["lemma"] for c in corrections
                      if c.get("note") and c.get("lemma")}
+    # WHERE THE LAST NOTE ON EACH OCT LINE WAS FOUND, an OCT word index: the
+    # next note on the line is looked for there or after.
+    floor_at = {}
+    by_order = 0
     for number, ((mid, pieces), note) in enumerate(zip(p.notes, texts)):
         oct_key = key_of(p.milestones[mid])
         given = lemmata_given.get((cite(oct_key), note_text(number)))
@@ -2602,11 +2643,18 @@ def main(argv=None):
         key, to_key, ok, smart = oct_key, None, False, None
         if aligned:
             placed, ok, i = aligned.place(oct_key, first,
-                                          occurrence=occurrence)
+                                          occurrence=occurrence,
+                                          floor=floor_at.get(oct_key))
             if placed is not None:
                 key = placed
             if ok:
                 found += 1
+                by_order += aligned.by_order
+                # THE LINE'S PLACE MOVES ON, never back: a lemma found
+                # before the floor, by the fallback, leaves it where it was
+                if not getattr(aligned, "partial", False) and i is not None \
+                        and i >= floor_at.get(oct_key, -1):
+                    floor_at[oct_key] = i
             if end:
                 ep, es, el, ew = end
                 ekey = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
@@ -2967,6 +3015,9 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if aligned and by_order:
+        summary += ("; %d lemmata placed by the line's order, after the note "
+                    "before" % by_order)
     if renumbered:
         summary += ("; %d lines numbered twice by the page, renumbered: %s"
                     % (len(renumbered), ", ".join(
