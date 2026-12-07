@@ -272,10 +272,70 @@ against Burnet's `c 8'."
 ;;;; ------------------------------------------------------------------
 ;;;; THE STORE
 
-(defun classicist-apparatus--file (corpus author work)
-  "Where CORPUS AUTHOR WORK's apparatus is kept."
-  (expand-file-name (format "%s%s-%s.eld" corpus author work)
+(defun classicist-apparatus--edition-slug (label)
+  "LABEL, `Jaeger 1957\\=', as part of a file name: `jaeger-1957\\='."
+  (string-trim (downcase (replace-regexp-in-string "[^[:alnum:]]+" "-" label))
+               "-+" "-+"))
+
+(defun classicist-apparatus--file (corpus author work &optional edition)
+  "Where CORPUS AUTHOR WORK\\='s apparatus is kept.
+
+EDITION, a label as `Jaeger 1957\\=', names ANOTHER EDITION\\='S STORE,
+beside the work\\='s own: `tlg0086-025@jaeger-1957.eld\\=' beside
+`tlg0086-025.eld\\='.  The Metaphysics has Ross\\='s OCT and Jaeger\\='s, and
+the two apparatus are kept apart, each merged, read against the text and
+listed in errata as its own."
+  (expand-file-name (format "%s%s-%s%s.eld" corpus author work
+                            (if edition
+                                (concat "@" (classicist-apparatus--edition-slug
+                                             edition))
+                              ""))
                     classicist-apparatus-directory))
+
+(defun classicist-apparatus--edition-files (corpus author work)
+  "Every store of CORPUS AUTHOR WORK: its own first, then other editions\\='."
+  (let ((own (classicist-apparatus--file corpus author work))
+        (others (and (file-directory-p classicist-apparatus-directory)
+                     (directory-files
+                      classicist-apparatus-directory t
+                      (concat "\\`" (regexp-quote
+                                      (format "%s%s-%s@" corpus author work))
+                              ".+\\.eld\\'")))))
+    (append (and (file-readable-p own) (list own))
+            (sort others #'string<))))
+
+(defun classicist-apparatus--read-file (file)
+  "The store in FILE, or nil."
+  (when (and file (file-readable-p file))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (ignore-errors (read (current-buffer))))))
+
+(defun classicist-apparatus--write-file (file data)
+  "Write DATA, a store, to FILE."
+  (make-directory (file-name-directory file) t)
+  (with-temp-file file
+    (let ((print-length nil) (print-level nil))
+      (prin1 (classicist-apparatus--plist-remove data :file) (current-buffer))
+      (insert "\n")))
+  file)
+
+(defun classicist-apparatus--plist-remove (plist key)
+  "PLIST without KEY."
+  (let (out)
+    (while plist
+      (unless (eq (car plist) key)
+        (setq out (cons (cadr plist) (cons (car plist) out))))
+      (setq plist (cddr plist)))
+    (nreverse out)))
+
+(defun classicist-apparatus-read-all (corpus author work)
+  "Every edition\\='s store of CORPUS AUTHOR WORK, the work\\='s own first.
+Each has `:file\\=', where it was read from; it is not written back."
+  (delq nil (mapcar (lambda (f)
+                      (let ((store (classicist-apparatus--read-file f)))
+                        (and store (append store (list :file f)))))
+                    (classicist-apparatus--edition-files corpus author work))))
 
 (defun classicist-apparatus-read (corpus author work)
   "CORPUS AUTHOR WORK's apparatus, or nil."
@@ -359,6 +419,10 @@ come out as `Bywater and Nicomachea\\=' to print on every screen."
 
 (defvar-local classicist-apparatus--items-cache nil
   "In a bar: `classicist-apparatus--items\\=' of the store, made once.")
+
+(defvar-local classicist-apparatus--stores nil
+  "In a bar: every edition\\='s store of its work, the work\\='s own first.
+`classicist-apparatus--store\\=' is the one being shown.")
 
 (defvar-local classicist-apparatus--tab nil
   "In a bar: which of the store\\='s kinds of note it shows.
@@ -1317,6 +1381,37 @@ an OSEO import, or a NEW that says neither its span nor its pages."
                   (append (classicist-apparatus--read-json-file corrections)
                           answers))))))))
 
+(defun classicist-apparatus--target-file (corpus author work new)
+  "Where NEW, a store made from a saved page, is filed, as (FILE . REPLACE).
+
+THE WORK\\='S OWN STORE where it holds the same edition -- `:edition-label\\=',
+or `:edition\\=' for a store made before there were labels -- or nothing
+to merge into, or a paste.  ANOTHER EDITION\\='S STORE beside it where one
+of NEW\\='s edition is already there.  Else the reader is asked: beside it,
+as another edition, or in its place -- REPLACE, NEW whole and not merged
+with what the other edition had."
+  (let* ((own (classicist-apparatus--file corpus author work))
+         (old (classicist-apparatus--read-file own))
+         (label (plist-get new :edition-label))
+         (same (lambda (a b)
+                 (if (and (plist-get a :edition-label)
+                          (plist-get b :edition-label))
+                     (equal (plist-get a :edition-label)
+                            (plist-get b :edition-label))
+                   (equal (plist-get a :edition) (plist-get b :edition))))))
+    (cond
+     ((or (null old) (null label) (not (eq (plist-get old :grammar) 'oseo))
+          (funcall same old new))
+      (cons own nil))
+     ((file-exists-p (classicist-apparatus--file corpus author work label))
+      (cons (classicist-apparatus--file corpus author work label) nil))
+     ((y-or-n-p (format "The store of %s %s:%s holds %s.  File %s beside it, \
+as another edition? (n replaces it) "
+                        (upcase corpus) author work
+                        (classicist-apparatus--edition-label old) label))
+      (cons (classicist-apparatus--file corpus author work label) nil))
+     (t (cons own t)))))
+
 (defun classicist-apparatus--import-oseo-run (pages corpus author work script
                                                     header lines old
                                                     &optional sigla)
@@ -1336,12 +1431,20 @@ others go on."
                   (format "The TLG text's editor (RET for %s): "
                           (or (classicist-apparatus--tlg-editor header) "TLG"))
                   nil nil (or (classicist-apparatus--tlg-editor header) "TLG")))
+         ;; THE OLD STORE'S SHORT NAME ONLY FOR ITS OWN EDITION: offered
+         ;; for Jaeger's page, Ross's would have named Jaeger's apparatus.
+         (first-page (classicist-apparatus--describe-page
+                      script (car pages) corpus author work))
+         (old-short (and old
+                         (plist-get first-page :editors)
+                         (string-search (plist-get first-page :editors)
+                                        (or (plist-get old :edition) ""))
+                         (plist-get old :short)))
          (short (read-string
                  (format "The apparatus' short name (RET for %s): "
-                         (or (plist-get old :short) "the page's own"))
-                 nil nil (plist-get old :short)))
+                         (or old-short "the page's own"))
+                 nil nil old-short))
          (tsv (make-temp-file "apparatus-tlg-" nil ".tsv"))
-         (file (classicist-apparatus--file corpus author work))
          (made (make-temp-file "apparatus-page-" nil ".eld"))
          (out (generate-new-buffer " *oseo-apparatus*"))
          (forms (classicist-apparatus--forms-file))
@@ -1363,6 +1466,7 @@ others go on."
                   (apply #'call-process "python3" nil (list out nil) nil
                          args))))
          (report nil)
+         (target nil)
          (failed 0))
     (unwind-protect
         (progn
@@ -1402,8 +1506,6 @@ others go on."
              corrections
              (and candidates
                   (classicist-apparatus--ask-typos candidates))))
-          (when (file-exists-p file)
-            (copy-file file (concat file ".before-oseo") t))
           (dolist (page pages)
             (if (eq 0 (funcall run (append (funcall args-of page)
                                            (list "--tlg-editor" editor
@@ -1416,10 +1518,25 @@ others go on."
                 (let* ((new (with-temp-buffer
                               (insert-file-contents made)
                               (read (current-buffer))))
-                       (merged (classicist-apparatus--merge-pages
-                                (classicist-apparatus-read corpus author work)
-                                new)))
-                  (classicist-apparatus-write corpus author work merged)
+                       (first (null target))
+                       (place (or target
+                                  (classicist-apparatus--target-file
+                                   corpus author work new)))
+                       (merged nil))
+                  ;; WHERE THE RUN FILES, decided at its first page and kept;
+                  ;; the backup is of that file.
+                  (when first
+                    (setq target place)
+                    (when (file-exists-p (car target))
+                      (copy-file (car target)
+                                 (concat (car target) ".before-oseo") t)))
+                  (setq merged
+                        (if (and first (cdr target))
+                            new
+                          (classicist-apparatus--merge-pages
+                           (classicist-apparatus--read-file (car target))
+                           new)))
+                  (classicist-apparatus--write-file (car target) merged)
                   (push (format "%s: %s" (file-name-nondirectory page)
                                 (string-trim (with-current-buffer out
                                                (buffer-string))))
@@ -1431,7 +1548,9 @@ others go on."
                     report)))
           (classicist-apparatus--revert-bars corpus author work)
           (setq report (nreverse report))
-          (let* ((store (classicist-apparatus-read corpus author work))
+          (let* ((store (if target
+                            (classicist-apparatus--read-file (car target))
+                          (classicist-apparatus-read corpus author work)))
                  (count (length (plist-get (car (plist-get store :books))
                                            :entries)))
                  (pages-span (plist-get store :pages))
@@ -1446,9 +1565,15 @@ others go on."
               (with-current-buffer (get-buffer-create "*OSEO import*")
                 (let ((inhibit-read-only t))
                   (erase-buffer)
-                  (insert (format "%d of %d pages filed for %s %s:%s; %s\n\n"
+                  (insert (format "%d of %d pages filed for %s %s:%s%s; %s\n\n"
                                   (- (length pages) failed) (length pages)
-                                  (upcase corpus) author work total))
+                                  (upcase corpus) author work
+                                  (if target
+                                      (format " in %s"
+                                              (file-name-nondirectory
+                                               (car target)))
+                                    "")
+                                  total))
                   (dolist (r report) (insert r "\n\n")))
                 (special-mode)
                 (goto-char (point-min))
@@ -1574,14 +1699,14 @@ and nothing is imported again."
 ;;;; ------------------------------------------------------------------
 ;;;; ERRATA
 
-(defun classicist-apparatus--errata-text (corpus author work)
+(defun classicist-apparatus--errata-text (corpus author work &optional store)
   "The errata of CORPUS AUTHOR WORK\\='s saved page, as a string.
 
 FROM WHAT IS ALREADY RECORDED, and nothing worked out again: the typos the
 reader corrected and the lemmata they supplied are in their answers, the
 notes left out as another work\\='s are in the store\\='s own record.  So
 the list says what was found and decided, not what might be."
-  (let* ((store (classicist-apparatus-read corpus author work))
+  (let* ((store (or store (classicist-apparatus-read corpus author work)))
          (answers (classicist-apparatus--read-json-file
                    (classicist-apparatus--corrections-file corpus author work)))
          (typos (seq-filter (lambda (a) (and (plist-get a :printed)
@@ -1638,7 +1763,7 @@ TLG's differ\n\n" (length differ)))
       (buffer-string))))
 
 ;;;###autoload
-(defun classicist-apparatus-errata (corpus author work)
+(defun classicist-apparatus-errata (corpus author work &optional store)
   "List the errors found in CORPUS AUTHOR WORK\\='s saved OSEO page.
 
 THREE KINDS, each as it was decided: typos in the edition\\='s TEXT that the
@@ -1648,21 +1773,29 @@ volume\\='s notes by Stephanus reference, and two dialogues can share a page
 -- left out under a repeated reference, or by the reader\\='s answer.
 
 Words the reader kept as printed are not listed: they were not errors.
-From a browser on the work, or its bar; `C-x C-w\\=' keeps the list."
+From a browser on the work, or its bar; `C-x C-w\\=' keeps the list.
+FROM A BAR, OF THE EDITION IT SHOWS: STORE, where a work has two."
   (interactive
-   (let ((r (cond ((derived-mode-p 'classicist-apparatus-mode)
-                   classicist-apparatus--store)
-                  (t (classicist-apparatus--reference)))))
+   (let* ((bar (derived-mode-p 'classicist-apparatus-mode))
+          (r (if bar classicist-apparatus--store
+               (classicist-apparatus--reference))))
      (unless r (user-error "From a browser or its apparatus bar"))
-     (list (plist-get r :corpus) (plist-get r :author) (plist-get r :work))))
-  (unless (classicist-apparatus-read corpus author work)
+     (list (plist-get r :corpus) (plist-get r :author) (plist-get r :work)
+           (and bar classicist-apparatus--store))))
+  (unless (or store (classicist-apparatus-read corpus author work))
     (user-error "No apparatus for %s %s:%s" (upcase corpus) author work))
   (let ((buffer (get-buffer-create
-                 (format "*Errata %s%s-%s*" corpus author work))))
+                 (format "*Errata %s%s-%s%s*" corpus author work
+                         ;; ANOTHER EDITION'S, in a buffer of its own
+                         (if (and store (string-search
+                                         "@" (or (plist-get store :file) "")))
+                             (concat " " (classicist-apparatus--edition-label
+                                          store))
+                           "")))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (classicist-apparatus--errata-text corpus author work)))
+        (insert (classicist-apparatus--errata-text corpus author work store)))
       (special-mode)
       (goto-char (point-min)))
     (pop-to-buffer buffer)))
@@ -1815,6 +1948,35 @@ or column, a line."
   "The tabs STORE has: nil, the apparatus, and (KIND . AUTHOR) a layer."
   (cons nil (mapcar (lambda (l) (cons (plist-get l :kind) (plist-get l :author)))
                     (plist-get store :layers))))
+
+(defun classicist-apparatus--all-tabs (stores)
+  "The tabs of every store in STORES, as (INDEX . TAB), in order:
+each edition\\='s apparatus, then its other kinds of note."
+  (let ((i -1))
+    (apply #'append
+           (mapcar (lambda (store)
+                     (setq i (1+ i))
+                     (let ((n i))
+                       (mapcar (lambda (tab) (cons n tab))
+                               (classicist-apparatus--tabs store))))
+                   stores))))
+
+(defun classicist-apparatus--edition-label (store)
+  "STORE\\='s edition, shortly: `Ross 1924\\='."
+  (or (plist-get store :edition-label)
+      (plist-get store :short)
+      (classicist-apparatus--whose store)))
+
+(defun classicist-apparatus--tab-title (stores index tab)
+  "What the header calls TAB of the INDEXth of STORES.
+With more than one edition, the apparatus and the scholarship say whose:
+`Apparatus · Ross 1924\\=', `Apparatus · Jaeger 1957\\='.  A commentary
+already names its author."
+  (let* ((store (nth index stores))
+         (label (classicist-apparatus--tab-label store tab)))
+    (if (and (cdr stores) (not (equal (car tab) "commentary")))
+        (format "%s · %s" label (classicist-apparatus--edition-label store))
+      label)))
 
 (defun classicist-apparatus--tab-label (store tab)
   "What the header calls TAB of STORE."
@@ -2279,18 +2441,22 @@ editor, or as printed."
     (concat
      ;; THE TABS, where there are other kinds of note than the apparatus:
      ;; the one shown in bold, the others named, TAB going round them.
-     (when (plist-get store :layers)
-       (concat
-        " "
-        (mapconcat (lambda (tab)
-                     (let ((label (string-replace
-                                   "%" "%%"
-                                   (classicist-apparatus--tab-label store tab))))
-                       (if (equal tab classicist-apparatus--tab)
-                           (propertize (concat "[" label "]") 'face 'bold)
-                         (propertize label 'face 'shadow))))
-                   (classicist-apparatus--tabs store) " ")
-        " ·"))
+     (let* ((stores (or classicist-apparatus--stores (list store)))
+            (tabs (classicist-apparatus--all-tabs stores))
+            (here (classicist-apparatus--here)))
+       (when (cdr tabs)
+         (concat
+          " "
+          (mapconcat (lambda (tab)
+                       (let ((label (string-replace
+                                     "%" "%%"
+                                     (classicist-apparatus--tab-title
+                                      stores (car tab) (cdr tab)))))
+                         (if (equal tab here)
+                             (propertize (concat "[" label "]") 'face 'bold)
+                           (propertize label 'face 'shadow))))
+                     tabs " ")
+          " ·")))
      (if classicist-apparatus--tab
          (concat
           (when visible
@@ -2436,24 +2602,42 @@ A note whose lemma was not found is marked `?\\=' and shown faintly."
       (set-window-point window (point-min))
       (set-window-start window (point-min)))))
 
+(defun classicist-apparatus--here ()
+  "This bar\\='s tab among every edition\\='s, as (INDEX . TAB)."
+  (cons (or (seq-position classicist-apparatus--stores classicist-apparatus--store
+                          (lambda (a b) (equal (plist-get a :file)
+                                               (plist-get b :file))))
+            0)
+        classicist-apparatus--tab))
+
+(defun classicist-apparatus--show-tab (stores here)
+  "Show HERE, (INDEX . TAB), of STORES in this bar.
+THE STORE IS THE EDITION SHOWN: whose it is in the header, its sigla in
+the help echo, its errata -- all of them read `classicist-apparatus--store\\='."
+  (setq classicist-apparatus--stores stores
+        classicist-apparatus--store (nth (car here) stores)
+        classicist-apparatus--tab (cdr here)
+        classicist-apparatus--items-cache
+        (classicist-apparatus--items classicist-apparatus--store
+                                     classicist-apparatus--tab)))
+
 (defun classicist-apparatus--switch-tab (step)
-  "Show the kind of note STEP tabs on from this one, round."
+  "Show the kind of note STEP tabs on from this one, round, across editions."
   (unless (derived-mode-p 'classicist-apparatus-mode)
     (user-error "Not in an apparatus bar"))
-  (let* ((tabs (classicist-apparatus--tabs classicist-apparatus--store))
-         (here (or (seq-position tabs classicist-apparatus--tab) 0)))
+  (let* ((stores (or classicist-apparatus--stores
+                     (list classicist-apparatus--store)))
+         (tabs (classicist-apparatus--all-tabs stores))
+         (here (or (seq-position tabs (classicist-apparatus--here)) 0)))
     (when (null (cdr tabs))
-      (user-error "This store has only the apparatus"))
-    (setq classicist-apparatus--tab
-          (nth (mod (+ here step) (length tabs)) tabs)
-          classicist-apparatus--items-cache
-          (classicist-apparatus--items classicist-apparatus--store
-                                       classicist-apparatus--tab))
-    (if (buffer-live-p classicist-apparatus--source)
-        (classicist-apparatus--refresh classicist-apparatus--source)
-      (classicist-apparatus--render nil nil))
-    (message "%s" (classicist-apparatus--tab-label classicist-apparatus--store
-                                                   classicist-apparatus--tab))))
+      (user-error "This work has only the one apparatus"))
+    (let ((next (nth (mod (+ here step) (length tabs)) tabs)))
+      (classicist-apparatus--show-tab stores next)
+      (if (buffer-live-p classicist-apparatus--source)
+          (classicist-apparatus--refresh classicist-apparatus--source)
+        (classicist-apparatus--render nil nil))
+      (message "%s" (classicist-apparatus--tab-title stores (car next)
+                                                     (cdr next))))))
 
 (defun classicist-apparatus-next-tab ()
   "Show the next kind of note: the apparatus, a commentary, the scholarship."
@@ -2540,19 +2724,32 @@ rather than fetching."
 
 ;;;;; Showing it
 
+(defun classicist-apparatus--keep-tab (stores here)
+  "HERE, (INDEX . TAB) of the stores a bar had, among STORES read again:
+the same edition by its file and the same kind of note where they are
+still there, else that edition\\='s apparatus, else the first."
+  (let* ((old (nth (car here) classicist-apparatus--stores))
+         (index (or (and old
+                         (seq-position stores old
+                                       (lambda (a b)
+                                         (equal (plist-get a :file)
+                                                (plist-get b :file)))))
+                    0))
+         (tab (and (member (cdr here)
+                           (classicist-apparatus--tabs (nth index stores)))
+                   (cdr here))))
+    (cons index tab)))
+
 (defun classicist-apparatus--revert (&rest _)
-  "Read this bar\\='s store again, and redraw."
+  "Read this bar\\='s stores again, every edition\\='s, and redraw."
   (let* ((store classicist-apparatus--store)
-         (fresh (classicist-apparatus-read (plist-get store :corpus)
-                                           (plist-get store :author)
-                                           (plist-get store :work))))
+         (fresh (classicist-apparatus-read-all (plist-get store :corpus)
+                                               (plist-get store :author)
+                                               (plist-get store :work))))
     (when fresh
-      (unless (member classicist-apparatus--tab
-                      (classicist-apparatus--tabs fresh))
-        (setq classicist-apparatus--tab nil))
-      (setq classicist-apparatus--store fresh
-            classicist-apparatus--items-cache
-            (classicist-apparatus--items fresh classicist-apparatus--tab)))
+      (classicist-apparatus--show-tab
+       fresh (classicist-apparatus--keep-tab fresh
+                                             (classicist-apparatus--here))))
     (if (buffer-live-p classicist-apparatus--source)
         (classicist-apparatus--refresh classicist-apparatus--source)
       (classicist-apparatus--render nil nil))))
@@ -2562,23 +2759,27 @@ rather than fetching."
 LABELS are the browser\\='s names for its work\\='s levels.
 
 ONE BAR TO A WORK, named as its store is.  Two browsers on one work share
-it, and it shows whichever was last moved."
+it, and it shows whichever was last moved.  EVERY EDITION\\='S STORE is
+read, and the edition the bar was showing stays shown."
   (let ((bar (get-buffer-create
               (format "*Apparatus %s%s-%s*"
                       (plist-get store :corpus)
                       (plist-get store :author)
-                      (plist-get store :work)))))
+                      (plist-get store :work))))
+        (stores (or (classicist-apparatus-read-all (plist-get store :corpus)
+                                                   (plist-get store :author)
+                                                   (plist-get store :work))
+                    (list store))))
     (with-current-buffer bar
       (unless (derived-mode-p 'classicist-apparatus-mode)
         (classicist-apparatus-mode))
       ;; AFTER THE MODE, which kills local variables.
-      (unless (member classicist-apparatus--tab
-                      (classicist-apparatus--tabs store))
-        (setq classicist-apparatus--tab nil))
-      (setq classicist-apparatus--store store
-            classicist-apparatus--items-cache
-            (classicist-apparatus--items store classicist-apparatus--tab)
-            classicist-apparatus--labels labels
+      (classicist-apparatus--show-tab
+       stores (if classicist-apparatus--stores
+                  (classicist-apparatus--keep-tab stores
+                                                  (classicist-apparatus--here))
+                (cons 0 nil)))
+      (setq classicist-apparatus--labels labels
             classicist-apparatus--source browser))
     (with-current-buffer browser
       (setq classicist-apparatus--bar bar))

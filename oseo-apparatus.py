@@ -2156,12 +2156,17 @@ class Cons:
 
 def surnames(editors):
     """`Ross' of `W. D. Ross (ed.)', `Walzer and Mingay' of `R. R. Walzer
-    and J. M. Mingay (eds)': what a tab calls an editor."""
+    and J. M. Mingay (eds)', `Smith et al.' of three or more: what a tab
+    calls an editor."""
     if not editors:
         return None
     t = re.sub(r"\s*\((?:ed|eds)\.?\)\s*$", "", editors.strip())
-    names = re.split(r"\s*(?:,|\band\b|&)\s*", t)
-    return " and ".join(n.split()[-1] for n in names if n.split())
+    names = [n.split()[-1] for n in re.split(r"\s*(?:,|\band\b|&)\s*", t)
+             if n.split()]
+    # THREE OR MORE, as an apparatus cites them: `Duke et al.'
+    if len(names) > 2:
+        return names[0] + " et al."
+    return " and ".join(names)
 
 
 SEE = re.compile(r"\bsee\s+([^,]+?),\s*(.*)$", re.S)
@@ -2840,6 +2845,12 @@ def main(argv=None):
 
     edition = editors + (", Oxford Classical Texts, %s" % p.published
                          if p.published else ", Oxford Classical Texts")
+    # FROM THE PAGE'S EDITORS AND YEAR, never `--short': a short name is
+    # what a header calls an apparatus, and the import offers the old
+    # store's -- which for a second edition is the first edition's.
+    edition_label = " ".join(
+        x for x in (surnames(p.editors),
+                    (p.published or "").split(";")[0].strip()) if x) or None
     store = {
         "corpus": args.corpus, "author": args.author, "work": args.work,
         "edition": edition, "apparatus": edition,
@@ -2871,12 +2882,14 @@ def main(argv=None):
         # repeated reference sharing no word with the line, `reader' for a
         # note the reader said was not this work's.
         "left-out": left_out_record or None,
+        # WHICH EDITION, shortly: `Ross 1924'.  What the import names a
+        # second edition's store by, beside the first, and what the bar
+        # calls its tabs.
+        "edition-label": edition_label,
         # THE OTHER KINDS OF NOTE, a layer a kind and author: a tab each
         "layers": layers_of(p, aligned, {
             "author": surnames(p.editors),
-            "label": " ".join(x for x in (args.short or surnames(p.editors),
-                                          (p.published or "").split(";")[0]
-                                          .strip()) if x)}) or None,
+            "label": edition_label}) or None,
         # LINES THE PAGE NUMBERED TWICE, and the number each was given
         "renumbered": [{"printed": cite(a), "as": cite(b)}
                        for a, b in renumbered] or None,

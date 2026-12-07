@@ -18,6 +18,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 (require 'classicist-apparatus)
 
 ;;;; The grammars
@@ -509,6 +510,112 @@ kinds of note are merged layer by layer."
       (should (equal (car (classicist-apparatus--text-of (car items))) "4–7.")))
     (should (eq (plist-get (car (classicist-apparatus--items store)) :kind)
                 'note))))
+
+;;;; Two editions of one work
+
+(defmacro classicist-apparatus-test--in-dir (&rest body)
+  "BODY with `classicist-apparatus-directory' a fresh temporary directory."
+  `(let ((classicist-apparatus-directory (make-temp-file "apparatus-" t)))
+     (unwind-protect (progn ,@body)
+       (delete-directory classicist-apparatus-directory t))))
+
+(ert-deftest classicist-apparatus-test-edition-files ()
+  "Another edition's store beside the work's own, read after it."
+  (classicist-apparatus-test--in-dir
+   (should (equal (classicist-apparatus--edition-slug "Jaeger 1957")
+                  "jaeger-1957"))
+   (should (equal (file-name-nondirectory
+                   (classicist-apparatus--file "tlg" "0086" "025" "Jaeger 1957"))
+                  "tlg0086-025@jaeger-1957.eld"))
+   (let ((ross (list :grammar 'oseo :edition-label "Ross 1924"))
+         (jaeger (list :grammar 'oseo :edition-label "Jaeger 1957")))
+     (classicist-apparatus--write-file
+      (classicist-apparatus--file "tlg" "0086" "025" "Jaeger 1957") jaeger)
+     (classicist-apparatus--write-file
+      (classicist-apparatus--file "tlg" "0086" "025") ross)
+     ;; NOT ANOTHER WORK'S, nor a backup
+     (classicist-apparatus--write-file
+      (classicist-apparatus--file "tlg" "0086" "0250" "Other 1") ross)
+     (copy-file (classicist-apparatus--file "tlg" "0086" "025")
+                (concat (classicist-apparatus--file "tlg" "0086" "025")
+                        ".before-oseo"))
+     (let ((all (classicist-apparatus-read-all "tlg" "0086" "025")))
+       (should (equal (mapcar (lambda (s) (plist-get s :edition-label)) all)
+                      '("Ross 1924" "Jaeger 1957")))
+       (should (plist-get (car all) :file))
+       ;; `:file' IS NOT WRITTEN BACK
+       (classicist-apparatus--write-file (plist-get (car all) :file) (car all))
+       (should-not (plist-get (classicist-apparatus-read "tlg" "0086" "025")
+                              :file))))))
+
+(ert-deftest classicist-apparatus-test-target-file ()
+  "Where an import files a page: the same edition with the work's own; an
+edition already beside it there; another, as the reader says."
+  (classicist-apparatus-test--in-dir
+   (let ((own (classicist-apparatus--file "tlg" "0086" "025"))
+         (beside (classicist-apparatus--file "tlg" "0086" "025" "Jaeger 1957"))
+         (ross (list :grammar 'oseo :edition-label "Ross 1924"))
+         (jaeger (list :grammar 'oseo :edition-label "Jaeger 1957")))
+     ;; NOTHING THERE: the work's own
+     (should (equal (classicist-apparatus--target-file "tlg" "0086" "025" ross)
+                    (cons own nil)))
+     (classicist-apparatus--write-file own ross)
+     ;; THE SAME EDITION: the work's own, merged
+     (should (equal (classicist-apparatus--target-file "tlg" "0086" "025" ross)
+                    (cons own nil)))
+     ;; ANOTHER: as the reader says
+     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+       (should (equal (classicist-apparatus--target-file
+                       "tlg" "0086" "025" jaeger)
+                      (cons beside nil))))
+     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
+       (should (equal (classicist-apparatus--target-file
+                       "tlg" "0086" "025" jaeger)
+                      (cons own t))))
+     ;; ALREADY BESIDE IT: there, and nothing asked
+     (classicist-apparatus--write-file beside jaeger)
+     (cl-letf (((symbol-function 'y-or-n-p)
+                (lambda (&rest _) (error "Asked"))))
+       (should (equal (classicist-apparatus--target-file
+                       "tlg" "0086" "025" jaeger)
+                      (cons beside nil)))))))
+
+(ert-deftest classicist-apparatus-test-tabs-across-editions ()
+  "The tabs go round every edition; the store is the one shown; the
+edition shown stays shown when the stores are read again."
+  (let* ((ross (list :grammar 'oseo :edition-label "Ross 1924" :file "/r"
+                     :books nil
+                     :layers (list (list :kind "commentary" :author "Ross"
+                                         :entries nil))))
+         (jaeger (list :grammar 'oseo :edition-label "Jaeger 1957" :file "/j"
+                       :books nil))
+         (stores (list ross jaeger)))
+    (should (equal (classicist-apparatus--all-tabs stores)
+                   '((0) (0 "commentary" . "Ross") (1))))
+    (should (equal (mapcar (lambda (tab)
+                             (classicist-apparatus--tab-title stores (car tab)
+                                                              (cdr tab)))
+                           (classicist-apparatus--all-tabs stores))
+                   '("Apparatus · Ross 1924" "Commentary · Ross"
+                     "Apparatus · Jaeger 1957")))
+    ;; ONE EDITION: as before, no label
+    (should (equal (classicist-apparatus--tab-title (list ross) 0 nil)
+                   "Apparatus"))
+    (with-temp-buffer
+      (classicist-apparatus-mode)
+      (classicist-apparatus--show-tab stores (cons 0 nil))
+      (classicist-apparatus--switch-tab 2)
+      (should (equal (plist-get classicist-apparatus--store :edition-label)
+                     "Jaeger 1957"))
+      (should (null classicist-apparatus--tab))
+      (classicist-apparatus--switch-tab 1)
+      (should (equal (plist-get classicist-apparatus--store :edition-label)
+                     "Ross 1924"))
+      ;; READ AGAIN, in another order: Jaeger stays shown
+      (classicist-apparatus--switch-tab -1)
+      (should (equal (classicist-apparatus--keep-tab (list jaeger ross)
+                                                     (classicist-apparatus--here))
+                     '(0))))))
 
 ;;;; A folder of pages
 

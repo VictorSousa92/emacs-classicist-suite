@@ -948,6 +948,14 @@ class Whole(unittest.TestCase):
 
     # THE METAPHYSICS, against Ross's own text in the TLG
 
+    def test_surnames(self):
+        self.assertEqual(oa.surnames("W. D. Ross (ed.)"), "Ross")
+        self.assertEqual(oa.surnames("R. R. Walzer and J. M. Mingay (eds)"),
+                         "Walzer and Mingay")
+        self.assertEqual(oa.surnames("E. A. Duke, W. F. Hicken, W. S. M. "
+                                     "Nicoll, D. B. Robinson, and J. C. G. "
+                                     "Strachan (eds)"), "Duke et al.")
+
     def test_cyrillic_lookalike(self):
         # OSEO's Metaphysics begins `Пάντες', a Cyrillic Pe
         self.assertEqual(oa.norm(oa.greekish("Пάντες")), "παντεσ")
@@ -1004,7 +1012,8 @@ class Whole(unittest.TestCase):
             oa.main([html, "--corpus", "tlg", "--author", "0086", "--work",
                      "025", "--tlg", tsv, "--tlg-editor", "Smith",
                      "--out", out])
-        return open(out, encoding="utf-8").read()
+        with open(out, encoding="utf-8") as f:
+            return f.read()
 
     def test_no_differences_beyond_the_page(self):
         # a book that starts mid-page: the TLG's stretch has the book
@@ -1018,6 +1027,8 @@ class Whole(unittest.TestCase):
              ("1012b.35", "κινηθείη πρῶτον οἷον")],
             [("1012b0034-", "34 ὅθεν %s: ὅθεν ἄν %s" % (T, W))])
         self.assertIn(":departures nil", store)
+        # WHICH EDITION, for a second edition's store and the bar's tabs
+        self.assertIn(':edition-label "Smith et al."', store)
 
     def test_a_word_in_pieces_is_no_difference(self):
         store = self.run_book(
