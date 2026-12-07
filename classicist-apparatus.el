@@ -1191,17 +1191,20 @@ The lemma (RET leaves the note as it is, q stops asking): "
         (if (equal (plist-get c :kind) "stray")
             (let ((there (plist-get c :elsewhere)))
               (pcase (read-char-choice
+                      ;; SHORT LINES, the note and the choices each on its
+                      ;; own: a long first line is cut at the minibuffer's
+                      ;; edge.  Another work's, or another column's.
                       (format "%s (%d of %d): no word of this note is near \
-its line -- another work's%s?
+its line.
   %s
-Leave it out?  y yes  n keep it  m move it to its line  s skip  q stop asking "
+%sy leave out  n keep  m move  s skip  q stop "
                               (plist-get c :cite) n total
+                              (plist-get c :note)
                               ;; ANOTHER COLUMN'S, perhaps: its words are on
                               ;; the line of that number there
                               (if there
-                                  (format ", or %s's" there)
-                                "")
-                              (plist-get c :note))
+                                  (format "Perhaps %s's line?\n" there)
+                                "Another work's?\n"))
                       '(?y ?n ?m ?s ?q))
                 (?y (push (list :cite (plist-get c :cite)
                                 :note (plist-get c :note) :exclude t)
@@ -1228,8 +1231,12 @@ Leave it out?  y yes  n keep it  m move it to its line  s skip  q stop asking "
         (let* ((printed (plist-get c :printed))
                (suggest (plist-get c :suggest))
                (char (read-char-choice
-                      (format "%s (%d of %d): the OCT prints %s%s; Burnet %s%s.
-Correct to %s?  y yes  n keep as printed  e edit  s skip  q stop asking "
+                      ;; SHORT LINES: what is printed on one, the choices on
+                      ;; another, so the minibuffer does not cut them
+                      (format "%s (%d of %d): the OCT prints %s%s;
+the TLG %s%s.
+Correct to %s?
+y yes  n keep  e edit  s skip  q stop "
                               (plist-get c :cite) n total printed
                               ;; WHY, where the word is not plain nonsense:
                               ;; a real word with a letter this text is
