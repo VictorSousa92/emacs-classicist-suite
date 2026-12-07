@@ -80,6 +80,15 @@ LOOKALIKE = str.maketrans({
     "a": "α", "e": "ε", "o": "ο", "v": "ν", "p": "ρ", "r": "ρ", "s": "σ",
     "i": "ι", "k": "κ", "t": "τ", "u": "υ", "x": "χ", "n": "η"})
 
+# CYRILLIC LOOK-ALIKES, which are never right in a Greek text, in either case:
+# OSEO's Metaphysics begins `Пάντες', a Cyrillic Pe for the Greek Pi.
+CYRILLIC = str.maketrans({
+    "А": "Α", "В": "Β", "Г": "Γ", "Е": "Ε", "З": "Ζ", "Н": "Η", "К": "Κ",
+    "М": "Μ", "О": "Ο", "П": "Π", "Р": "Ρ", "С": "Σ", "Т": "Τ", "У": "Υ",
+    "Ф": "Φ", "Х": "Χ", "а": "α", "в": "β", "г": "γ", "е": "ε", "к": "κ",
+    "м": "μ", "н": "η", "о": "ο", "п": "π", "р": "ρ", "с": "ς", "т": "τ",
+    "у": "υ", "ф": "φ", "х": "χ"})
+
 # THE GREEK SIGLA, read off the page: `β', `Π', `Π2'.  Added to by `main'.
 GREEK_SIGLA = {"β", "Π"}
 
@@ -107,10 +116,20 @@ def greekish(raw):
     WORD BY WORD, not the whole string: applied to a note's head at once it
     made the Latin `om.' a Greek omicron, which joined the lemma forty times,
     and `post' into `ροστ'."""
-    return re.sub(r"\S+", lambda m: m.group(0).translate(LOOKALIKE)
-                  if re.search("[%s]" % GREEK, m.group(0))
-                  and not re.search(r"[A-Z]", m.group(0)) else m.group(0),
-                  raw)
+    def one(word):
+        # A BREATHING AND A LATIN CAPITAL, a Greek capital mis-typed: OSEO's
+        # Nicomachean Ethics begins a chapter `'H δ' εὔνοια' for Ἡ.
+        m = re.fullmatch(r"['’ʽ῾ʼ]([AEHIOY])", word)
+        if m:
+            return "AEHIOY".translate(str.maketrans("AEHIOY", "ΑΕΗΙΟΥ"))[
+                "AEHIOY".index(m.group(1))]
+        if not re.search("[%s]" % GREEK, word):
+            return word
+        word = word.translate(CYRILLIC)
+        if re.search(r"[A-Z]", word):
+            return word
+        return word.translate(LOOKALIKE)
+    return re.sub(r"\S+", lambda m: one(m.group(0)), raw)
 
 
 def norm(word):
@@ -258,7 +277,7 @@ class Page(html.parser.HTMLParser):
                          for v, _ in self.lines)
         drop = []
         for b in self.bare:
-            nxt = b["next"]
+            nxt = b["next"] or b.get("column")
             # A PAGE, NOT A LINE: Slings' Republic marks each Stephanus page
             # `000000595-', followed by 595a.  Not a line; its text, if any,
             # is the line before's.
@@ -302,13 +321,18 @@ class Page(html.parser.HTMLParser):
             self.milestones[a["id"]] = v
             full = LINE_MS.match(v)
             column = COLUMN_MS.match(v) if not full else None
-            if (full or column) and any(b["next"] is None for b in self.bare):
-                at = ((int(full.group(1)), full.group(2), int(full.group(3)))
-                      if full else (int(column.group(1)), column.group(2),
-                                    None))
-                for b in self.bare:
-                    if b["next"] is None:
-                        b["next"] = at
+            # THE FIRST LINE WITH ITS NUMBER WHOLE decides, column milestones
+            # passed over: Ross's Δ has 34, 35, `00001013a-', 1013a1 -- past
+            # 1, so the column before; his Ε has 2, 3, then 1025b4 -- short
+            # of it, so its column.  A column milestone is the fallback, for
+            # bare lines with no numbered line after them.
+            for b in self.bare:
+                if b["next"] is None and full:
+                    b["next"] = (int(full.group(1)), full.group(2),
+                                 int(full.group(3)))
+                elif b["next"] is None and column and not b.get("column"):
+                    b["column"] = (int(column.group(1)), column.group(2),
+                                   None)
             if full:
                 self.line = v
                 self.lines.append([v, ""])
@@ -417,6 +441,12 @@ class Page(html.parser.HTMLParser):
                 self.pieces.append((data, False))
         elif r == "text" and self.line is not None:
             self.lines[-1][1] += data
+        elif r is None and self.line is not None and self.stack and \
+                self.stack[-1][0] == "li" and re.search("[%s]" % GREEK, data):
+            # GREEK OUTSIDE ANY TEXT SPAN, straight in the line: Ross's
+            # Metaphysics 1041b13 prints the letters of its example so,
+            # `β̅ α̅', overlined.
+            self.lines[-1][1] += " " + data + " "
         elif r == "editors" and self.editors is None:
             if data.strip():
                 self.editors = clean(data).strip()
@@ -947,7 +977,8 @@ class Aligned:
     def find(self, oct_key, first_words, search=1, occurrence=1):
         """The OCT word index where FIRST_WORDS begin, or None.
 
-        WHERE: on OCT_KEY or a line either side; then the same lines on the
+        WHERE: on OCT_KEY or a line either side -- near words not on the
+        line before; then the same lines on the
         page before and the page after -- OSEO files some notes a page late,
         `μεθιῶμεν' of 282c7 under 283c7, and the lemma is the check.
 
@@ -981,7 +1012,13 @@ class Aligned:
                         seen += 1
                         if seen == occurrence:
                             return idx[pos]
+            # NEAR WORDS NOT ON THE LINE BEFORE: near is weak evidence, and
+            # a lemma printed under a line does not begin on the one before.
+            # Jaeger's `14 ἀρχὴ λέγεται ἔτι Ab', a manuscript's reading, met
+            # `ἀρχαὶ λέγονται' on line 13 and was filed there.
             for k in candidates:
+                if k[0] == page and k[2] < line:
+                    continue
                 idx = self.a_by_line.get(k, [])
                 for pos in range(len(idx)):
                     span = list(self.a_by_line_span(k, pos, n))
@@ -1034,7 +1071,10 @@ class Aligned:
         if tlg_key not in self.b_by_line or not reading:
             return None
         k = self.b_order.index(tlg_key)
-        keys = self.b_order[max(0, k - lines):k + lines + 1]
+        # NOT THE LINE BEFORE: a note is printed under the line its words
+        # begin on.  Jaeger's `14 ἀρχὴ λέγεται ἔτι Ab' was read as about
+        # `ἀρχαὶ λέγονται' on line 13.
+        keys = self.b_order[k:k + lines + 1]
         idx = [j for key in keys for j in self.b_by_line.get(key, [])]
         n = len(reading)
 
@@ -1698,26 +1738,35 @@ def pieces_of(text):
     return [(tok + " ", is_sigla(tok)) for tok in unglue(text).split()]
 
 
-def variant_only(note):
+def variant_only(note, sigla=()):
     """The reading of a note that prints only a reading and its witnesses,
     as a list of its Greek words, or None for any other kind of note.
 
     ONE SEGMENT: no `:' and no `]', which are a lemma's; and no `om.',
     `add.', `secl.', `del.' or `transp.', which say what happened to a lemma
-    rather than give a reading."""
+    rather than give a reading.
+
+    A WITNESS AFTER THE READING: a siglum by its shape, or one of SIGLA, the
+    page's own -- Jaeger's lowercase `b'.  `ἡ supplevi' is Jaeger saying what
+    he did, not a manuscript's reading, and read as one it was spelled out
+    against Ross as `διὸ ἥ] ἡ supplevi'."""
     if ":" in note or "]" in note or re.search(
             r"\b(om|add|secl|del|transp|post|ante)\.", note):
         return None
     out = []
-    for token in note.split():
-        if is_sigla(token):
+    tokens = note.split()
+    witness = False
+    for token in tokens:
+        bare = clean(token).strip(".,;:()")
+        if is_sigla(token) or bare in sigla or clean(token).strip() in sigla:
+            witness = True
             break
         word = re.fullmatch(r"([%s\u0300-\u036f'’ʼ]+)\d?[,.;]?" % GREEK,
                             greekish(clean(token)))
         if not word:
             break
         out.append(word.group(1))
-    if not out or len(out) == len(note.split()):
+    if not out or not witness:
         return None
     return out
 
@@ -1740,6 +1789,12 @@ def against(note, tlg_words, tlg_name, oct_name, oct_text=None,
     the TLG's accents decide which it prints.  Elsewhere a different accent
     is not a different reading."""
     if tlg_words is None:
+        return None
+    # A NOTE THAT NAMES THE TLG'S EDITOR already says what he prints:
+    # Jaeger's apparatus cites Ross, `ἀρχὴ Π ...: ἀρχῇ Ab Ross', and read
+    # against Ross it was rearranged into what Jaeger did not write.
+    if tlg_name and re.search(r"(?<!\w)%s(?!\w)" % re.escape(tlg_name),
+                              note):
         return None
     # (ORIGINALS, NORMALISED), two lists, as the alignment gives them.
     if isinstance(tlg_words, tuple) and len(tlg_words) == 2 and \
@@ -2219,6 +2274,17 @@ def main(argv=None):
         # as an addition there and an omission at d4, and their notes went
         # to b6, where Burnet does not print the words.
         blocks = transposed_blocks(oct_lines)
+        # THE TLG'S OWN ORDER: Ross transposes Metaphysics 1029b3-12 to
+        # before b1, and the TLG prints his text so.  Sorted back into the
+        # manuscripts' order, OSEO's copy differed from the TLG's where
+        # they print the same.  Where the TLG has the run straight after the
+        # same line, it is not a transposition to state against it.
+        tlg_pos = {}
+        for n, (k, _) in enumerate(tlg):
+            tlg_pos.setdefault(k, n)
+        blocks = [(keys, after) for keys, after in blocks
+                  if not (keys and after in tlg_pos and keys[0] in tlg_pos
+                          and tlg_pos[keys[0]] == tlg_pos[after] + 1)]
         aligned = Aligned(sorted(oct_lines, key=lambda kv: kv[0])
                           if blocks else oct_lines, tlg)
 
@@ -2268,7 +2334,18 @@ def main(argv=None):
     texts = []
     for mid, pieces in p.notes:
         text = re.sub(r"\s+", " ", clean("".join(t for t, _ in pieces)).strip())
-        texts.append(REF.sub("", text, count=1) if REF.match(text) else text)
+        if REF.match(text):
+            text = REF.sub("", text, count=1)
+        else:
+            # A LINE NUMBER ALONE, Jaeger's way: `35 τοῦ delevi', the page
+            # and column given only where they change.  Taken for the
+            # reference where it is the note's own line.
+            m = re.match(r"\s*(\d{1,3})\s+", text)
+            line_ = key_of(p.milestones[mid])[-1] \
+                if LINE_MS.match(p.milestones.get(mid) or "") else None
+            if m and line_ is not None and int(m.group(1)) == line_:
+                text = text[m.end():]
+        texts.append(text)
     conv = conventions(texts)
 
     entries, covered = [], set()
@@ -2374,7 +2451,7 @@ def main(argv=None):
         # only note looks like: `τινὰ ἐν αὐτῇ W' meets the text's τινα.
         if aligned and (not ok or getattr(aligned, "partial", False)) and \
                 not end and key is not None:
-            reading_words = variant_only(note)
+            reading_words = variant_only(note, p.sigla)
             if reading_words:
                 span = aligned.find_variant(
                     key, [norm(w) for w in reading_words])
@@ -2410,7 +2487,49 @@ def main(argv=None):
 
     departures = []
     if aligned:
-        for tag, i1, i2, j1, j2 in aligned.ops:
+        # NOT BEYOND THE PAGE: the TLG text is the page's stretch with a page
+        # either side, and a book of the Metaphysics starts and ends
+        # mid-page -- Δ's had the end of Γ and the start of Ε in it, which
+        # read as two additions of whole chapters.  At either edge of the
+        # alignment, the TLG words on lines before the page's first line or
+        # after its last are another page's, and are dropped; what is left
+        # is a difference like any other.
+        equal_ops = [n for n, op in enumerate(aligned.ops) if op[0] == "equal"]
+        first_eq, last_eq = ((equal_ops[0], equal_ops[-1]) if equal_ops
+                             else (None, None))
+        span_keys = [k for k, _ in oct_lines if len(k) == 3]
+        span_lo = min(span_keys) if span_keys else None
+        span_hi = max(span_keys) if span_keys else None
+
+        def on_page(j):
+            k = aligned.b[j][2]
+            try:
+                return len(k) == 3 and span_lo <= k <= span_hi
+            except TypeError:
+                return True
+        edged = []
+        for n, (tag, i1, i2, j1, j2) in enumerate(aligned.ops):
+            if span_lo is not None and first_eq is not None and \
+                    tag != "equal" and (n < first_eq or n > last_eq):
+                if n < first_eq:
+                    while j1 < j2 and not on_page(j1):
+                        j1 += 1
+                else:
+                    while j2 > j1 and not on_page(j2 - 1):
+                        j2 -= 1
+                if i1 == i2 and j1 == j2:
+                    continue
+                tag = ("insert" if i1 == i2 else
+                       "delete" if j1 == j2 else "replace")
+            edged.append((tag, i1, i2, j1, j2))
+        for tag, i1, i2, j1, j2 in edged:
+            # ONE WORD IN PIECES: OSEO's Metaphysics has `δόγ μα' where a
+            # word broke over two lines and lost its hyphen.  The pieces
+            # run together are the TLG's word: no difference.
+            if tag == "replace" and i2 - i1 > j2 - j1 and \
+                    "".join(x[1] for x in aligned.a[i1:i2]) == \
+                    "".join(x[1] for x in aligned.b[j1:j2]):
+                continue
             if tag == "equal":
                 # ONE EDITOR REJECTS WHAT THE OTHER PRINTS: the same word,
                 # bracketed in one text and not in the other.  Written as

@@ -946,6 +946,137 @@ class Whole(unittest.TestCase):
                           "Ab": "Laurentianus 87. 12"})
         self.assertEqual((p.lines, p.notes), ([], []))
 
+    # THE METAPHYSICS, against Ross's own text in the TLG
+
+    def test_cyrillic_lookalike(self):
+        # OSEO's Metaphysics begins `Пάντες', a Cyrillic Pe
+        self.assertEqual(oa.norm(oa.greekish("Пάντες")), "παντεσ")
+        # a Latin capital still marks a siglum, and is left
+        self.assertEqual(oa.greekish("Ab"), "Ab")
+        # a breathing and a Latin capital: Bywater's `'H δ' εὔνοια'
+        self.assertEqual(oa.norm(oa.greekish("'H")), "η")
+
+    def test_bare_line_before_a_later_line(self):
+        # Ross's Ε: 2, 3, then 1025b4 -- short of it, so its column
+        p = oa.Page()
+        p.feed('<p><span sortable-milestone="000000003-" id="a" '
+               'class="lineMilestone"></span><span class="textNode">Αἱ '
+               'ἀρχαὶ</span></p><p><span sortable-milestone="00001025b-" '
+               'id="b" class="lineMilestone"></span></p><p><span '
+               'sortable-milestone="1025b0004-" id="c" class="lineMilestone">'
+               '</span><span class="textNode">ὅτι ᾗ ὄντα</span></p>')
+        self.assertEqual([k for k, _ in p.lines], ["1025b0003-", "1025b0004-"])
+
+    def test_greek_straight_in_the_line(self):
+        # 1041b13 prints its letters outside any text span
+        p = oa.Page()
+        p.feed('<ul><li><span sortable-milestone="1041b0013-" id="a" '
+               'class="lineMilestone"></span><span class="textNode">οὐδὲ τῷ'
+               '</span>β̅ α̅<span class="textNode">ταὐτὸ</span></li></ul>')
+        self.assertIn("β̅ α̅", p.lines[0][1])
+
+    def test_variant_only_wants_a_witness(self):
+        self.assertEqual(oa.variant_only("ἀκηκόαμεν πολλῶν W"),
+                         ["ἀκηκόαμεν", "πολλῶν"])
+        # Jaeger saying what he did is not a reading
+        self.assertIsNone(oa.variant_only("ἡ supplevi"))
+        # his lowercase siglum, known from the page
+        self.assertEqual(oa.variant_only("δὲ καὶ b", {"b": "codex b"}),
+                         ["δὲ", "καὶ"])
+
+    def test_a_note_naming_the_tlg_editor(self):
+        note = "ἀρχὴ Π Alp: ἀρχῇ Ab Ross"
+        self.assertIsNone(oa.against(note, [("ἀρχῇ", "αρχη")], "Ross",
+                                     "Jaeger"))
+
+    def run_book(self, lines, tlg_rows, notes=()):
+        d = tempfile.mkdtemp()
+        html = os.path.join(d, "p.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, list(notes)))
+        tsv = os.path.join(d, "t.tsv")
+        with open(tsv, "w", encoding="utf-8") as f:
+            for k, text in tlg_rows:
+                f.write("%s\t%s\n" % (k, text))
+        out = os.path.join(d, "s.eld")
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main([html, "--corpus", "tlg", "--author", "0086", "--work",
+                     "025", "--tlg", tsv, "--tlg-editor", "Smith",
+                     "--out", out])
+        return open(out, encoding="utf-8").read()
+
+    def test_no_differences_beyond_the_page(self):
+        # a book that starts mid-page: the TLG's stretch has the book
+        # before in it, which is not OSEO's omission
+        store = self.run_book(
+            [("1012b0034-", "Ἀρχὴ λέγεται ἡ μὲν ὅθεν"),
+             ("1012b0035-", "κινηθείη πρῶτον οἷον")],
+            [("1012b.30", "μεῖ ἢ κινεῖται ποτέ ἀεὶ δ' οὐθέν"),
+             ("1012b.31", "κινούμενα καὶ τὸ πρῶτον κινοῦν"),
+             ("1012b.34", "Ἀρχὴ λέγεται ἡ μὲν ὅθεν"),
+             ("1012b.35", "κινηθείη πρῶτον οἷον")],
+            [("1012b0034-", "34 ὅθεν %s: ὅθεν ἄν %s" % (T, W))])
+        self.assertIn(":departures nil", store)
+
+    def test_a_word_in_pieces_is_no_difference(self):
+        store = self.run_book(
+            [("1062b0025-", "σχεδὸν ἁπάντων ἐστὶ κοινὸν δόγ"),
+             ("1062b0026-", "μα τῶν περὶ φύσεως")],
+            [("1062b.25", "σχεδὸν ἁπάντων ἐστὶ κοινὸν δόγ-"),
+             ("1062b.26", "μα τῶν περὶ φύσεως")],
+            [("1062b0025-", "25 κοινὸν %s: κοινὴν %s" % (T, W))])
+        self.assertIn(":departures nil", store)
+
+    def test_a_transposition_the_tlg_prints_too(self):
+        # Ross transposes 1029b3-12 and the TLG prints his text so
+        lines = [("1029a0034-", "ὥστε ἐν ταύταις ζητητέον πρῶτον"),
+                 ("1029b0003-", "πρὸ ἔργου γὰρ τὸ μεταβαίνειν"),
+                 ("1029b0004-", "μάθησις οὕτω γίγνεται πᾶσι"),
+                 ("1029b0001-", "Ἐπεὶ δ' ἐν ἀρχῇ διειλόμεθα"),
+                 ("1029b0002-", "καὶ τούτων ἕν τι ἐδόκει")]
+        store = self.run_book(
+            lines, [(oa.cite(oa.key_of(ms)), text) for ms, text in lines],
+            [("1029b0001-", "1 ἀρχῇ %s: ἀρχῆς %s" % (T, W))])
+        self.assertIn(":departures nil", store)
+
+    def test_a_line_number_alone(self):
+        # Jaeger: `35 τοῦ delevi', no column
+        store = self.run_book(
+            [("1012b0034-", "Ἀρχὴ λέγεται ἡ μὲν ὅθεν"),
+             ("1012b0035-", "κινηθείη πρῶτον οἷον τοῦ μήκους")],
+            [("1012b.34", "Ἀρχὴ λέγεται ἡ μὲν ὅθεν"),
+             ("1012b.35", "κινηθείη πρῶτον οἷον τοῦ μήκους")],
+            [("1012b0035-", "35 τοῦ delevi, om. %s" % T)])
+        self.assertIn(':note "τοῦ delevi, om. T"', store)
+
+    def test_a_dump_read(self):
+        dump = ("Aristoteles et Corpus Aristotelicum Phil. (c. 4 B.C.), "
+                "Metaphysica (0086: 025)\n\"Aristotle's metaphysics\", Ed. "
+                "Ross, W.D.\nBekker page 980a, line t1\n\n"
+                "                        {ΑΡΙΣΤΟΤΕΛΟΥΣ \n"
+                "                    ΤΩΝ ΜΕΤΑ ΤΑ ΦΥΣΙΚΑ Α} \n"
+                "                Πάντες ἄνθρωποι \n"
+                "              ἡ τῶν αἰσθήσεων \n"
+                "980a.23       ἀγαπῶνται δι' αὑτάς \n"
+                "              ὀμμάτων. \n"
+                "993a.29                     {Α ΕΛΑΤΤΟΝ} \n"
+                "993a.30         Ἡ περὶ τῆς ἀληθείας \n"
+                "                        {ΜΕΤΕΩΡΟΛΟΓΙΚΩΝ Α} \n"
+                "Meteorologica 338a.20  Περὶ μὲν οὖν \n")
+        d = tempfile.mkdtemp()
+        f = os.path.join(d, "dump.txt")
+        with open(f, "w", encoding="utf-8") as h:
+            h.write(dump)
+        import subprocess
+        out = subprocess.run(
+            [sys.executable, os.path.join(os.path.dirname(__file__),
+                                          "dump-to-tsv.py"), f],
+            capture_output=True, text=True, check=True).stdout
+        self.assertEqual([l.split("\t")[0] for l in out.splitlines()],
+                         ["980a.21", "980a.22", "980a.23", "980a.24",
+                          "993a.30"])
+
     def test_a_page_described(self):
         d = tempfile.mkdtemp()
         html = os.path.join(d, "p.html")
