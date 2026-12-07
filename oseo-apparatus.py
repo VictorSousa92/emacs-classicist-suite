@@ -1714,7 +1714,35 @@ def ref(key, page=None):
     return "%d %s %d" % key
 
 
-def strays(notes, milestones, oct_lines):
+def kin(a, b):
+    """Whether A and B, normalised words, look like a reading and the word
+    it is a reading of, though more than a letter or two apart.
+
+    THE SAME STEM, another ending -- `ὑπολαμβάνομεν Ab' for the text's
+    ὑπολαμβάνεσθαι, `μόνον EΓ' for μόνη -- or one word inside the other,
+    `ταύταις Γ' for αὗται.  OR THE SAME ENDING, another stem: `οἰόμεθα recc.'
+    for ἡγούμεθα, `λαμβανομένων Ab' for λεγομένων, a verb for its synonym in
+    the same form."""
+    if len(a) < 3 or len(b) < 3:
+        return False
+    short = min(len(a), len(b))
+    prefix = 0
+    while prefix < short and a[prefix] == b[prefix]:
+        prefix += 1
+    if prefix >= 5 or (prefix >= 3 and prefix >= short - 1):
+        return True
+    if short >= 4 and (a in b or b in a):
+        return True
+    suffix = 0
+    while suffix < short and a[-1 - suffix] == b[-1 - suffix]:
+        suffix += 1
+    # FIVE LETTERS, or four between words of about one length: -μεθα of
+    # two verbs, but not -ικον of `θαυμαστοποιικὸν' and σοφιστικὸν
+    return short >= 6 and (suffix >= 5 or (
+        suffix == 4 and abs(len(a) - len(b)) <= 2))
+
+
+def strays(notes, milestones, oct_lines, sigla=()):
     """Which notes are another work's, and which might be.
 
     NOTES are the page's, (MILESTONE, PIECES), in order.  Returns (LEFT_OUT,
@@ -1742,7 +1770,7 @@ def strays(notes, milestones, oct_lines):
         return [n for t, in_abbr in pieces if not in_abbr
                 for _, n in words(t)]
 
-    def near_line(ns, key, pages=False):
+    def near_line(ns, key, pages=False, kinship=False):
         i = pos.get(key)
         if i is None:
             return True
@@ -1775,7 +1803,13 @@ def strays(notes, milestones, oct_lines):
                                   (short == 1 or short >= 3) and
                                   (a.startswith(b) or b.startswith(a)))
             return edits(a, b) <= (2 if len(a) >= 8 else 1)
-        return any(close(n, w) for n in ns for w in pool)
+        if any(close(n, w) for n in ns for w in pool):
+            return True
+        # KIN, for a question only: a reading of a word on the line, by its
+        # stem or its ending.  Ross's Metaphysics prints readings without a
+        # lemma by the hundred, and 269 were asked about as another work's.
+        # Not for leaving out unasked, which keeps its strict test.
+        return kinship and any(kin(n, w) for n in ns for w in pool)
 
     left_out, ask = set(), []
     i = 0
@@ -1810,7 +1844,18 @@ def strays(notes, milestones, oct_lines):
             if re.search(r"\ban\b[^:]*\?|\bfort\.|\bconi\.|\bsusp\.",
                          text_k):
                 continue
-            if ns and not near_line(ns, key, pages=True):
+            # A READING AND ITS WITNESS, and nothing else, is this work's:
+            # `ταύταις Γ', `τε Ab'.  Ross prints them by the hundred, a word
+            # added or changed, and none was another work's -- which in the
+            # Statesman were notes of another shape, a lemma and a reference
+            # or a lemma lost.
+            # ITS REFERENCE OFF FIRST, in any form: `11', `b 35', `1063a 1'
+            bare_k = re.sub(
+                r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+\s+", "",
+                REF.sub("", clean(text_k).strip(), count=1))
+            if variant_only(re.sub(r"\s+", " ", bare_k).strip(), sigla):
+                continue
+            if ns and not near_line(ns, key, pages=True, kinship=True):
                 ask.append(k)
         i = j
     return left_out, ask
@@ -2450,7 +2495,7 @@ def main(argv=None):
 
     forms_main = load_forms(args.forms) if same and args.forms and \
         os.path.exists(args.forms) else None
-    left_out, ask = strays(p.notes, p.milestones, oct_lines)
+    left_out, ask = strays(p.notes, p.milestones, oct_lines, p.sigla)
     # THE READER'S ANSWERS ABOUT STRAYS: {cite, note, exclude}.
     excluded = {(c["cite"], c["note"]) for c in corrections
                 if c.get("note") and c.get("exclude")}

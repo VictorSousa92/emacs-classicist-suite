@@ -1270,6 +1270,40 @@ class Levels(unittest.TestCase):
                          oa.words("Εἰκὸς μὲν"))
 
 
+class Readings(unittest.TestCase):
+    """Ross's readings without a lemma, which were asked about as another
+    work's notes: 269 of them in the Metaphysics."""
+
+    def test_kin(self):
+        n = oa.norm
+        # the same stem, another ending
+        self.assertTrue(oa.kin(n("ὑπολαμβάνομεν"), n("ὑπολαμβάνεσθαι")))
+        self.assertTrue(oa.kin(n("μόνον"), n("μόνη")))
+        # one inside the other
+        self.assertTrue(oa.kin(n("ταύταις"), n("αὗται")))
+        # the same ending, another stem
+        self.assertTrue(oa.kin(n("οἰόμεθα"), n("ἡγούμεθα")))
+        self.assertTrue(oa.kin(n("λαμβανομένων"), n("λεγομένων")))
+        # NOT KIN: words with nothing but a short ending in common
+        self.assertFalse(oa.kin(n("πόλεμον"), n("λόγον")))
+        self.assertFalse(oa.kin(n("θαυμαστοποιικὸν"), n("σοφιστικὸν")))
+
+    def ask(self, line, note):
+        notes = [("m", [(note, False)])]
+        return oa.strays(notes, {"m": "1063a0001-"},
+                         [((1063, "a", 1), line)], {"Ab": "Laur. 87.12"})[1]
+
+    def test_a_reading_and_its_witness_not_asked(self):
+        self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν", "1063a 1 μηδὲ Ab"), [])
+        self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν", "τε Ab"), [])
+
+    def test_a_lemma_elsewhere_still_asked(self):
+        # ANOTHER WORK'S, as the Sophist's were in the Statesman: a lemma
+        # and a reference, no word near the line
+        self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν",
+                                  "θαυμαστοποιικὸν vide ad 224 a 4"), [0])
+
+
 class Dump(unittest.TestCase):
     """tools/dump-to-tsv.py on a Diogenes dump."""
 

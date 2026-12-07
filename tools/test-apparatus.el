@@ -603,6 +603,8 @@ edition shown stays shown when the stores are read again."
                    "Apparatus"))
     (with-temp-buffer
       (classicist-apparatus-mode)
+      ;; THE TAB'S NAME IS ECHOED, which in a test run is only noise
+      (setq-local inhibit-message t)
       (classicist-apparatus--show-tab stores (cons 0 nil))
       (classicist-apparatus--switch-tab 2)
       (should (equal (plist-get classicist-apparatus--store :edition-label)
