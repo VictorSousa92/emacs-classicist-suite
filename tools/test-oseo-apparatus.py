@@ -1339,6 +1339,24 @@ class Graphetai(unittest.TestCase):
             "τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν βT")), 2)
 
 
+class Titles(unittest.TestCase):
+    """A title in the browser's text, `980a.t', is not a line, and a key
+    that cannot be written as page, column and line still is written."""
+
+    def test_title_not_a_line(self):
+        d = tempfile.mkdtemp()
+        tsv = os.path.join(d, "t.tsv")
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("980a.t\t{ΤΩΝ ΜΕΤΑ ΤΑ ΦΥΣΙΚΑ Α}\n"
+                    "980a.21\tΠάντες ἄνθρωποι τοῦ εἰδέναι\n"
+                    "1.t.1.1\t{ΙΣΤΟΡΙΩΝ Α}\n")
+        self.assertEqual([k for k, _ in oa.read_tlg(tsv)], [(980, "a", 21)])
+
+    def test_cite_never_fails(self):
+        self.assertEqual(oa.cite((980, "a", "t")), "980.a.t")
+        self.assertEqual(oa.cite((980, "a", 21)), "980a.21")
+
+
 class ApparatusLatin(unittest.TestCase):
     """The apparatus's Latin is not a witness, whatever its case."""
 

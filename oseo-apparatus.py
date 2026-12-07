@@ -812,6 +812,11 @@ def read_tlg(path):
             for p in parts:
                 for run in re.findall(r"\d+|[a-zA-Z]+", p):
                     toks.append(int(run) if run.isdigit() else run.lower())
+            # A TITLE IS NOT A LINE OF THE TEXT: Diogenes cites it with the
+            # level `t', Thucydides' `1.t.1.1', the Metaphysics' `980a.t'.
+            # A line's citation ends in its number.
+            if not toks or "t" in toks or not isinstance(toks[-1], int):
+                continue
             rows.append((tuple(toks), text))
     return rows
 
@@ -1068,8 +1073,13 @@ def apply_corrections(oct_lines, corrections, unapplied=None):
 
 
 def cite(key):
-    """A key as the store writes a citation: (258, 'b', 1) is 258b.1."""
-    if len(key) == 3 and isinstance(key[1], str):
+    """A key as the store writes a citation: (258, 'b', 1) is 258b.1.
+
+    NEVER FAILS: a key not of numbers where they belong -- a title's key
+    `980a.t' came from the browser -- is written joined by dots.  One such
+    key stopped every page of the Metaphysics: `980.a.t'."""
+    if len(key) == 3 and isinstance(key[1], str) and \
+            isinstance(key[0], int) and isinstance(key[2], int):
         return "%d%s.%d" % key
     return ".".join(str(k) for k in key)
 
@@ -2560,10 +2570,20 @@ def main(argv=None):
     aligned = None
     levels_cut = 0
     blocks = []
+    odd_keys = []
     if args.tlg:
         oct_levels = max((len(k) for k, _ in oct_lines), default=None)
         tlg, levels_cut = trim_levels(read_tlg(args.tlg), oct_levels)
         tlg = join_hyphens(tlg)
+        # LINES OF THE TLG CITED IN ANOTHER SHAPE than the page's own --
+        # numbers and letters in other places -- which no OCT line can meet.
+        # The Metaphysics from the browser stopped every page on such keys,
+        # unseen while the converter's errors were thrown away: said now,
+        # with a few, so that what they are can be seen.
+        shape = tuple(type(x) for x in oct_lines[0][0]) if oct_lines else None
+        odd_keys = [(k, t) for k, t in tlg
+                    if shape and t.strip()
+                    and tuple(type(x) for x in k) != shape]
         # THE PAGE'S STRETCH OF THE TLG TEXT, a Stephanus page either side:
         # OSEO gives the Laws a page a book, and the TLG text is the twelve
         # books.  Aligned against all of it, a book's words found their
@@ -3121,6 +3141,12 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if aligned and odd_keys:
+        summary += ("; %d TLG lines cited in another shape than the page's, "
+                    "e.g. %s" % (len(odd_keys), ", ".join(
+                        "%s `%s'" % (".".join(str(x) for x in k),
+                                     " ".join(t.split()[:3]))
+                        for k, t in odd_keys[:4])))
     if edited:
         summary += "; %d notes read as the reader corrected them" % edited
     if moves or move_failed:
