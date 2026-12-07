@@ -2519,6 +2519,24 @@ def main(argv=None):
     if args.corrections and os.path.exists(args.corrections):
         with open(args.corrections, encoding="utf-8") as f:
             corrections = json.load(f) or []
+    # NOTES THE READER CORRECTED, OSEO's copy of the apparatus having a typo:
+    # `ὧς codd. Γ Al.: ὡς ci. Christ' at 1048a23 is `ὧν codd. ...'.  Read as
+    # corrected from here on, by everything; the answer is keyed by the note
+    # as OSEO prints it.
+    note_edits = {(c["cite"], c["note"]): c["edit"] for c in corrections
+                  if c.get("note") and c.get("edit")}
+    edited = 0
+    if note_edits:
+        for k, (mid, pieces) in enumerate(p.notes):
+            v = p.milestones.get(mid) or ""
+            if not is_line(v):
+                continue
+            t = re.sub(r"\s+", " ",
+                       clean("".join(x for x, _ in pieces)).strip())
+            new = note_edits.get((cite(key_of(v)), t))
+            if new:
+                p.notes[k] = (mid, pieces_of(new))
+                edited += 1
     # THE OCT'S BROKEN WORDS JOINED before the corrections, which name the
     # word whole, on the line where it begins.
     unapplied = []
@@ -2595,6 +2613,9 @@ def main(argv=None):
                 move_failed += 1
     answered_strays = {(c["cite"], c["note"]) for c in corrections
                        if c.get("note")}
+    # A CORRECTED NOTE IS ANSWERED as corrected too: its text is the edit now
+    answered_strays |= {(c["cite"], c["edit"]) for c in corrections
+                        if c.get("note") and c.get("edit")}
 
     def note_text(k):
         t = re.sub(r"\s+", " ", clean("".join(x for x, _ in p.notes[k][1]))
@@ -3086,6 +3107,8 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if edited:
+        summary += "; %d notes read as the reader corrected them" % edited
     if moves or move_failed:
         summary += ("; %d notes moved to the line the reader gave%s"
                     % (moves, (" (%d to a line the page has not got, not "

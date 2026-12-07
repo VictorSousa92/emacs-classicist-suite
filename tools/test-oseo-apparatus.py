@@ -742,6 +742,42 @@ class Whole(unittest.TestCase):
         self.assertIn(':note "δεῖν βTW: εἶναι Ast"', store)
         self.assertIn(":lemma-found t", store)
 
+    def test_a_note_corrected_by_the_reader(self):
+        # OSEO's copy prints `ὧς' for the lemma ὧν: asked about as another
+        # work's, then corrected, and read as corrected
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        corr, out = os.path.join(d, "c.json"), os.path.join(d, "s.eld")
+        lines = [("0283e0010-", "ἀλλὰ ὧν ποιεῖν")]
+        notes = [("0283e0010-", "e 10 ὧς %s: ὡς ci. Christ" % T)]
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, notes))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("283.e.10\tἀλλὰ ὧν ποιεῖν\n")
+        import contextlib, io, json
+        args = [html, "--corpus", "tlg", "--author", "0059", "--work", "008",
+                "--tlg", tsv, "--tlg-editor", "Burnet", "--corrections", corr]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main(args + ["--out", out, "--list-typos"])
+        asked = [c for c in json.loads(buf.getvalue())
+                 if c["kind"] == "stray"]
+        self.assertEqual(len(asked), 1)
+        with open(corr, "w", encoding="utf-8") as f:
+            json.dump([{"cite": "283e.10", "note": asked[0]["note"],
+                        "edit": "e 10 ὧν T: ὡς ci. Christ"}], f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            oa.main(args + ["--out", out, "--list-typos"])
+        self.assertEqual([c for c in json.loads(buf.getvalue())
+                          if c["kind"] == "stray"], [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main(args + ["--out", out])
+        with open(out, encoding="utf-8") as f:
+            store = f.read()
+        self.assertIn(':note "ὧν T: ὡς ci. Christ"', store)
+        self.assertIn(":lemma-found t", store)
+
     def store_for(self, lines, notes, tlg):
         d = tempfile.mkdtemp()
         html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")

@@ -1158,7 +1158,8 @@ OR A NOTE THAT MAY BE ANOTHER WORK\\='S, with no word near its line: y
 leaves it out and n keeps it, both recorded.  m moves it to the line it is
 about, typed -- OSEO files some notes under the wrong line -- with the
 line of that number in the page\\='s other column offered where the note\\='s
-words are there.
+words are there.  e corrects the note itself, where OSEO\\='s copy of the
+apparatus has a typo, and it is read as corrected from then on.
 
 OR A NOTE WHOSE LEMMA THE PAGE LOST, opening with its sigla: the lemma is
 typed in, and the note is filed and read with it.  RET leaves it as it is."
@@ -1197,7 +1198,7 @@ The lemma (RET leaves the note as it is, q stops asking): "
                       (format "%s (%d of %d): no word of this note is near \
 its line.
   %s
-%sy leave out  n keep  m move  s skip  q stop "
+%sy leave out  n keep  m move  e edit  s skip  q stop "
                               (plist-get c :cite) n total
                               (plist-get c :note)
                               ;; ANOTHER COLUMN'S, perhaps: its words are on
@@ -1205,7 +1206,7 @@ its line.
                               (if there
                                   (format "Perhaps %s's line?\n" there)
                                 "Another work's?\n"))
-                      '(?y ?n ?m ?s ?q))
+                      '(?y ?n ?m ?e ?s ?q))
                 (?y (push (list :cite (plist-get c :cite)
                                 :note (plist-get c :note) :exclude t)
                           answers))
@@ -1225,6 +1226,17 @@ its line.
                       (unless (string-empty-p to)
                         (push (list :cite (plist-get c :cite)
                                     :note (plist-get c :note) :move to)
+                              answers))))
+                ;; EDITED, the apparatus having a typo in OSEO's copy:
+                ;; `ὧς codd. Γ Al.: ὡς ci. Christ' is `ὧν codd. ...'.  The
+                ;; note offered to correct; unchanged, nothing recorded.
+                (?e (let ((fixed (string-trim
+                                  (read-string "The note, corrected: "
+                                               (plist-get c :note)))))
+                      (unless (or (string-empty-p fixed)
+                                  (equal fixed (plist-get c :note)))
+                        (push (list :cite (plist-get c :cite)
+                                    :note (plist-get c :note) :edit fixed)
                               answers))))
                 (?s nil)
                 (?q (throw 'stop nil))))
