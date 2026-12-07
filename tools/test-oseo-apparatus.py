@@ -12,6 +12,7 @@ letters standing in for Greek, `om.' turned into an omicron, notes filed by a
 page they do not name, and the reordering rules the user asked for.
 """
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -1302,6 +1303,79 @@ class Readings(unittest.TestCase):
         # and a reference, no word near the line
         self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν",
                                   "θαυμαστοποιικὸν vide ad 224 a 4"), [0])
+
+
+def load_tool(name):
+    s = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), os.path.join(HERE, name + ".py"))
+    m = importlib.util.module_from_spec(s)
+    s.loader.exec_module(m)
+    return m
+
+
+class Proposals(unittest.TestCase):
+    """tools/propose-lemmata.py: the words a reading without a lemma is
+    about, on Ross's own examples."""
+
+    pl = load_tool("propose-lemmata")
+
+    def best(self, reading, line):
+        r = [(w, oa.norm(w)) for w in reading.split()]
+        tokens = [(w, n, 0) for w, n in oa.words(line)]
+        props = self.pl.elsewhere(self.pl.proposals(r, tokens))
+        p = props[0]
+        return " ".join(t[0] for t in tokens[p[1]:p[2]]), p[3]
+
+    def test_one_word(self):
+        line = "ἐστίν, καὶ διὰ τοῦτο τὴν τέχνην τῆς ἐμπειρίας ἡγούμεθα"
+        self.assertEqual(self.best("οἰόμεθα", line)[0], "ἡγούμεθα")
+        self.assertEqual(self.best("ὑπολαμβάνομεν",
+                                   "τοὺς τοιούτους ἐκείνων ὑπολαμβάνεσθαι "
+                                   "διὰ τὸ μὴ πρὸς")[0], "ὑπολαμβάνεσθαι")
+        # A BREATHING is a reading, not the text's own word
+        self.assertEqual(self.best("αὐτῆς", "αὑτῆς ἕνεκεν καὶ τοῦ εἰδέναι")[0],
+                         "αὑτῆς")
+
+    def test_order_addition_omission(self):
+        self.assertEqual(self.best("ἐστὶ σοφία",
+                                   "σοφία ἐστίν. εἰ δὴ λάβοι τις")[0],
+                         "σοφία ἐστίν")
+        word, why = self.best("τὸ τὸν", "κατὰ τὸ ἔχειν αὐτοὺς")
+        self.assertEqual((word, why.split(";")[0]), ("τὸ", "adds τὸν"))
+        # THE TEXT'S OWN WORDS ARE THE ANCHOR: `τῷ ἐλαχίστῳ' is about the
+        # text's τῷ ἐλαχίστῳ, not a τι near it
+        word, why = self.best("τῷ ἐλαχίστῳ", "ἐλαχίστῳ μὴ τι τῷ ἐλαχίστῳ")
+        self.assertIn("ἐλαχίστῳ", word)
+
+    def test_read_back(self):
+        lc = load_tool("lemmata-to-corrections")
+        d = tempfile.mkdtemp()
+        org = os.path.join(d, "l.org")
+        with open(org, "w", encoding="utf-8") as f:
+            f.write("* Book I\n"
+                    "** 981b.8 · οἰόμεθα recc.  :low:\n:PROPERTIES:\n"
+                    ":CITE: 981b.8\n:NOTE: οἰόμεθα recc.\n:LEMMA: ἡγούμεθα\n"
+                    ":END:\n- why :: the same ending\n"
+                    "** 983a.7 · ἐστί Ab  :low:\n:PROPERTIES:\n"
+                    ":CITE: 983a.7\n:NOTE: 7 ἐστί Ab\n:LEMMA:\n:END:\n")
+        out = os.path.join(d, "c.json")
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump([{"cite": "981b.8", "note": "οἰόμεθα recc.",
+                        "exclude": True},
+                       {"cite": "980a.1", "printed": "x", "as": "y"}], f)
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            lc.main([org, out])
+        with open(out, encoding="utf-8") as f:
+            got = json.load(f)
+        # THE LIST IS THE LATER WORD for its notes; the rest kept
+        self.assertIn({"cite": "981b.8", "note": "οἰόμεθα recc.",
+                       "lemma": "ἡγούμεθα]"}, got)
+        self.assertIn({"cite": "983a.7", "note": "7 ἐστί Ab", "lemma": ""},
+                      got)
+        self.assertIn({"cite": "980a.1", "printed": "x", "as": "y"}, got)
+        self.assertEqual(len(got), 3)
+        self.assertTrue(os.path.exists(out + ".before-lemmata"))
 
 
 class Dump(unittest.TestCase):

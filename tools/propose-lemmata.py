@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+r"""The words of the text each reading without a lemma is about, as a list
+for the reader to check.
+
+    python3 tools/propose-lemmata.py PAGE.html [PAGE.html ...] > lemmata.org
+    python3 tools/propose-lemmata.py FOLDER > lemmata.org
+
+ROSS PRINTS READINGS WITHOUT A LEMMA by the hundred: `οἰόμεθα recc.', the
+recentiores' verb for the text's ἡγούμεθα; `ταύταις Γ' for αὗται;
+`ὑπολαμβάνομεν Ab' for ὑπολαμβάνεσθαι.  The apparatus leaves the reader to
+see which word of the line is meant, and a list of the guesses, each with
+its line, is quicker to check than the notes one by one.
+
+WHAT IS PROPOSED, for a note that is only a reading and its witness: the
+word or words of the line the reading stands for, with why, how sure, and
+the others it might be.  Its own line first, then the next, then the line
+before -- the user's 981b11 `ταύταις Γ' is about αὗται, on the line before
+in the browser's lines.
+
+ONE WORD is matched by, best first: the same word, other accents; a letter
+or two apart; the same stem; one inside the other; the same ending.  A
+short word only by its like among the short words.  SEVERAL WORDS by the
+stretch of the line most like them: the same words in another order, one
+added or left out, a word changed.  NOTHING LIKE IT on the line is said, and
+nothing guessed: the witness probably adds the word.
+
+THE LIST IS ORG, a heading a note, its proposal in `:LEMMA:'.  Correct it,
+or empty it to leave the note as printed; read back, the lemmata become the
+reader's answers, as a lemma typed at the import is, and the note is
+written `ἡγούμεθα] οἰόμεθα recc.'.  `:CITE:' and `:NOTE:' are the import's
+own key for the note and are not to be edited.
+"""
+import importlib.util
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location(
+    "oa", os.path.join(HERE, "..", "oseo-apparatus.py"))
+oa = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(oa)
+
+# THE SHORT WORDS, normalised: a particle or article read for another.
+SHORT = {"δε", "δη", "τε", "γε", "γαρ", "ουν", "μεν", "αν", "εαν", "ει",
+         "η", "και", "ως", "ουδε", "μηδε", "ουτε", "μητε", "ουκ", "ου", "μη",
+         "τι", "τις", "το", "τα", "τον", "την", "της", "του", "τω", "των",
+         "ο", "οι", "αι", "τοις", "ταις", "τας", "τους", "ταυτα", "τουτο",
+         "αλλ", "αλλα", "επι", "περι", "προς", "δια", "κατα", "μετα", "ετι"}
+
+# HOW FAR EACH LINE IS FROM BEING THE NOTE'S: its own, the next, the one
+# before.
+NEAR = {0: 0, 1: 8, -1: 20}
+
+# A WORD OF THE READING THE TEXT HAS NOT, where the rest is the text's: the
+# witness adds it, `τὸ τὸν Ab'.  Worth less than a word that is there, more
+# than a particle read for another.
+ADDED = 45
+
+
+def prefix_len(a, b):
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n
+
+
+def suffix_len(a, b):
+    n = 0
+    while n < min(len(a), len(b)) and a[-1 - n] == b[-1 - n]:
+        n += 1
+    return n
+
+
+def likeness(r, w):
+    """How much the reading's word R is like the text's word W, both
+    (ORIGINAL, NORMALISED): (SCORE, WHY), SCORE 0 for not at all."""
+    (ro, rn), (wo, wn) = r, w
+    if rn == wn:
+        if oa.accented(ro) != oa.accented(wo):
+            return 95, "the same word, other accents"
+        # THE ANCHOR of a reading of several words: `τῷ ἐλαχίστῳ Ab' is
+        # about the text's ἐλαχίστῳ, and not about a τι near it
+        return 100, "the text's own word"
+    short = min(len(rn), len(wn))
+    if len(rn) <= 3 or len(wn) <= 3:
+        # SHORT WORDS only by their like: `δὴ' for δὲ, `τὸ' for τὰ
+        if (rn in SHORT or len(rn) <= 3) and (wn in SHORT or len(wn) <= 4) \
+                and oa.edits(rn, wn) <= 1:
+            return 62, "a short word for another"
+        if rn in SHORT and wn in SHORT:
+            return 30, "a particle for another"
+        return 0, None
+    e = oa.edits(rn, wn)
+    if e == 1:
+        return 90, "a letter apart"
+    if e == 2 and short >= 5:
+        return 80, "two letters apart"
+    p = prefix_len(rn, wn)
+    if p >= 5 or (p >= 3 and p >= short - 1):
+        return 70 + min(p, 9), "the same stem, -%s for -%s" % (
+            rn[p:] or "", wn[p:] or "")
+    if short >= 4 and (rn in wn or wn in rn):
+        return 68, "one inside the other"
+    s = suffix_len(rn, wn)
+    if short >= 6 and (s >= 5 or (s == 4 and abs(len(rn) - len(wn)) <= 2)):
+        return 50 + min(s, 9), "the same ending, -%s" % rn[-s:]
+    return 0, None
+
+
+def proposals(reading, tokens):
+    """Every stretch of TOKENS the READING might be about, best first.
+
+    READING is [(ORIGINAL, NORMALISED)]; TOKENS [(ORIGINAL, NORMALISED,
+    LINE OFFSET)], the lines in order.  Each proposal is (SCORE, START, END,
+    WHY)."""
+    n = len(reading)
+    out = []
+    for start in range(len(tokens)):
+        for length in sorted({max(1, n - 1), n, n + 1}):
+            span = tokens[start:start + length]
+            if len(span) < length:
+                continue
+            # A STRETCH ON ONE LINE OR RUNNING ON, never back
+            offsets = [t[2] for t in span]
+            if offsets != sorted(offsets):
+                continue
+            # THE TEXT PRINTS THE READING ITSELF, accents and all: not a
+            # reading of it.  With other accents it is one -- `αὐτῆς E' for
+            # the text's αὑτῆς.
+            if [oa.accented(t[0]) for t in span] == \
+                    [oa.accented(r[0]) for r in reading]:
+                continue
+            used, total, whys, matched = set(), 0, [], 0
+            unmatched = []
+            for r in reading:
+                best = (0, None, None)
+                for k, t in enumerate(span):
+                    if k in used:
+                        continue
+                    sc, why = likeness(r, (t[0], t[1]))
+                    if sc > best[0]:
+                        best = (sc, k, why)
+                if best[1] is not None:
+                    used.add(best[1])
+                    total += best[0]
+                    matched += 1
+                    if best[0] < 95 or n == 1:
+                        whys.append(best[2])
+                else:
+                    unmatched.append(r)
+            if matched < max(1, n - 1):
+                continue
+            # A WORD OF THE STRETCH UNMATCHED where the reading is as long
+            # or longer counts against it
+            spare = [span[k] for k in range(len(span)) if k not in used]
+            # A READING WORD WITH NO MATCH, where every word of the stretch
+            # has one, is added by the witness, and scored so -- the length
+            # then no fault
+            added = length < n and not spare
+            if added:
+                total += ADDED * len(unmatched)
+            # EVERY WORD OF THE STRETCH NOT MATCHED counts against it, so
+            # that `αὗται' is not outdone by `εἰσὶν αὗται'
+            score = total / n - NEAR.get(offsets[0], 30) \
+                - (0 if added else 6 * abs(length - n)) - 10 * len(spare)
+            if length == n + 1 and spare and n == 1:
+                whys = ["leaves out %s" % " ".join(t[0] for t in spare)] \
+                    + [w for w in whys if w]
+            if n > 1:
+                rs = sorted(r[1] for r in reading)
+                ss = sorted(t[1] for t in span)
+                if rs == ss:
+                    whys = ["the same words in another order"]
+                elif added:
+                    whys = ["adds %s" % " ".join(r[0] for r in unmatched)] \
+                        + [w for w in whys if w]
+                elif length == n + 1 and spare:
+                    whys = ["leaves out %s" % " ".join(t[0] for t in spare)] \
+                        + [w for w in whys if w]
+            if offsets[0] != 0:
+                whys.append("on the %s" % ("next line" if offsets[0] > 0
+                                           else "line before"))
+            out.append((score, start, start + length,
+                        "; ".join(w for w in dict.fromkeys(whys) if w)))
+    out.sort(key=lambda x: -x[0])
+    # ONE PROPOSAL A STRETCH OF WORDS: the same words found twice, by two
+    # lengths, are one candidate
+    seen, uniq = set(), []
+    for p in out:
+        words = " ".join(t[0] for t in tokens[p[1]:p[2]])
+        if words in seen:
+            continue
+        seen.add(words)
+        uniq.append(p)
+    return uniq
+
+
+def elsewhere(props):
+    """PROPS without those on the best's words: the same word with a
+    neighbour is the same candidate, and not another place it might be."""
+    if not props:
+        return []
+    _, b1, b2, _ = props[0]
+    return [props[0]] + [q for q in props[1:] if q[2] <= b1 or q[1] >= b2]
+
+
+def confidence(props):
+    """How sure the best proposal is: by how good it is, and how far ahead
+    of the best other place."""
+    if not props:
+        return "none"
+    best = props[0][0]
+    margin = best - (props[1][0] if len(props) > 1 else 0)
+    if best >= 75 and margin >= 15:
+        return "high"
+    if best >= 55 and margin >= 8:
+        return "medium"
+    return "low"
+
+
+def notes_of(path, sigla_pages=()):
+    """The page's notes as the import keys them: (CITE, NOTE, TEXT, KEY),
+    NOTE the import's text for the note, TEXT without its reference; and
+    its lines, {KEY: TEXT}, and their order."""
+    p = oa.Page()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        p.feed(f.read())
+    for sp in sigla_pages:
+        q = oa.Page()
+        with open(sp, encoding="utf-8", errors="replace") as f:
+            q.feed(f.read())
+        p.sigla.update(q.abbreviations)
+    oa.GREEK_SIGLA.update(k for k in p.sigla
+                          if re.match("[%s]" % oa.GREEK, k))
+    oa.strip_page_lines(p)
+    oa.rekey_notes(p)
+    expanded = []
+    for mid, pieces in p.notes:
+        text = re.sub(r"\s+", " ", oa.clean("".join(t for t, _ in pieces))
+                      .strip())
+        parts = oa.split_entries(text)
+        if len(parts) == 1:
+            expanded.append((mid, pieces))
+        else:
+            expanded.extend((mid, oa.pieces_of(part)) for part in parts)
+    lines = oa.join_hyphens([(oa.key_of(v), t) for v, t in p.lines
+                             if oa.is_line(v)])
+    out = []
+    for mid, pieces in expanded:
+        value = p.milestones.get(mid) or ""
+        if not oa.is_line(value):
+            continue
+        key = oa.key_of(value)
+        note = re.sub(r"\s+", " ", oa.clean("".join(x for x, _ in pieces))
+                      .strip())
+        text = note
+        if oa.REF.match(text):
+            text = oa.REF.sub("", text, count=1)
+        else:
+            text = re.sub(
+                r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+\s+", "", text)
+        out.append((oa.cite(key), note, text.strip(), key))
+    return out, lines, p
+
+
+def main(argv=None):
+    args = list(argv if argv is not None else sys.argv[1:])
+    if not args:
+        sys.exit(__doc__.split("\n\n")[1])
+    pages, sigla = [], []
+    for a in args:
+        if os.path.isdir(a):
+            for root, _, files in os.walk(a):
+                for f in files:
+                    if f.lower().endswith((".html", ".htm")):
+                        (sigla if f.upper().startswith("SIGLA")
+                         else pages).append(os.path.join(root, f))
+        else:
+            pages.append(a)
+    first = {}
+    for pg in pages:
+        try:
+            notes, lines, _ = notes_of(pg, sigla)
+        except Exception:
+            notes, lines = [], []
+        first[pg] = min((k for k, _ in lines), default=None) \
+            if lines else None
+    pages.sort(key=lambda x: (first[x] is None, first[x] or ()))
+
+    w = sys.stdout.write
+    w("#+TITLE: Readings without a lemma: the words proposed\n"
+      "#+STARTUP: overview\n"
+      "#+TAGS: high medium low none\n\n"
+      "Each note is only a reading and its witness.  =:LEMMA:= is the word\n"
+      "or words of the text it is proposed to be about: correct it, or empty\n"
+      "it to leave the note as printed.  =:CITE:= and =:NOTE:= are the\n"
+      "import's key for the note -- leave them.  The tags say how sure the\n"
+      "proposal is; =C-c / m high= shows only those.\n\n")
+    totals = {"high": 0, "medium": 0, "low": 0, "none": 0}
+    for pg in pages:
+        notes, lines, p = notes_of(pg, sigla)
+        if not lines:
+            continue
+        order = [k for k, _ in lines]
+        pos = {k: i for i, k in enumerate(order)}
+        text_of = dict(lines)
+        title = os.path.basename(pg).split(" - ")[0]
+        body = []
+        for cite_, note, text, key in notes:
+            reading = oa.variant_only(text, p.sigla)
+            if not reading:
+                continue
+            # `γρ.' IS THE WITNESS'S, γράφεται, a reading in the margin: not
+            # a word of the reading
+            reading = [(r, oa.norm(r)) for r in reading
+                       if oa.norm(r) and oa.norm(r) != "γρ"]
+            if not reading or key not in pos:
+                continue
+            tokens = []
+            for off in (-1, 0, 1):
+                i = pos[key] + off
+                if 0 <= i < len(order):
+                    for wo, wn in oa.words(text_of[order[i]]):
+                        tokens.append((wo, wn, off))
+            # THE LINE BEFORE LAST in the tokens' order, so that a stretch
+            # runs on from it into the note's line
+            props = elsewhere(proposals(reading, tokens))
+            conf = confidence(props)
+            # ONE WORD THE LINE PRINTS AS IT IS: the witness for the text, or
+            # a note about something else.  Said, and the word proposed at
+            # low confidence, rather than a neighbour hunted for.
+            same = [k for k, t in enumerate(tokens)
+                    if t[2] == 0 and len(reading) == 1 and
+                    oa.accented(t[0]) == oa.accented(reading[0][0])]
+            if same:
+                k = same[0]
+                props = [(50, k, k + 1, "the text's own word: the witness "
+                          "reads with the text, or the note is about "
+                          "something else")] + props
+                conf = "low"
+            totals[conf] += 1
+            lemma = " ".join(t[0] for t in tokens[props[0][1]:props[0][2]]) \
+                if props else ""
+            why = props[0][3] if props else \
+                "nothing like it on these lines: the witness may ADD it"
+            own = [t for t in tokens if t[2] == 0]
+            marked = text_of[key]
+            if props and all(t[2] == 0
+                             for t in tokens[props[0][1]:props[0][2]]):
+                for t in tokens[props[0][1]:props[0][2]]:
+                    marked = marked.replace(t[0], "*%s*" % t[0], 1)
+            body.append("** %s · %s  :%s:\n" % (cite_, text, conf))
+            body.append(":PROPERTIES:\n:CITE: %s\n:NOTE: %s\n:LEMMA: %s\n"
+                        ":END:\n" % (cite_, note, lemma))
+            if lemma:
+                body.append("- reads :: %s] %s\n" % (lemma, text))
+            body.append("- why :: %s\n" % why)
+            i = pos[key]
+            if i > 0:
+                body.append("- line before :: %s\n" % text_of[order[i - 1]])
+            body.append("- line %s :: %s\n" % (cite_, marked))
+            if i + 1 < len(order):
+                body.append("- next line :: %s\n" % text_of[order[i + 1]])
+            if len(props) > 1:
+                body.append("- or :: %s\n" % "; ".join(
+                    "%s (%s)" % (" ".join(t[0] for t in tokens[q[1]:q[2]]),
+                                 q[3] or "?")
+                    for q in props[1:4]))
+            del own
+        if body:
+            w("* %s\n" % title)
+            w("".join(body))
+    sys.stderr.write("%d notes: %d high, %d medium, %d low, %d with nothing "
+                     "like them\n" % (sum(totals.values()), totals["high"],
+                                      totals["medium"], totals["low"],
+                                      totals["none"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
