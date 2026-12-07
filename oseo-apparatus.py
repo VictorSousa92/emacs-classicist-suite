@@ -796,28 +796,47 @@ def trim_levels(rows, usual=None):
 
 
 def read_tlg(path):
+    """The TLG's text as (KEY, TEXT), a line a row.
+
+    WHAT IS IN BRACES IS A TITLE, or a speaker, and not the text -- over one
+    line or several, `{ΑΡΙΣΤΟΤΕΛΟΥΣ / ΤΩΝ ΜΕΤΑ ΤΑ ΦΥΣΙΚΑ Α}'.  A line with text
+    is a line, whatever its citation: Diogenes cites the Metaphysics' first
+    lines under its title, `980a.t3' to `t6' for 980a21-24, and dropping
+    every `t' lost them -- the bar showed Πάντες ἄνθρωποι as OSEO's addition.
+    A `t' with its number is one part of the key, the line's: `t3'."""
     rows = []
+    depth = 0
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.rstrip("\n")
             if not line or "\t" not in line:
                 continue
             cit, text = line.split("\t", 1)
-            # WHAT IS IN BRACES IS NOT THE TEXT: Diogenes prints a speaker
-            # so, Thucydides' `{ΜΗΛ.} Εἰκὸς μὲν...', and OSEO's page does not
-            # count speakers as words -- each speech would be a difference.
-            text = re.sub(r"\{[^}]*\}", " ", text)
+            outside = []
+            for ch in text:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth = max(depth - 1, 0)
+                elif depth == 0:
+                    outside.append(ch)
+            text = "".join(outside)
             parts = [p for p in re.split(r"[.\s]+", cit) if p]
             toks = []
             for p in parts:
                 for run in re.findall(r"\d+|[a-zA-Z]+", p):
                     toks.append(int(run) if run.isdigit() else run.lower())
-            # A TITLE IS NOT A LINE OF THE TEXT: Diogenes cites it with the
-            # level `t', Thucydides' `1.t.1.1', the Metaphysics' `980a.t'.
-            # A line's citation ends in its number.
-            if not toks or "t" in toks or not isinstance(toks[-1], int):
+            # `t' AND ITS NUMBER, one part: the line's
+            merged = []
+            for x in toks:
+                if isinstance(x, int) and merged and merged[-1] == "t":
+                    merged[-1] = "t%d" % x
+                else:
+                    merged.append(x)
+            # A TITLE, nothing left once the braces are out
+            if not merged or not text.strip():
                 continue
-            rows.append((tuple(toks), text))
+            rows.append((tuple(merged), text))
     return rows
 
 
@@ -1054,20 +1073,45 @@ def apply_corrections(oct_lines, corrections, unapplied=None):
                     not c["printed"].endswith(as_[-1]):
                 as_ = as_[:-1]
             fix.setdefault(c["cite"], []).append((c["printed"], as_))
-    out = []
-    for key, text in oct_lines:
-        text = greekish(text)
+    out = [(key, greekish(text)) for key, text in oct_lines]
+    for n, (key, text) in enumerate(out):
         for printed, as_ in fix.get(cite(key), []):
+            text = out[n][1]
             if printed in text:
-                text = text.replace(printed, as_, 1)
-            elif unapplied is not None and as_ not in text:
+                out[n] = (key, text.replace(printed, as_, 1))
+                continue
+            # A WORD BROKEN OVER TWO LINES with a raised dot for its hyphen:
+            # 1062b25 ends `δόγ·' and the next line begins `μα'.  The answer
+            # names it `δόγ μα'; joined on the line where it begins.
+            head, _, tail = printed.partition(" ")
+            if tail and n + 1 < len(out):
+                end = re.search(re.escape(head) + r"[·\u0387\-‐]?\s*$",
+                                text.rstrip("\u200e\u200f "))
+                nxt = out[n + 1][1]
+                if end and nxt.lstrip().startswith(tail):
+                    out[n] = (key, text.rstrip("\u200e\u200f ")[:end.start()]
+                              + as_)
+                    out[n + 1] = (out[n + 1][0],
+                                  nxt.lstrip()[len(tail):].lstrip())
+                    continue
+            if unapplied is not None and as_ not in text:
                 unapplied.append((cite(key), printed))
-        out.append((key, text))
-    # AN ANSWER FOR A LINE THE TEXT DOES NOT HAVE is lost the same way.
-    if unapplied is not None:
+    # AN ANSWER FOR A LINE THE TEXT DOES NOT HAVE is lost the same way -- if
+    # the line is in the page's stretch: the Metaphysics' other books'
+    # answers are not this book's, and every book listed them all.
+    if unapplied is not None and oct_lines:
+        # THE PAGE'S STRETCH BY ITS PAGES, 980 to 993: an answer just past
+        # its last line is still its own
+        firsts = [k[0] for k, _ in oct_lines if k]
+        lo, hi = min(firsts), max(firsts)
         seen = {cite(key) for key, _ in oct_lines}
         for c, pairs_ in fix.items():
-            if c not in seen:
+            k = key_of_cite(c)
+            try:
+                inside = k is not None and lo <= k[0] <= hi
+            except TypeError:
+                inside = False
+            if c not in seen and inside:
                 unapplied.extend((c, printed) for printed, _ in pairs_)
     return out
 
@@ -1081,6 +1125,11 @@ def cite(key):
     if len(key) == 3 and isinstance(key[1], str) and \
             isinstance(key[0], int) and isinstance(key[2], int):
         return "%d%s.%d" % key
+    # A LINE CITED UNDER THE TITLE, the Metaphysics' 980a.t3: as the
+    # browser writes it
+    if len(key) == 3 and isinstance(key[0], int) and \
+            isinstance(key[1], str) and isinstance(key[2], str):
+        return "%d%s.%s" % key
     return ".".join(str(k) for k in key)
 
 
@@ -2414,8 +2463,12 @@ def layers_of(p, aligned, edition):
     out = sorted(layers.values(),
                  key=lambda l: (order.get(l["kind"], 3), l["author"] or ""))
     for l in out:
+        # A LINE UNDER THE TITLE, `t3', before the page's numbered lines,
+        # as it is in the text
         l["entries"].sort(key=lambda e: (int(e["page"]), e["section"] or "",
-                                         e["line"]))
+                                         (0, e["line"]) if isinstance(
+                                             e["line"], str)
+                                         else (1, e["line"] or 0)))
     return out
 
 
@@ -2581,9 +2634,12 @@ def main(argv=None):
         # unseen while the converter's errors were thrown away: said now,
         # with a few, so that what they are can be seen.
         shape = tuple(type(x) for x in oct_lines[0][0]) if oct_lines else None
+        def lines_shape(k):
+            # A LINE UNDER THE TITLE, `t3', is a line: its number's shape
+            return tuple(int if isinstance(x, str) and
+                         re.fullmatch(r"t\d+", x) else type(x) for x in k)
         odd_keys = [(k, t) for k, t in tlg
-                    if shape and t.strip()
-                    and tuple(type(x) for x in k) != shape]
+                    if shape and t.strip() and lines_shape(k) != shape]
         # THE PAGE'S STRETCH OF THE TLG TEXT, a Stephanus page either side:
         # OSEO gives the Laws a page a book, and the TLG text is the twelve
         # books.  Aligned against all of it, a book's words found their
@@ -2643,7 +2699,8 @@ def main(argv=None):
             k = key_of_cite(c["move"])
             if k in oct_known:
                 moves_given[(c["cite"], c["note"])] = k
-            else:
+            elif key_of_cite(c["cite"]) in oct_known:
+                # ONLY THIS PAGE'S: another book's move is not this one's
                 move_failed += 1
     answered_strays = {(c["cite"], c["note"]) for c in corrections
                        if c.get("note")}

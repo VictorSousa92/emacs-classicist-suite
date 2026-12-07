@@ -1347,13 +1347,20 @@ class Titles(unittest.TestCase):
         d = tempfile.mkdtemp()
         tsv = os.path.join(d, "t.tsv")
         with open(tsv, "w", encoding="utf-8") as f:
-            f.write("980a.t\t{ΤΩΝ ΜΕΤΑ ΤΑ ΦΥΣΙΚΑ Α}\n"
-                    "980a.21\tΠάντες ἄνθρωποι τοῦ εἰδέναι\n"
+            # AS THE BROWSER SENDS THE METAPHYSICS: the title over two lines,
+            # the first lines of the text under it
+            f.write("980a.t1\t{ΑΡΙΣΤΟΤΕΛΟΥΣ\n"
+                    "980a.t2\tΤΩΝ ΜΕΤΑ ΤΑ ΦΥΣΙΚΑ Α}\n"
+                    "980a.t3\tΠάντες ἄνθρωποι τοῦ εἰδέναι\n"
+                    "980a.25\tμέλλοντες πράττειν\n"
                     "1.t.1.1\t{ΙΣΤΟΡΙΩΝ Α}\n")
-        self.assertEqual([k for k, _ in oa.read_tlg(tsv)], [(980, "a", 21)])
+        self.assertEqual([k for k, _ in oa.read_tlg(tsv)],
+                         [(980, "a", "t3"), (980, "a", 25)])
+        self.assertEqual(oa.cite((980, "a", "t3")), "980a.t3")
 
     def test_cite_never_fails(self):
-        self.assertEqual(oa.cite((980, "a", "t")), "980.a.t")
+        self.assertEqual(oa.cite((980, "a", "t")), "980a.t")
+        self.assertEqual(oa.cite(("a", "t", 3)), "a.t.3")
         self.assertEqual(oa.cite((980, "a", 21)), "980a.21")
 
 
