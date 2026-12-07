@@ -1339,6 +1339,17 @@ class Graphetai(unittest.TestCase):
             "τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν βT")), 2)
 
 
+class Unprintable(unittest.TestCase):
+    """The TLG's `#', a sign it cannot print, is the OCT's letter there."""
+
+    def test_sign_is_the_letter(self):
+        oct_ = [((985, "b", 18), "τάξει τὸ δὲ Ι τοῦ Η")]
+        tlg = [((985, "b", 18), "τάξει τὸ δὲ # τοῦ Η")]
+        al = oa.Aligned(oct_, tlg)
+        self.assertEqual(al.matched, 6)
+        self.assertEqual(al.departures(), [])
+
+
 class Titles(unittest.TestCase):
     """A title in the browser's text, `980a.t', is not a line, and a key
     that cannot be written as page, column and line still is written."""

@@ -1158,13 +1158,27 @@ class Aligned:
         for key, text in tlg_lines:
             if key not in self.b_by_line:
                 self.b_order.append(key)
-            for w, n, br in words_marked(text, state):
-                self.b_by_line.setdefault(key, []).append(len(self.b))
-                self.b.append((w, n, key))
-                self.b_br.append(br)
+            # A SIGN THE TLG CANNOT PRINT, `#': kept as a word of its own,
+            # where reading the words would drop it.  985b18 has the letter
+            # lying on its side, τὸ δὲ # τοῦ Η θέσει, and OSEO an Ι.
+            for n_seg, seg in enumerate(re.split(r"#\d*", text)):
+                if n_seg:
+                    self.b_by_line.setdefault(key, []).append(len(self.b))
+                    self.b.append(("#", "#", key))
+                    self.b_br.append(self.b_br[-1] if self.b_br else 0)
+                for w, n, br in words_marked(seg, state):
+                    self.b_by_line.setdefault(key, []).append(len(self.b))
+                    self.b.append((w, n, key))
+                    self.b_br.append(br)
         sm = difflib.SequenceMatcher(None, [x[1] for x in self.a],
                                      [x[1] for x in self.b], autojunk=False)
-        self.ops = sm.get_opcodes()
+        # THE SIGN IS THE OCT'S LETTER: one or two letters for as many `#'
+        # are the same, and no difference
+        self.ops = [("equal" if tag == "replace" and i2 - i1 == j2 - j1
+                     and all(self.b[j][1] == "#" for j in range(j1, j2))
+                     and all(len(self.a[i][1]) <= 2 for i in range(i1, i2))
+                     else tag, i1, i2, j1, j2)
+                    for tag, i1, i2, j1, j2 in sm.get_opcodes()]
         self.to_b = [None] * len(self.a)
         for tag, i1, i2, j1, j2 in self.ops:
             for k in range(i1, i2):
