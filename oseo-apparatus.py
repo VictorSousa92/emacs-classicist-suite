@@ -53,6 +53,21 @@ LINE_MS = re.compile(r"^(\d{4})([a-e])(\d{4})-$")
 BARE_MS = re.compile(r"^0{5}(\d{4})-$")
 # A PAGE AND COLUMN, or a Stephanus page and section, with no line
 COLUMN_MS = re.compile(r"^0*(\d+)([a-e])-$")
+# A CITATION BY BOOK AND CHAPTER, and by section where there is one:
+# Thucydides' `000000001-000000002-' is 1.2, and `000000001-000000002-
+# 000000003-' 1.2.3.  On the first line of what it names, and not a line:
+# its lines carry only OSEO's own milestone, `actrade-...-milestone-497'.
+CITED_MS = re.compile(r"^(?:\d{9}-){2,}$")
+# A LINE SO CITED, as the reader writes its milestone: `c0001.0001.0002.0001-'
+# for 1.1.2.1, the TLG's citation -- the line counted from the start of its
+# section, the line the section starts on being 1.
+LEVELS_MS = re.compile(r"^c((?:\d{4}\.)+\d{4})-$")
+OSEO_MS = re.compile(r"^actrade-\d+-milestone-\d+$")
+
+
+def is_line(value):
+    """Whether VALUE is a line's milestone, by page or by levels."""
+    return bool(value) and bool(LINE_MS.match(value) or LEVELS_MS.match(value))
 # THE GREEK LETTERS, and not the punctuation that Unicode files among them:
 # U+0387 the raised dot and U+037E the question mark.  Taken for letters,
 # `δημιουργοί·' was a word, and a correction suggested from it put Burnet's
@@ -260,10 +275,48 @@ class Page(html.parser.HTMLParser):
         # page is a list of them, `E = Parisinus gr. 1853, saec. x'.
         self.abbreviations = {}
         self.any_abbr = None        # [TITLE, TEXT] of the one being read
+        # LINES CITED BY LEVELS, Thucydides': the section the page is in,
+        # whether the next line is its first, and the lines waiting for
+        # their milestone -- given once the page is read, the depth being
+        # the most levels any milestone has.  See `resolve_levels'.
+        self.section = None
+        self.section_fresh = False
+        self.cited = []             # [{line, id, section, n}]
+        # THE OCT'S PAGE AND PAGE LINE OF EACH SUCH LINE, by milestone: what
+        # its apparatus numbers the notes by, `5 ᾖσαν'.
+        self.oct_page = None
+        self.page_line = {}         # milestone id -> (OCT PAGE, LINE)
+        self.line_id = None
+        # THE EDITORS IN THE PAGE'S METADATA, for a page without the heading
+        # that names them: OSEO's Thucydides V-VIII has none, and was taken
+        # for another edition than the TLG's, which is the same.
+        self.meta_editors = []
 
     def feed(self, data):
         super().feed(data)
         self.resolve_bare()
+        self.resolve_levels()
+        if not self.editors and self.meta_editors:
+            self.editors = "%s (%s)" % (" and ".join(self.meta_editors),
+                                        "eds" if len(self.meta_editors) > 1
+                                        else "ed.")
+
+    def resolve_levels(self):
+        """Give each line cited by levels its milestone.
+
+        THE DEPTH IS THE PAGE'S: Thucydides' chapter milestone has two
+        numbers and its section milestones three, and the chapter's first
+        section is 1 -- so a short milestone is filled out with 1s to the
+        most levels any milestone on the page has."""
+        if not self.cited:
+            return
+        depth = max(len(c["section"]) for c in self.cited)
+        for c in self.cited:
+            levels = list(c["section"]) + [1] * (depth - len(c["section"]))
+            v = "c%s.%04d-" % (".".join("%04d" % x for x in levels), c["n"])
+            self.lines[c["line"]][0] = v
+            self.milestones[c["id"]] = v
+        self.cited = []
 
     def resolve_bare(self):
         """Give each line that has only its number its page and column.
@@ -316,6 +369,11 @@ class Page(html.parser.HTMLParser):
         a = dict(attrs)
         cls = (a.get("class") or "").split()
         role = None
+        if tag == "meta" and (a.get("property") or "").endswith(
+                "schema.org/editor") and a.get("content"):
+            name = clean(a["content"]).strip()
+            if name and name not in self.meta_editors:
+                self.meta_editors.append(name)
         if tag == "span" and "lineMilestone" in cls and a.get("id"):
             v = a.get("sortable-milestone") or ""
             self.milestones[a["id"]] = v
@@ -333,6 +391,17 @@ class Page(html.parser.HTMLParser):
                 elif b["next"] is None and column and not b.get("column"):
                     b["column"] = (int(column.group(1)), column.group(2),
                                    None)
+            if CITED_MS.match(v):
+                self.section = tuple(int(x) for x in v.split("-") if x)
+                self.section_fresh = True
+            elif OSEO_MS.match(v) and self.section is not None:
+                n = 1 if self.section_fresh else self.cited[-1]["n"] + 1
+                self.section_fresh = False
+                self.cited.append({"line": len(self.lines), "id": a["id"],
+                                   "section": self.section, "n": n})
+                self.line = v
+                self.line_id = a["id"]
+                self.lines.append([v, ""])
             if full:
                 self.line = v
                 self.lines.append([v, ""])
@@ -382,8 +451,13 @@ class Page(html.parser.HTMLParser):
             role = "notep"
         elif tag == "span" and "textNode" in cls and self.role() is None:
             role = "text"
+        elif tag == "span" and "page-break" in cls:
+            role = "oct-page"
+        elif tag == "span" and "lineNumber" in cls and self.cited and \
+                ("intermediate" in cls or "primary" in cls):
+            role = "page-line"
         elif tag == "span" and ("speaker" in cls or "lineNumber" in cls
-                                or "legend" in cls or "page-break" in cls):
+                                or "legend" in cls):
             role = "skip"
         elif tag == "abbr" and self.pieces is not None:
             self.abbr = a.get("title")
@@ -439,6 +513,14 @@ class Page(html.parser.HTMLParser):
                 self.pieces.append((data, True))
             else:
                 self.pieces.append((data, False))
+        elif r == "oct-page":
+            m = re.search(r"\d+", data)
+            if m:
+                self.oct_page = int(m.group(0))
+        elif r == "page-line":
+            if data.strip().isdigit() and self.line_id:
+                self.page_line[self.line_id] = (self.oct_page,
+                                                int(data.strip()))
         elif r == "text" and self.line is not None:
             self.lines[-1][1] += data
         elif r is None and self.line is not None and self.stack and \
@@ -472,13 +554,13 @@ def rekey_notes(p):
     the note before it under the same milestone, as a continuation does."""
     first = None
     for value, _ in p.lines:
-        if LINE_MS.match(value):
+        if is_line(value):
             first = key_of(value)[0]
             break
     last = {}
     for n, (mid, pieces) in enumerate(p.notes):
         value = p.milestones.get(mid) or ""
-        if LINE_MS.match(value):
+        if is_line(value):
             continue
         ref = REF.match(clean("".join(t for t, _ in pieces)))
         if not ref and mid in last:
@@ -499,9 +581,37 @@ def rekey_notes(p):
         last[mid] = new_id
 
 
+def strip_page_lines(p):
+    """Take the OCT's page line off the notes of page P that begin with it.
+
+    THUCYDIDES' APPARATUS NUMBERS ITS NOTES BY THE PRINTED PAGE'S LINE,
+    `5 ᾖσαν F g', and each hangs on the line it numbers.  The number is not
+    the TLG's -- that line is 1.1.1.5, the next note's `8 δὴ μεγίστη' is on
+    1.1.2.2 -- so it is taken off where it is the note's own page line, as a
+    Stephanus reference is, and every reader of the note sees the note.  A
+    number naming another line is left, and counted.  Returns how many."""
+    other = 0
+    for n, (mid, pieces) in enumerate(p.notes):
+        at = p.page_line.get(mid)
+        if not at or not pieces or pieces[0][1]:
+            continue
+        m = re.match(r"^(\s*)(\d{1,3})(?=\s)", pieces[0][0])
+        if not m:
+            continue
+        if int(m.group(2)) == at[1]:
+            p.notes[n] = (mid, [(pieces[0][0][m.end():], False)]
+                          + list(pieces[1:]))
+        else:
+            other += 1
+    return other
+
+
 def key_of(value):
     m = LINE_MS.match(value)
-    return (int(m.group(1)), m.group(2), int(m.group(3)))
+    if m:
+        return (int(m.group(1)), m.group(2), int(m.group(3)))
+    m = LEVELS_MS.match(value)
+    return tuple(int(x) for x in m.group(1).split("."))
 
 
 def lemma(pieces):
@@ -646,6 +756,10 @@ def read_tlg(path):
             if not line or "\t" not in line:
                 continue
             cit, text = line.split("\t", 1)
+            # WHAT IS IN BRACES IS NOT THE TEXT: Diogenes prints a speaker
+            # so, Thucydides' `{ΜΗΛ.} Εἰκὸς μὲν...', and OSEO's page does not
+            # count speakers as words -- each speech would be a difference.
+            text = re.sub(r"\{[^}]*\}", " ", text)
             parts = [p for p in re.split(r"[.\s]+", cit) if p]
             toks = []
             for p in parts:
@@ -928,6 +1042,11 @@ class Aligned:
                 self.a_by_line.setdefault(key, []).append(len(self.a))
                 self.a.append((w, n, key))
                 self.a_br.append(br)
+        # THE OCT'S LINES IN ORDER, for a line's neighbours where they cannot
+        # be worked out from its key: across a Thucydides section, 1.2.1.4
+        # is followed by 1.2.2.1.
+        self.a_order = list(self.a_by_line)
+        self.a_pos = {k: i for i, k in enumerate(self.a_order)}
         self.b_by_line, self.b_order = {}, []
         state = [0, 0]
         for key, text in tlg_lines:
@@ -991,16 +1110,42 @@ class Aligned:
         text -- 311c3, whose `ὥστʼ … κοινόν' the OCT brackets out -- sets
         `self.partial'; the note can be filed by it, not read by it."""
         self.partial = False
-        page, sec, line = oct_key
+        if len(oct_key) == 3 and isinstance(oct_key[1], str):
+            page, sec, line = oct_key
 
-        def around(p_):
-            out = [(p_, sec, line)]
-            for d in range(1, search + 1):
-                out += [(p_, sec, line + d), (p_, sec, line - d)]
-            return out
+            def around(p_):
+                out = [(p_, sec, line)]
+                for d in range(1, search + 1):
+                    out += [(p_, sec, line + d), (p_, sec, line - d)]
+                return out
+
+            tiers = (around(page), around(page - 1) + around(page + 1))
+
+            def before(k):
+                return k[0] == page and k[2] < line
+        else:
+            # CITED BY LEVELS, Thucydides' 1.2.2.1: the lines either side in
+            # the text's order, a section's first line following the last
+            # of the section before.  No page either side: the lines are
+            # numbered by their sections and OSEO does not file them late.
+            at = self.a_pos.get(oct_key)
+
+            def around(_):
+                out = [oct_key]
+                if at is not None:
+                    for d in range(1, search + 1):
+                        out += [self.a_order[x] for x in (at + d, at - d)
+                                if 0 <= x < len(self.a_order)]
+                return out
+
+            page = None
+            tiers = (around(None), [])
+
+            def before(k):
+                return at is not None and self.a_pos.get(k, at) < at
 
         n = len(first_words)
-        for candidates in (around(page), around(page - 1) + around(page + 1)):
+        for candidates in tiers:
             for k in candidates:
                 idx = self.a_by_line.get(k, [])
                 seen = 0
@@ -1017,7 +1162,7 @@ class Aligned:
             # Jaeger's `14 ἀρχὴ λέγεται ἔτι Ab', a manuscript's reading, met
             # `ἀρχαὶ λέγονται' on line 13 and was filed there.
             for k in candidates:
-                if k[0] == page and k[2] < line:
+                if before(k):
                     continue
                 idx = self.a_by_line.get(k, [])
                 for pos in range(len(idx)):
@@ -2052,7 +2197,7 @@ def layers_of(p, aligned, edition):
     # THE FIRST LINE AFTER EVERY MILESTONE, in the page's order
     next_line, pending = {}, []
     for mid, value in p.milestones.items():
-        if LINE_MS.match(value):
+        if is_line(value):
             for x in pending:
                 next_line[x] = value
             pending = []
@@ -2065,9 +2210,9 @@ def layers_of(p, aligned, edition):
         # THE FIRST OF SEVERAL: the Eudemian Ethics writes some
         # `1214a0008- 1214a0008-', a value for each line the note is on.
         v = ((o["value"] or "").split() or [""])[0]
-        if not LINE_MS.match(v):
+        if not is_line(v):
             v = next_line.get(o["mid"]) or next_line.get(v) or ""
-        if not LINE_MS.match(v):
+        if not is_line(v):
             continue
         oct_key = key_of(v)
         text = "\n\n".join(re.sub(r"\s+", " ", clean(x)).strip()
@@ -2120,7 +2265,7 @@ def layers_of(p, aligned, edition):
 
 def span_of(oct_lines, aligned):
     """[FIRST, LAST] cite of OCT_LINES, on the TLG's lines if ALIGNED."""
-    keys = [k for k, _ in oct_lines if len(k) == 3]
+    keys = [k for k, _ in oct_lines if len(k) >= 3]
     if not keys:
         return None
     lo, hi = min(keys), max(keys)
@@ -2185,7 +2330,7 @@ def main(argv=None):
         # WHAT AN IMPORT OF A FOLDER NEEDS TO ORDER AND SHOW ITS PAGES,
         # without the TLG text: the first and last line, the edition, the
         # counts.  A page with no lines or no notes says so, and is left out.
-        keys = [k for k in (key_of(v) if LINE_MS.match(v) else None
+        keys = [k for k in (key_of(v) if is_line(v) else None
                             for v, _ in p.lines) if k]
         json.dump({"page": args.page,
                    "first": cite(keys[0]) if keys else None,
@@ -2208,6 +2353,7 @@ def main(argv=None):
                  % args.page)
 
     GREEK_SIGLA.update(k for k in p.sigla if re.match("[%s]" % GREEK, k))
+    page_lines_elsewhere = strip_page_lines(p)
     rekey_notes(p)
     # NOTES RUN TOGETHER SPLIT, before anything reads them: each entry is
     # placed, read and rewritten on its own, under the same milestone.
@@ -2265,6 +2411,15 @@ def main(argv=None):
             narrowed = [(k, t) for k, t in tlg
                         if not (len(k) == 3 and isinstance(k[0], int))
                         or lo <= k[0] <= hi]
+            if narrowed:
+                tlg = narrowed
+        # A BOOK OF A WORK CITED BY LEVELS, Thucydides', against that book of
+        # the TLG and not all eight: by the first level exactly, the books
+        # not running into each other as Stephanus pages do.
+        books = {k[0] for k, _ in oct_lines
+                 if len(k) > 3 and all(isinstance(x, int) for x in k)}
+        if books:
+            narrowed = [(k, t) for k, t in tlg if k and k[0] in books]
             if narrowed:
                 tlg = narrowed
         if not any(words(t) for _, t in tlg[:50]):
@@ -2342,7 +2497,7 @@ def main(argv=None):
             # reference where it is the note's own line.
             m = re.match(r"\s*(\d{1,3})\s+", text)
             line_ = key_of(p.milestones[mid])[-1] \
-                if LINE_MS.match(p.milestones.get(mid) or "") else None
+                if is_line(p.milestones.get(mid) or "") else None
             if m and line_ is not None and int(m.group(1)) == line_:
                 text = text[m.end():]
         texts.append(text)

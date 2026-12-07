@@ -13,7 +13,8 @@ reads it back:
 A REFERENCE at the start of a line, `980a.25', `624.a.5', `1.1.5', numbers
 it; a line with none is the line after the one before.  Lines before the
 first reference count back from it.  A TITLE IN BRACES, `{Β}' or the two
-lines of `{ΑΡΙΣΤΟΤΕΛΟΥΣ ... Α}', is not a line of the text.  A REFERENCE WITH
+lines of `{ΑΡΙΣΤΟΤΕΛΟΥΣ ... Α}', is not a line of the text; a speaker in
+braces, `{ΜΗΛ.}', is taken out of the line it begins.  A REFERENCE WITH
 A WORD BEFORE IT, `Meteorologica 338a.20', is the next work's: the dump of
 the Metaphysics runs on into the Meteorologica, and the reading stops there.
 """
@@ -42,14 +43,24 @@ def read(lines):
         cite, text = (m.group(1), m.group(2)) if m else (None, line.strip())
         if not text and not cite:
             continue
-        # TITLES IN BRACES, over one line or several
-        opens, closes = text.count("{"), text.count("}")
-        if depth or opens:
-            depth += opens - closes
-            if depth <= 0:
-                depth = 0
+        # WHAT IS IN BRACES IS NOT THE TEXT: a title, over one line or
+        # several, or a speaker -- Thucydides' Melian Dialogue begins each
+        # speech `{ΜΗΛ.} Εἰκὸς μὲν...'.  The braces and what they hold go,
+        # and a line with nothing else is not a line.  Skipping every line
+        # with a brace, as this did, lost the first line of each of the
+        # dialogue's 25 speeches.
+        outside = []
+        for ch in text:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth = max(depth - 1, 0)
+            elif depth == 0:
+                outside.append(ch)
+        text = re.sub(r"\s+", " ", "".join(outside)).strip()
+        if not text:
             continue
-        out.append([cite, text.rstrip()])
+        out.append([cite, text])
     return out
 
 

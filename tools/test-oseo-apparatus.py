@@ -1114,5 +1114,171 @@ class Whole(unittest.TestCase):
         self.assertIn(":against nil", store)   # notes Burnet agrees with
 
 
+def levels_page(rows, notes, heading=False):
+    """A page in the shape of OSEO's Thucydides.  ROWS are (CITED, PAGE
+    LINE, TEXT), CITED a citation milestone's levels on the line's start or
+    None; NOTES are (ROW, HTML).  Lines carry OSEO's own milestone and no
+    citation; the editors are only in the page's metadata unless HEADING."""
+    out = ['<html><head>'
+           '<meta property="http://schema.org/editor" '
+           'content="Henry Stuart Jones" />'
+           '<meta property="http://schema.org/editor" '
+           'content="J. E. Powell" /></head><body>']
+    if heading:
+        out.append('<div class="editors">H. S. Jones (ed.)</div>')
+    out.append('<div class="div1"><span id="page17" class="page-break">'
+               '<span id="pg-17">pg 17</span></span><ul class="lineGroup">')
+    for n, (cited, pl, text) in enumerate(rows):
+        out.append("<li>")
+        if cited:
+            out.append('<span sortable-milestone="%s" id="c-%d" '
+                       'class="lineMilestone"></span><span class="lineNumber '
+                       'clauseStart">%d</span>'
+                       % ("".join("%09d-" % x for x in cited), n, cited[-1]))
+        out.append('<span sortable-milestone="actrade-1-milestone-%d" '
+                   'id="actrade-1-milestone-%d" class="lineMilestone"></span>'
+                   '<span class="lineNumber intermediate">%d</span>'
+                   '<span class="textNode lang-ell">%s</span></li>'
+                   % (n, n, pl, text))
+    out.append("</ul></div>")
+    for row, html in notes:
+        out.append('<div class="paratextContainer paradiamond '
+                   'legend-actrade-1-milestone-%d"><span class="legend '
+                   'note-legend"><a class="ed-text diamond marker ">Critical '
+                   'Apparatus</a></span><div class="note"><div class="notep">'
+                   '%s</div></div></div>' % (row, html))
+    out.append("</body></html>")
+    return "".join(out)
+
+
+F = '<abbr title="Monacensis 430">F</abbr>'
+M = '<abbr title="Britannicus 11727">M</abbr>'
+
+THUC = [
+    ((1, 1), 1, "Θουκυδίδης Ἀθηναῖος ξυνέγραψε τὸν πόλεμον"),
+    (None, 2, "ἀκμάζοντές τε ᾖσαν ἐς αὐτὸν ἀμφότεροι"),
+    ((1, 1, 2), 3, "τὸ μὲν εὐθύς κίνησις γὰρ αὕτη"),
+    (None, 4, "μεγίστη δὴ τοῖς Ἕλλησιν ἐγένετο"),
+    ((1, 2), 5, "φαίνεται γὰρ ἡ νῦν Ἑλλὰς καλουμένη"),
+]
+THUC_TLG = [
+    ("1.1.1.1", "Θουκυδίδης Ἀθηναῖος ξυνέγραψε τὸν πόλεμον"),
+    ("1.1.1.2", "ἀκμάζοντές τε ᾖσαν ἐς αὐτὸν ἀμφότεροι"),
+    ("1.1.2.1", "τὸ μὲν εὐθύς κίνησις γὰρ αὕτη"),
+    ("1.1.2.2", "μεγίστη δὴ τοῖς Ἕλλησιν ἐγένετο"),
+    ("1.2.1.1", "φαίνεται γὰρ ἡ νῦν Ἑλλὰς καλουμένη"),
+    # ANOTHER BOOK with the same words, which a book's page is not read
+    # against
+    ("2.1.1.1", "μεγίστη δὴ τοῖς Ἕλλησιν ἐγένετο"),
+]
+
+
+class Levels(unittest.TestCase):
+    """A work cited by book, chapter, section and line: Thucydides."""
+
+    def read(self, rows, notes=(), heading=False):
+        p = oa.Page()
+        p.feed(levels_page(rows, list(notes), heading))
+        return p
+
+    def run_page(self, rows, tlg_rows, notes=()):
+        d = tempfile.mkdtemp()
+        html = os.path.join(d, "p.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(levels_page(rows, list(notes)))
+        tsv = os.path.join(d, "t.tsv")
+        with open(tsv, "w", encoding="utf-8") as f:
+            for k, text in tlg_rows:
+                f.write("%s\t%s\n" % (k, text))
+        out = os.path.join(d, "s.eld")
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main([html, "--corpus", "tlg", "--author", "0003", "--work",
+                     "001", "--tlg", tsv, "--tlg-editor", "Jones",
+                     "--out", out])
+        with open(out, encoding="utf-8") as f:
+            return f.read()
+
+    def test_lines_counted_by_section(self):
+        # THE SECTION'S FIRST LINE IS 1, the chapter's first section is 1,
+        # and the lines between are counted on
+        p = self.read(THUC)
+        self.assertEqual([oa.key_of(v) for v, _ in p.lines],
+                         [(1, 1, 1, 1), (1, 1, 1, 2), (1, 1, 2, 1),
+                          (1, 1, 2, 2), (1, 2, 1, 1)])
+        self.assertTrue(all(oa.is_line(v) for v, _ in p.lines))
+        # the OCT's page and page line kept, which the notes number by
+        self.assertEqual(p.page_line["actrade-1-milestone-3"], (17, 4))
+
+    def test_editors_from_the_metadata(self):
+        self.assertEqual(self.read(THUC).editors,
+                         "Henry Stuart Jones and J. E. Powell (eds)")
+        # THE HEADING WHERE THERE IS ONE
+        self.assertEqual(self.read(THUC, heading=True).editors,
+                         "H. S. Jones (ed.)")
+
+    def test_page_line_taken_off(self):
+        p = self.read(THUC, [(3, "4 δὴ μεγίστη %s" % F),
+                             (3, "δὴ] δὲ %s" % M),
+                             (1, "9 ἦσαν %s" % F)])
+        self.assertEqual(oa.strip_page_lines(p), 1)
+        text = [oa.clean("".join(t for t, _ in pieces)).strip()
+                for _, pieces in p.notes]
+        self.assertTrue(text[0].startswith("δὴ μεγίστη"))
+        # A CONTINUATION has no number to take off
+        self.assertTrue(text[1].startswith("δὴ]"))
+        # A NUMBER NAMING ANOTHER LINE is left, and counted
+        self.assertTrue(text[2].startswith("9 ἦσαν"))
+
+    def test_filed_on_the_tlg_line(self):
+        store = self.run_page(THUC, THUC_TLG,
+                              [(3, "4 δὴ μεγίστη %s" % F),
+                               (1, "2 ᾖσαν %s: ἦσαν cett." % F)])
+        self.assertIn(':cite "1.1.2.2"', store)
+        self.assertIn(':note "δὴ μεγίστη F"', store)
+        self.assertIn(':cite "1.1.1.2"', store)
+        # THE SAME EDITION, from the metadata's editors, and its label
+        self.assertIn(":same-edition t", store)
+        self.assertIn(':edition-label "Jones and Powell"', store)
+        self.assertIn(':span ("1.1.1.1" "1.2.1.1")', store)
+        # NOT READ AGAINST BOOK 2, which has line 4's words again
+        self.assertIn(":departures nil", store)
+
+    def test_lemma_on_the_next_section(self):
+        # A NOTE HUNG A LINE EARLY finds its lemma across the section's
+        # start: 1.1.1.2 is followed by 1.1.2.1
+        store = self.run_page(THUC, THUC_TLG, [(1, "κίνησις %s" % F)])
+        self.assertIn(':cite "1.1.2.1"', store)
+
+    def test_tlg_speaker_not_a_word(self):
+        d = tempfile.mkdtemp()
+        tsv = os.path.join(d, "t.tsv")
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("5.88.1.1\t{ΜΗΛ.} Εἰκὸς μὲν\n")
+        self.assertEqual(oa.words(oa.read_tlg(tsv)[0][1]),
+                         oa.words("Εἰκὸς μὲν"))
+
+
+class Dump(unittest.TestCase):
+    """tools/dump-to-tsv.py on a Diogenes dump."""
+
+    def test_speaker_kept_out_title_left_out(self):
+        import subprocess
+        d = tempfile.mkdtemp()
+        dump = os.path.join(d, "dump.txt")
+        with open(dump, "w", encoding="utf-8") as f:
+            f.write("Thucydides Hist. (c. 5 B.C.), Historiae (0003: 001)\n"
+                    "Book t, chapter 1, section 1, line 1\n\n"
+                    "5.t.1.1                         {ΙΣΤΟΡΙΩΝ Ε}\n"
+                    "5.88.1.1        {ΜΗΛ.} Εἰκὸς μὲν καὶ ξυγγνώμη\n"
+                    "              ἐπὶ πολλὰ καὶ λέγοντας\n")
+        out = subprocess.run(
+            [sys.executable, os.path.join(HERE, "dump-to-tsv.py"), dump],
+            capture_output=True, text=True, encoding="utf-8").stdout
+        self.assertEqual(out.splitlines(),
+                         ["5.88.1.1\tΕἰκὸς μὲν καὶ ξυγγνώμη",
+                          "5.88.1.2\tἐπὶ πολλὰ καὶ λέγοντας"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

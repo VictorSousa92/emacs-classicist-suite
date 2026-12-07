@@ -95,7 +95,14 @@
   (should (equal (classicist-apparatus--range-label '(269 "c" 4) '(270 "d" 4))
                  "269c4–270d4"))
   (should (equal (classicist-apparatus--range-label '(1094 "a" 8) nil)
-                 "1094a8")))
+                 "1094a8"))
+  ;; CITED BY LEVELS, Thucydides': the numbers kept apart
+  (should (equal (classicist-apparatus--range-label '(1 1 2 1) nil)
+                 "1.1.2.1"))
+  (should (equal (classicist-apparatus--range-label '(1 1 2 1) '(1 1 2 4))
+                 "1.1.2.1–4"))
+  (should (equal (classicist-apparatus--range-label '(1 1 2 4) '(1 1 3 2))
+                 "1.1.2.4–3.2")))
 
 ;;;; Lemma ranges
 

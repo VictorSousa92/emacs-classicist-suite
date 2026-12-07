@@ -1739,8 +1739,16 @@ another's -- and a book typed at the import as `I\\=' where the corpus counts
     (and (>= extra 0) (nthcdr extra cit))))
 
 (defun classicist-apparatus--label (tokens)
-  "TOKENS written as a citation: (269 \"c\" 8) is 269c8."
-  (mapconcat (lambda (x) (format "%s" x)) tokens ""))
+  "TOKENS written as a citation: (269 \"c\" 8) is 269c8.
+TWO NUMBERS TOGETHER ARE KEPT APART by a dot: Thucydides\\=' (1 1 2 1) is
+1.1.2.1, which run together would read as 1121."
+  (let ((out nil) (previous nil))
+    (dolist (x tokens)
+      (when (and (numberp x) (numberp previous))
+        (push "." out))
+      (push (format "%s" x) out)
+      (setq previous x))
+    (apply #'concat (nreverse out))))
 
 (defun classicist-apparatus--range-label (from to)
   "FROM, and TO after a dash written only from where it differs.
