@@ -36,6 +36,7 @@ by the OCT's own lines and no departures are found.
 NOTHING HERE IS SHIPPED.  The page is the reader's, saved from a subscription
 they hold; the store this writes stays on their machine.
 """
+from collections import Counter
 import argparse
 import datetime
 import difflib
@@ -47,6 +48,11 @@ import sys
 import unicodedata
 
 LINE_MS = re.compile(r"^(\d{4})([a-e])(\d{4})-$")
+# A LINE WITH ONLY ITS NUMBER, `000000034-': Ross's Metaphysics Δ begins so,
+# at 1012b34, the page and column coming only with `00001013a-' after.
+BARE_MS = re.compile(r"^0{5}(\d{4})-$")
+# A PAGE AND COLUMN, or a Stephanus page and section, with no line
+COLUMN_MS = re.compile(r"^0*(\d+)([a-e])-$")
 # THE GREEK LETTERS, and not the punctuation that Unicode files among them:
 # U+0387 the raised dot and U+037E the question mark.  Taken for letters,
 # `δημιουργοί·' was a word, and a correction suggested from it put Burnet's
@@ -195,6 +201,14 @@ def words_marked(text, state):
     return out
 
 
+# OSEO'S CLASSES FOR THE KINDS OF NOTE, and what this calls them.  The
+# apparatus is `paradiamond' and read apart; `Other external' has no class of
+# its own and is `other'.
+NOTE_KINDS = (("paradot", "commentary"),
+              ("secondaryscholarship", "scholarship"),
+              ("dictionarydefinition", "dictionary"))
+
+
 class Page(html.parser.HTMLParser):
     """The saved page, read for its lines, its notes and its sigla."""
 
@@ -212,6 +226,66 @@ class Page(html.parser.HTMLParser):
         self.pieces = None            # [(TEXT, IN-ABBR)] of the current note
         self.abbr = None              # title of the abbr being read
         self.meta = None
+        # THE OTHER KINDS OF NOTE, which are not read against anything: an
+        # editor's commentary (`paradot', Ross's Metaphysics), OUP's pointers
+        # to the literature (`secondaryscholarship'), a dictionary's entries
+        # (`dictionarydefinition', the OLD in Cicero).  Each as
+        # {kind, mid, value, paras, bold, href, entry}.
+        self.others = []
+        self.other = None
+        # LINES WITH ONLY THEIR NUMBER, waiting for the milestone after:
+        # [{line, id, n, next}]; see `resolve_bare'.
+        self.bare = []
+        self.unresolved = []
+        # EVERY ABBREVIATION ON THE PAGE, with its title: an edition's SIGLA
+        # page is a list of them, `E = Parisinus gr. 1853, saec. x'.
+        self.abbreviations = {}
+        self.any_abbr = None        # [TITLE, TEXT] of the one being read
+
+    def feed(self, data):
+        super().feed(data)
+        self.resolve_bare()
+
+    def resolve_bare(self):
+        """Give each line that has only its number its page and column.
+
+        SMALLER THAN THE LINE AFTER IT, it is in that line's column.  Before
+        a column's first line, or larger, it is in the column before: in
+        Bekker the column before `a' is the previous page's `b'.  Stephanus
+        has five sections and the one before `a' is not known: such a line
+        is left as it is and listed in `unresolved'."""
+        bekker = not any(LINE_MS.match(v) and v[4] in "cde"
+                         for v, _ in self.lines)
+        drop = []
+        for b in self.bare:
+            nxt = b["next"]
+            # A PAGE, NOT A LINE: Slings' Republic marks each Stephanus page
+            # `000000595-', followed by 595a.  Not a line; its text, if any,
+            # is the line before's.
+            if nxt is not None and nxt[0] == b["n"]:
+                drop.append(b["line"])
+                continue
+            if nxt is None:
+                self.unresolved.append(b["n"])
+                continue
+            page, col, line = nxt
+            if line is not None and b["n"] < line:
+                at = (page, col)
+            elif col != "a":
+                at = (page, chr(ord(col) - 1))
+            elif bekker:
+                at = (page - 1, "b")
+            else:
+                self.unresolved.append(b["n"])
+                continue
+            v = "%04d%s%04d-" % (at[0], at[1], b["n"])
+            self.lines[b["line"]][0] = v
+            self.milestones[b["id"]] = v
+        for i in sorted(drop, reverse=True):
+            if i > 0:
+                self.lines[i - 1][1] += self.lines[i][1]
+            del self.lines[i]
+        self.bare = []
 
     def role(self):
         for _, r in reversed(self.stack):
@@ -226,7 +300,23 @@ class Page(html.parser.HTMLParser):
         if tag == "span" and "lineMilestone" in cls and a.get("id"):
             v = a.get("sortable-milestone") or ""
             self.milestones[a["id"]] = v
-            if LINE_MS.match(v):
+            full = LINE_MS.match(v)
+            column = COLUMN_MS.match(v) if not full else None
+            if (full or column) and any(b["next"] is None for b in self.bare):
+                at = ((int(full.group(1)), full.group(2), int(full.group(3)))
+                      if full else (int(column.group(1)), column.group(2),
+                                    None))
+                for b in self.bare:
+                    if b["next"] is None:
+                        b["next"] = at
+            if full:
+                self.line = v
+                self.lines.append([v, ""])
+            elif BARE_MS.match(v) and not (self.lines
+                                           and self.lines[-1][0] == v):
+                self.bare.append({"line": len(self.lines), "id": a["id"],
+                                  "n": int(BARE_MS.match(v).group(1)),
+                                  "next": None})
                 self.line = v
                 self.lines.append([v, ""])
         if tag == "div" and "paratextContainer" in cls:
@@ -236,6 +326,33 @@ class Page(html.parser.HTMLParser):
                 role = "apparatus"
             else:
                 role = "other-note"
+                self.other = {
+                    "kind": next((k for c, k in NOTE_KINDS if c in cls),
+                                 "other"),
+                    "mid": next((c[len("legend-"):] for c in cls
+                                 if c.startswith("legend-")), None),
+                    "value": None, "paras": [], "bold": "", "href": None,
+                    "entry": None}
+        elif self.other is not None and tag == "span" \
+                and "note-legend" in cls:
+            self.other["value"] = a.get("sortable-milestone")
+            role = "skip"
+        elif self.other is not None and tag == "div" and "notep" in cls:
+            self.other["paras"].append("")
+            role = "other-p"
+        elif self.other is not None and tag == "span" and "locus" in cls:
+            role = "skip"
+        elif self.other is not None and tag == "b" \
+                and self.role() == "other-p":
+            role = "other-bold"
+        elif self.other is not None and tag == "a" \
+                and self.role() in ("other-p", "other-bold"):
+            if a.get("data-dictionaryid") and not self.other["entry"]:
+                self.other["entry"] = (a.get("data-dictionaryid"),
+                                       a.get("data-entryid"))
+            elif self.other["kind"] == "scholarship" and \
+                    not self.other["href"] and a.get("href"):
+                self.other["href"] = a.get("href")
         elif tag == "div" and "notep" in cls and self.role() == "apparatus":
             self.pieces = []
             role = "notep"
@@ -246,6 +363,8 @@ class Page(html.parser.HTMLParser):
             role = "skip"
         elif tag == "abbr" and self.pieces is not None:
             self.abbr = a.get("title")
+        elif tag == "abbr" and a.get("title"):
+            self.any_abbr = [a.get("title"), ""]
         elif "editors" in cls:
             role = "editors"
         elif "metadataLabel" in cls:
@@ -259,17 +378,36 @@ class Page(html.parser.HTMLParser):
     def handle_endtag(self, tag):
         if tag == "abbr":
             self.abbr = None
+            if self.any_abbr is not None:
+                k = clean(self.any_abbr[1]).strip()
+                if k:
+                    self.abbreviations.setdefault(
+                        k, re.sub(r"\s+", " ", self.any_abbr[0]).strip())
+                self.any_abbr = None
         while self.stack:
             t, r = self.stack.pop()
             if r == "notep" and self.pieces is not None:
                 self.notes.append((self.container, self.pieces))
                 self.pieces = None
+            if r == "other-bold" and self.other is not None \
+                    and self.other["bold"].strip():
+                self.other["bold-done"] = True
+            if r == "other-note" and self.other is not None:
+                self.others.append(self.other)
+                self.other = None
             if t == tag:
                 break
 
     def handle_data(self, data):
+        if self.any_abbr is not None:
+            self.any_abbr[1] += data
         r = self.role()
-        if self.pieces is not None and r in ("notep",):
+        if self.other is not None and r in ("other-p", "other-bold"):
+            if self.other["paras"]:
+                self.other["paras"][-1] += data
+            if r == "other-bold" and not self.other.get("bold-done"):
+                self.other["bold"] += data
+        elif self.pieces is not None and r in ("notep",):
             if self.abbr is not None:
                 siglum = clean(data).strip()
                 if siglum:
@@ -1816,6 +1954,134 @@ class Cons:
         self.car, self.cdr = car, cdr
 
 
+def surnames(editors):
+    """`Ross' of `W. D. Ross (ed.)', `Walzer and Mingay' of `R. R. Walzer
+    and J. M. Mingay (eds)': what a tab calls an editor."""
+    if not editors:
+        return None
+    t = re.sub(r"\s*\((?:ed|eds)\.?\)\s*$", "", editors.strip())
+    names = re.split(r"\s*(?:,|\band\b|&)\s*", t)
+    return " and ".join(n.split()[-1] for n in names if n.split())
+
+
+SEE = re.compile(r"\bsee\s+([^,]+?),\s*(.*)$", re.S)
+# HOW FAR A NOTE REACHES: `On 1013a14–16', `On 631b6–d1', Ross's `4–7.'
+REACH = re.compile(r"(?:^|\bOn\s+)(?:(\d{1,4})\s*([a-e])\s*)?(\d+)\s*[–-]"
+                   r"\s*(?:(\d{1,4})\s*)?(?:([a-e])\s*)?(\d+)")
+
+
+def reach(text, key):
+    """The last line a note on KEY says it covers, or None."""
+    m = REACH.search(text)
+    if not m or len(key) != 3:
+        return None
+    page = int(m.group(1)) if m.group(1) else key[0]
+    col = m.group(2) or key[1]
+    if (page, col, int(m.group(3))) != tuple(key) and m.group(1):
+        return None
+    end = (int(m.group(4)) if m.group(4) else page, m.group(5) or col,
+           int(m.group(6)))
+    return end if end > tuple(key) else None
+
+
+def layers_of(p, aligned, edition):
+    """The page's notes of other kinds, as layers: [{kind, author, edition,
+    entries}], one a kind.
+
+    FILED BY THE LINE THEY HANG FROM, which a scholarship note carries
+    (`1013a0014-') and a commentary note takes from its milestone; one
+    under a chapter's title goes to the first line after it.  On TLG lines
+    where there is a TLG text: where the OCT's first word of the line goes,
+    or where the note's bold lemma is found.  NOT READ AGAINST ANYTHING --
+    a commentary is kept as its author wrote it."""
+    # THE FIRST LINE AFTER EVERY MILESTONE, in the page's order
+    next_line, pending = {}, []
+    for mid, value in p.milestones.items():
+        if LINE_MS.match(value):
+            for x in pending:
+                next_line[x] = value
+            pending = []
+            next_line[mid] = value
+        else:
+            pending.append(mid)
+    lines_known = {k for k, _ in p.lines}
+    layers = {}
+    for o in p.others:
+        # THE FIRST OF SEVERAL: the Eudemian Ethics writes some
+        # `1214a0008- 1214a0008-', a value for each line the note is on.
+        v = ((o["value"] or "").split() or [""])[0]
+        if not LINE_MS.match(v):
+            v = next_line.get(o["mid"]) or next_line.get(v) or ""
+        if not LINE_MS.match(v):
+            continue
+        oct_key = key_of(v)
+        text = "\n\n".join(re.sub(r"\s+", " ", clean(x)).strip()
+                            for x in o["paras"] if clean(x).strip())
+        if not text:
+            continue
+        bold = re.sub(r"\s+", " ", clean(o["bold"])).strip()
+        key = oct_key
+        if aligned is not None:
+            greek = [norm(w) for w in re.findall(r"[%s]+" % GREEK, bold)]
+            at, _, _ = aligned.place(oct_key, greek)
+            key = at or oct_key
+        e = {"cite": cite(key), "page": str(key[0]),
+             "section": key[1] if len(key) == 3 else None,
+             "line": key[-1], "text": text}
+        if key != oct_key:
+            e["oct-cite"] = cite(oct_key)
+        else:
+            to = reach(bold if bold else text, oct_key)
+            if to:
+                e["to"] = cite(to)
+        if bold:
+            e["lemma"] = bold
+        author = edition.get("author")
+        if o["kind"] == "scholarship":
+            m = SEE.search(text)
+            if m:
+                e["author"] = m.group(1).strip()
+            if o["href"]:
+                e["href"] = o["href"]
+            author = "OSEO"
+        elif o["kind"] == "dictionary":
+            if o["entry"]:
+                e["entry"] = o["entry"][1]
+                author = o["entry"][0]
+            else:
+                author = "dictionary"
+        lay = layers.setdefault((o["kind"], author), {
+            "kind": o["kind"], "author": author,
+            "edition": edition.get("label"), "entries": []})
+        lay["entries"].append(e)
+    order = {"commentary": 0, "scholarship": 1, "dictionary": 2}
+    out = sorted(layers.values(),
+                 key=lambda l: (order.get(l["kind"], 3), l["author"] or ""))
+    for l in out:
+        l["entries"].sort(key=lambda e: (int(e["page"]), e["section"] or "",
+                                         e["line"]))
+    return out
+
+
+def span_of(oct_lines, aligned):
+    """[FIRST, LAST] cite of OCT_LINES, on the TLG's lines if ALIGNED."""
+    keys = [k for k, _ in oct_lines if len(k) == 3]
+    if not keys:
+        return None
+    lo, hi = min(keys), max(keys)
+    if aligned is not None:
+        a, _, _ = aligned.place(lo, [])
+        b, _, _ = aligned.place(hi, [])
+        # THE LAST LINE'S LAST WORD, not its first: the TLG may put the
+        # page's last words on a line after the one its first word is on.
+        idx = aligned.a_by_line.get(hi)
+        if idx and aligned.to_b[idx[-1]] is not None \
+                and aligned.to_b[idx[-1]] < len(aligned.b):
+            b = aligned.b[aligned.to_b[idx[-1]]][2]
+        lo, hi = a or lo, b or hi
+    return [cite(lo), cite(hi)]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("page")
@@ -1842,12 +2108,24 @@ def main(argv=None):
     ap.add_argument("--describe", action="store_true",
                     help="say what the page is, as JSON -- its first and last "
                     "lines, edition and counts -- and stop")
+    ap.add_argument("--sigla-page", action="append", default=[],
+                    help="an edition's saved SIGLA page: its sigla are the "
+                    "store's, before those read from the notes")
     ap.add_argument("--out")
     args = ap.parse_args(argv)
 
     p = Page()
     with open(args.page, encoding="utf-8", errors="replace") as f:
         p.feed(f.read())
+    # THE EDITION'S OWN LIST OF SIGLA, where there is a SIGLA page: its
+    # descriptions are the store's.  The notes' abbreviations add what it
+    # does not list.
+    for sp in args.sigla_page:
+        q = Page()
+        with open(sp, encoding="utf-8", errors="replace") as f:
+            q.feed(f.read())
+        for k, v in q.abbreviations.items():
+            p.sigla[k] = v
     if args.describe:
         # WHAT AN IMPORT OF A FOLDER NEEDS TO ORDER AND SHOW ITS PAGES,
         # without the TLG text: the first and last line, the edition, the
@@ -1860,13 +2138,18 @@ def main(argv=None):
                    "first-key": list(keys[0]) if keys else None,
                    "editors": p.editors or None,
                    "published": p.published or None,
-                   "lines": len(p.lines), "notes": len(p.notes)},
+                   "lines": len(p.lines), "notes": len(p.notes),
+                   # A SIGLA PAGE: no lines, no notes, a list of witnesses
+                   "sigla": (len(p.abbreviations)
+                             if not p.lines and not p.notes else None),
+                   "kinds": {k: n for k, n in Counter(
+                       o["kind"] for o in p.others).items()} or None},
                   sys.stdout, ensure_ascii=False)
         return 0
     if not args.out:
         sys.exit("--out is wanted, the store to write")
-    if not p.notes:
-        sys.exit("no critical apparatus in %s -- is it a saved OSEO page?"
+    if not p.notes and not (p.others and p.lines):
+        sys.exit("no notes in %s -- is it a saved OSEO page?"
                  % args.page)
 
     GREEK_SIGLA.update(k for k in p.sigla if re.match("[%s]" % GREEK, k))
@@ -2304,11 +2587,22 @@ def main(argv=None):
         # store has on these pages and keeps the rest.
         "pages": [min(stephanus_pages), max(stephanus_pages)]
                  if stephanus_pages else None,
+        # THE FIRST AND LAST LINE, which is what the import replaces between:
+        # Metaphysics Δ begins at 1012b34, on Γ's last page, and the
+        # Eudemian Ethics' chapters share their Bekker pages.  On the lines
+        # the notes are filed on, the TLG's where there is one.
+        "span": span_of(oct_lines, aligned),
         "departures": departures or None,
         # WHAT WAS LEFT OUT, and why: `repeated' for a set of notes under a
         # repeated reference sharing no word with the line, `reader' for a
         # note the reader said was not this work's.
         "left-out": left_out_record or None,
+        # THE OTHER KINDS OF NOTE, a layer a kind and author: a tab each
+        "layers": layers_of(p, aligned, {
+            "author": surnames(p.editors),
+            "label": " ".join(x for x in (args.short or surnames(p.editors),
+                                          (p.published or "").split(";")[0]
+                                          .strip()) if x)}) or None,
         # LINES THE PAGE NUMBERED TWICE, and the number each was given
         "renumbered": [{"printed": cite(a), "as": cite(b)}
                        for a, b in renumbered] or None,
@@ -2319,6 +2613,10 @@ def main(argv=None):
         f.write("\n")
 
     summary = "%d notes from %d OCT lines" % (len(entries), len(oct_lines))
+    if store.get("layers"):
+        summary += "; besides the apparatus %s" % ", ".join(
+            "%d %s (%s)" % (len(l["entries"]), l["kind"], l["author"])
+            for l in store["layers"])
     if aligned and same:
         open_ = [d for d in departures if not d["covered"]]
         summary += ("; the same edition as the TLG's (%s), its notes shown as "

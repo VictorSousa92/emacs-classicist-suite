@@ -431,6 +431,78 @@ replaces only its own pages."
                  (list :grammar 'burnet :books nil) book2)
                 book2))))
 
+(ert-deftest classicist-apparatus-test-merge-by-lines ()
+  "Two chapters on one Bekker page keep each other\\='s notes; the other
+kinds of note are merged layer by layer."
+  (let* ((entry (lambda (cite) (list :cite cite :note cite)))
+         (layer (lambda (&rest cites)
+                  (list :kind "commentary" :author "Ross"
+                        :entries (mapcar (lambda (c) (list :cite c :text c))
+                                         cites))))
+         (ch3 (list :grammar 'oseo :pages '(1220 1221)
+                    :span '("1220b.10" "1221a.26")
+                    :books (list (list :book nil
+                                       :entries (list (funcall entry "1220b.11")
+                                                      (funcall entry "1221a.20"))))
+                    :layers (list (funcall layer "1221a.21"))))
+         (ch4 (list :grammar 'oseo :pages '(1221 1221)
+                    :span '("1221a.27" "1221b.40")
+                    :books (list (list :book nil
+                                       :entries (list (funcall entry "1221a.29"))))
+                    :layers (list (funcall layer "1221a.30")
+                                  (list :kind "scholarship" :author "OSEO"
+                                        :entries (list (list :cite "1221b.2"
+                                                             :text "x"))))))
+         (both (classicist-apparatus--merge-pages ch3 ch4))
+         (cites (lambda (xs) (mapcar (lambda (x) (plist-get x :cite)) xs))))
+    (should (equal (funcall cites (plist-get (car (plist-get both :books))
+                                             :entries))
+                   '("1220b.11" "1221a.20" "1221a.29")))
+    (should (equal (funcall cites (plist-get (car (plist-get both :layers))
+                                             :entries))
+                   '("1221a.21" "1221a.30")))
+    (should (equal (mapcar (lambda (l) (plist-get l :kind))
+                           (plist-get both :layers))
+                   '("commentary" "scholarship")))
+    (should (equal (plist-get both :span) '("1220b.10" "1221b.40")))
+    ;; CHAPTER 4 AGAIN, with no scholarship now: its own lines replaced,
+    ;; chapter 3's kept, the empty layer dropped
+    (let ((again (classicist-apparatus--merge-pages
+                  both (list :grammar 'oseo :span '("1221a.27" "1221b.40")
+                             :books (list (list :book nil :entries nil))))))
+      (should (equal (funcall cites (plist-get (car (plist-get again :books))
+                                               :entries))
+                     '("1220b.11" "1221a.20")))
+      (should (equal (mapcar (lambda (l) (plist-get l :kind))
+                             (plist-get again :layers))
+                     '("commentary"))))))
+
+(ert-deftest classicist-apparatus-test-tabs ()
+  "The tabs a store has, what each is called, and the items each shows."
+  (let ((store (list :grammar 'oseo
+                     :books (list (list :book nil
+                                        :entries (list (list :cite "1013a.1"
+                                                             :note "τι Γ"))))
+                     :layers (list (list :kind "commentary" :author "Ross"
+                                         :entries (list (list :cite "1013a.4"
+                                                              :to "1013a.7"
+                                                              :text "4–7.")))
+                                   (list :kind "scholarship" :author "OSEO"
+                                         :entries nil)))))
+    (should (equal (classicist-apparatus--tabs store)
+                   '(nil ("commentary" . "Ross") ("scholarship" . "OSEO"))))
+    (should (equal (mapcar (lambda (tab)
+                             (classicist-apparatus--tab-label store tab))
+                           (classicist-apparatus--tabs store))
+                   '("Apparatus" "Commentary · Ross" "Scholarship")))
+    (let ((items (classicist-apparatus--items store '("commentary" . "Ross"))))
+      (should (= (length items) 1))
+      (should (eq (plist-get (car items) :kind) 'layer))
+      (should (plist-get (car items) :to))
+      (should (equal (car (classicist-apparatus--text-of (car items))) "4–7.")))
+    (should (eq (plist-get (car (classicist-apparatus--items store)) :kind)
+                'note))))
+
 ;;;; A folder of pages
 
 (ert-deftest classicist-apparatus-test-pages-in-order ()

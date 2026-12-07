@@ -360,6 +360,11 @@ come out as `Bywater and Nicomachea\\=' to print on every screen."
 (defvar-local classicist-apparatus--items-cache nil
   "In a bar: `classicist-apparatus--items\\=' of the store, made once.")
 
+(defvar-local classicist-apparatus--tab nil
+  "In a bar: which of the store\\='s kinds of note it shows.
+Nil for the apparatus; otherwise (KIND . AUTHOR) of one of its `:layers\\=' --
+an editor\\='s commentary, the scholarship OSEO points to, a dictionary.")
+
 (defvar-local classicist-apparatus--marks nil
   "In a browser: the overlays marking lines that have entries.")
 
@@ -940,7 +945,8 @@ browser\\='s header, and for the apparatus\\=' short name."
          corpus author work
          (lambda (header lines)
            (classicist-apparatus--import-oseo-run
-            pages corpus author work script header lines old)))))))
+            (car pages) corpus author work script header lines old
+            (cdr pages))))))))
 
 (defun classicist-apparatus--describe-page (script page corpus author work)
   "What SCRIPT says PAGE is, as a plist: `:first\\=', `:last\\=',
@@ -971,31 +977,37 @@ browser\\='s header, and for the apparatus\\=' short name."
                nil)))))
 
 (defun classicist-apparatus--pages-of (script target corpus author work)
-  "The OSEO pages TARGET names: itself, or every saved page in a folder.
+  "The OSEO pages TARGET names, as (PAGES . SIGLA-PAGES).
 
-A FOLDER\\='S PAGES IN THE WORK\\='S ORDER, by their first line -- OSEO
-names the Laws\\=' pages by book numerals, `A\\=', `Β\\=', `1Β\\=', which
-sort as nothing.  Pages with no lines or no notes are left out and named.
-The reader is shown the set -- how many, from where to where, whose -- and
-confirms; mixed editions are pointed out."
+ITSELF, or every saved page in a folder and the folders in it: the
+Eudemian Ethics comes as a folder a book and a page a chapter.  The pages
+go in the work\\='s order by their first line -- OSEO names the Laws\\='
+pages `A\\=', `Β\\=', `1Β\\=', which sort as nothing.  A SIGLA page, which
+has a list of witnesses and no lines, is the edition\\='s sigla and is given
+to every run.  Pages with neither are left out and named.  The reader is
+shown the set -- how many, from where to where, whose -- and confirms;
+mixed editions are pointed out."
   (if (not (file-directory-p target))
-      (list target)
-    (let* ((files (directory-files target t "\\.html?\\'"))
+      (list (list target))
+    (let* ((files (directory-files-recursively target "\\.html?\\'"))
            (described (delq nil (mapcar
                                  (lambda (f)
                                    (classicist-apparatus--describe-page
                                     script f corpus author work))
                                  files)))
            (good (seq-filter (lambda (d) (and (plist-get d :first)
-                                              (> (or (plist-get d :notes) 0)
-                                                 0)))
+                                              (or (> (or (plist-get d :notes)
+                                                         0)
+                                                     0)
+                                                  (plist-get d :kinds))))
                              described))
+           (sigla (seq-filter (lambda (d) (plist-get d :sigla)) described))
            (bad (seq-remove (lambda (f)
                               (seq-find (lambda (d)
                                           (equal (expand-file-name
                                                   (plist-get d :page))
                                                  (expand-file-name f)))
-                                        good))
+                                        (append good sigla)))
                             files))
            (sorted (sort good #'classicist-apparatus--key<))
            (editions (delete-dups
@@ -1007,7 +1019,7 @@ confirms; mixed editions are pointed out."
       (unless sorted
         (user-error "No saved OSEO page with notes in %s" target))
       (unless (y-or-n-p
-               (format "%d pages, %s to %s, %s%s%s: import them all? "
+               (format "%d pages, %s to %s, %s%s%s%s: import them all? "
                        (length sorted)
                        (plist-get (car sorted) :first)
                        (plist-get (car (last sorted)) :last)
@@ -1016,13 +1028,21 @@ confirms; mixed editions are pointed out."
                            (format " -- AND %d OTHER EDITIONS"
                                    (1- (length editions)))
                          "")
+                       (if sigla
+                           (format ", sigla from %s"
+                                   (mapconcat (lambda (d)
+                                                (file-name-nondirectory
+                                                 (plist-get d :page)))
+                                              sigla ", "))
+                         "")
                        (if bad
                            (format " (left out: %s)"
                                    (mapconcat #'file-name-nondirectory bad
                                               ", "))
                          "")))
         (user-error "Nothing imported"))
-      (mapcar (lambda (d) (plist-get d :page)) sorted))))
+      (cons (mapcar (lambda (d) (plist-get d :page)) sorted)
+            (mapcar (lambda (d) (plist-get d :page)) sigla)))))
 
 (declare-function diogenes--perseus-path "classicist" ())
 
@@ -1178,42 +1198,86 @@ a Stephanus reference."
   "NEW, a store made from one OSEO page, filed into OLD, the work\\='s store.
 
 ONE PAGE OF SEVERAL: OSEO gives the Laws a page a book, and a store made
-from Book 2 alone would put away Book 1.  NEW\\='s `:pages\\=' are the
-Stephanus pages its page covers: what OLD has on them -- notes, departures,
-notes left out -- is replaced by NEW\\='s, and the rest kept, in order.
+from Book 2 alone would put away Book 1.  What OLD has between NEW\\='s
+first and last line, its `:span\\=' -- notes, departures, notes left out,
+the other kinds of note -- is replaced by NEW\\='s, and the rest kept, in
+order.
+
+BETWEEN LINES, NOT PAGES: Metaphysics Δ begins at 1012b34, on the page Γ
+ends on, and the Eudemian Ethics\\=' chapters share their Bekker pages.  A
+store from before `:span\\=' says only its `:pages\\=', and is merged by them.
+
+THE OTHER KINDS, layer by layer: a layer is matched by its kind and
+author; one left with nothing is dropped.
 
 NEW WHOLE where there is nothing to merge into: no OLD, an OLD that is not
-an OSEO import, or a NEW that does not say its pages."
-  (let ((pages (plist-get new :pages)))
-    (if (not (and old pages (eq (plist-get old :grammar) 'oseo)))
+an OSEO import, or a NEW that says neither its span nor its pages."
+  (let ((span (plist-get new :span))
+        (pages (plist-get new :pages)))
+    (if (not (and old (or span pages) (eq (plist-get old :grammar) 'oseo)))
         new
-      (let* ((lo (car pages)) (hi (cadr pages))
+      (let* ((lo (if span (list :cite (car span))
+                   (list :cite (format "%d" (car pages)))))
+             (hi (if span (list :cite (cadr span))
+                   (list :cite (format "%de.99" (cadr pages)))))
              (outside (lambda (item)
-                        (let ((k (classicist-apparatus--cite-key
-                                  (plist-get item :cite))))
-                          (or (null k) (< (car k) lo) (> (car k) hi)))))
+                        (or (null (classicist-apparatus--cite-key
+                                   (plist-get item :cite)))
+                            (classicist-apparatus--cite< item lo)
+                            (classicist-apparatus--cite< hi item))))
              (entries-of (lambda (store)
                            (apply #'append
                                   (mapcar (lambda (b) (plist-get b :entries))
                                           (plist-get store :books)))))
-             (kept (lambda (key)
-                     (sort (append (seq-filter outside (plist-get old key))
-                                   (copy-sequence (plist-get new key)))
+             (kept (lambda (olds news)
+                     (sort (append (seq-filter outside olds)
+                                   (copy-sequence news))
                            #'classicist-apparatus--cite<)))
+             (same-layer (lambda (a b)
+                           (and (equal (plist-get a :kind) (plist-get b :kind))
+                                (equal (plist-get a :author)
+                                       (plist-get b :author)))))
              (old-pages (plist-get old :pages))
+             (old-span (plist-get old :span))
              (merged (copy-sequence new)))
         (setq merged
               (plist-put merged :books
                          (list (list :book nil
                                      :entries
-                                     (sort (append
-                                            (seq-filter outside
-                                                        (funcall entries-of old))
-                                            (copy-sequence
-                                             (funcall entries-of new)))
-                                           #'classicist-apparatus--cite<)))))
-        (setq merged (plist-put merged :departures (funcall kept :departures)))
-        (setq merged (plist-put merged :left-out (funcall kept :left-out)))
+                                     (funcall kept (funcall entries-of old)
+                                              (funcall entries-of new))))))
+        (dolist (key '(:departures :left-out))
+          (setq merged (plist-put merged key
+                                  (funcall kept (plist-get old key)
+                                           (plist-get new key)))))
+        ;; THE OTHER KINDS: the new page's layers, each with what the old
+        ;; layer of its kind and author had outside the span; then the old
+        ;; layers the page has none of, with what they had outside it.
+        (let* ((new-layers (plist-get new :layers))
+               (layers
+                (append
+                 (mapcar (lambda (l)
+                           (let ((o (seq-find (lambda (x)
+                                                (funcall same-layer x l))
+                                              (plist-get old :layers))))
+                             (plist-put (copy-sequence l) :entries
+                                        (funcall kept
+                                                 (plist-get o :entries)
+                                                 (plist-get l :entries)))))
+                         new-layers)
+                 (delq nil
+                       (mapcar (lambda (o)
+                                 (unless (seq-find (lambda (l)
+                                                     (funcall same-layer o l))
+                                                   new-layers)
+                                   (let ((rest (seq-filter
+                                                outside
+                                                (plist-get o :entries))))
+                                     (and rest
+                                          (plist-put (copy-sequence o)
+                                                     :entries rest)))))
+                               (plist-get old :layers))))))
+          (setq merged (plist-put merged :layers layers)))
         ;; THE SIGLA OF EVERY PAGE, the new page's meaning first
         (setq merged
               (plist-put merged :sigla
@@ -1222,11 +1286,21 @@ an OSEO import, or a NEW that does not say its pages."
                                                (assoc (car c)
                                                       (plist-get new :sigla)))
                                              (plist-get old :sigla)))))
-        ;; THE PAGES THE STORE NOW COVERS, from first to last
-        (when old-pages
+        ;; WHAT THE STORE NOW COVERS, from first to last
+        (when (and old-pages pages)
           (setq merged (plist-put merged :pages
-                                  (list (min lo (car old-pages))
-                                        (max hi (cadr old-pages))))))
+                                  (list (min (car pages) (car old-pages))
+                                        (max (cadr pages)
+                                             (cadr old-pages))))))
+        (when (and old-span span)
+          (setq merged
+                (plist-put merged :span
+                           (list (if (classicist-apparatus--cite<
+                                      (list :cite (car old-span)) lo)
+                                     (car old-span) (car span))
+                                 (if (classicist-apparatus--cite<
+                                      hi (list :cite (cadr old-span)))
+                                     (cadr old-span) (cadr span))))))
         merged))))
 
 ;; THE QUESTIONS ASKED, KEPT: the reader's answers, beside what was there.
@@ -1244,8 +1318,10 @@ an OSEO import, or a NEW that does not say its pages."
                           answers))))))))
 
 (defun classicist-apparatus--import-oseo-run (pages corpus author work script
-                                                    header lines old)
+                                                    header lines old
+                                                    &optional sigla)
   "Write LINES for SCRIPT, run it on each of PAGES, and file what it writes.
+SIGLA are the edition\\='s SIGLA pages, given to every run.
 
 ONE PAGE OR MANY, a work's OSEO pages: the text was fetched once, the
 editor and short name are asked once, and the questions about typos and
@@ -1277,7 +1353,10 @@ others go on."
                            "--corpus" corpus "--author" author
                            "--work" work "--tlg" tsv
                            "--corrections" corrections)
-                     (and forms (list "--forms" forms)))))
+                     (and forms (list "--forms" forms))
+                     (mapcan (lambda (f)
+                               (list "--sigla-page" (expand-file-name f)))
+                             sigla))))
          (run (lambda (args)
                 (with-current-buffer out (erase-buffer))
                 (let ((coding-system-for-read 'utf-8))
@@ -1717,8 +1796,31 @@ or column, a line."
                   (or section (nth 1 from))
                   line)))))))
 
-(defun classicist-apparatus--items (store)
+(defun classicist-apparatus--layer (store tab)
+  "STORE\\='s layer TAB names, (KIND . AUTHOR), or nil."
+  (and tab
+       (seq-find (lambda (l) (and (equal (plist-get l :kind) (car tab))
+                                  (equal (plist-get l :author) (cdr tab))))
+                 (plist-get store :layers))))
+
+(defun classicist-apparatus--tabs (store)
+  "The tabs STORE has: nil, the apparatus, and (KIND . AUTHOR) a layer."
+  (cons nil (mapcar (lambda (l) (cons (plist-get l :kind) (plist-get l :author)))
+                    (plist-get store :layers))))
+
+(defun classicist-apparatus--tab-label (store tab)
+  "What the header calls TAB of STORE."
+  (pcase (car tab)
+    ('nil "Apparatus")
+    ("commentary" (format "Commentary · %s" (cdr tab)))
+    ("scholarship" "Scholarship")
+    ("dictionary" (format "Dictionary · %s" (cdr tab)))
+    (_ (capitalize (format "%s" (car tab))))))
+
+(defun classicist-apparatus--items (store &optional tab)
   "STORE\\='s entries, each as a plist ready to be matched.
+TAB, see `classicist-apparatus--tab\\=', says which: the apparatus when nil,
+or one of the other kinds of note, each a `layer\\=' item.
 `:entry\\=' the entry, `:book\\=' its book, `:from\\=' and `:to\\=' its extent
 as tokens -- `:to\\=' nil for one line, and never before `:from\\='.  `:kind\\='
 is `note\\=', or `departure\\=' for a place where the TLG\\='s text and the
@@ -1728,6 +1830,28 @@ A STORE FROM A SAVED PAGE (`oseo\\=') HAS ITS EXTENTS WORKED OUT, against
 the TLG\\='s own lines; the lemma ranges a paste leaves in its notes are read
 only for a paste, where they are in the apparatus\\=' lineation and the only
 evidence there is."
+  (if tab
+      (classicist-apparatus--layer-items
+       (classicist-apparatus--layer store tab))
+    (classicist-apparatus--apparatus-items store)))
+
+(defun classicist-apparatus--layer-items (layer)
+  "LAYER\\='s notes as items: a commentary\\='s, the scholarship\\='s.
+Kept as their author wrote them, and in the store\\='s order."
+  (mapcar (lambda (entry)
+            (let ((from (classicist-apparatus--tokens (plist-get entry :cite)))
+                  (to (classicist-apparatus--tokens (plist-get entry :to))))
+              (list :entry entry
+                    :kind 'layer
+                    :from from
+                    :to (and to from
+                             (= (length to) (length from))
+                             (< (classicist-apparatus--compare from to) 0)
+                             to))))
+          (plist-get layer :entries)))
+
+(defun classicist-apparatus--apparatus-items (store)
+  "STORE\\='s apparatus and departures as items; see `classicist-apparatus--items\\='."
   (let ((out nil)
         (paste (not (eq (plist-get store :grammar) 'oseo))))
     (dolist (book (plist-get store :books))
@@ -1871,6 +1995,9 @@ The browser\\='s own citation face, so the two columns read as one."
   (let ((m (make-sparse-keymap)))
     (keymap-set m "RET" #'classicist-apparatus-goto)
     (keymap-set m "s" #'classicist-apparatus-toggle-against)
+    (keymap-set m "TAB" #'classicist-apparatus-next-tab)
+    (keymap-set m "<backtab>" #'classicist-apparatus-previous-tab)
+    (keymap-set m "o" #'classicist-apparatus-open-link)
     (keymap-set m "E" #'classicist-apparatus-errata)
     (keymap-set m "n" #'next-line)
     (keymap-set m "p" #'previous-line)
@@ -1881,7 +2008,10 @@ The browser\\='s own citation face, so the two columns read as one."
   "The apparatus of the lines on the screen in a browser.
 \\<classicist-apparatus-mode-map>\
 \\[classicist-apparatus-goto] goes to an entry\\='s line in the text, `g\\='
-rereads the store, `q\\=' puts the bar away."
+rereads the store, `q\\=' puts the bar away.  \\[classicist-apparatus-next-tab] and \\[classicist-apparatus-previous-tab] go round the kinds
+of note the store has -- the apparatus, an editor\\='s commentary, the
+scholarship OSEO points to -- and \\[classicist-apparatus-open-link] opens a scholarship note where it
+points."
   (setq-local truncate-lines nil)
   (setq-local word-wrap t)
   (setq-local revert-buffer-function #'classicist-apparatus--revert))
@@ -2139,6 +2269,30 @@ are the help echo.  And which way it is being read: against the TLG\\='s
 editor, or as printed."
   (let ((store classicist-apparatus--store))
     (concat
+     ;; THE TABS, where there are other kinds of note than the apparatus:
+     ;; the one shown in bold, the others named, TAB going round them.
+     (when (plist-get store :layers)
+       (concat
+        " "
+        (mapconcat (lambda (tab)
+                     (let ((label (string-replace
+                                   "%" "%%"
+                                   (classicist-apparatus--tab-label store tab))))
+                       (if (equal tab classicist-apparatus--tab)
+                           (propertize (concat "[" label "]") 'face 'bold)
+                         (propertize label 'face 'shadow))))
+                   (classicist-apparatus--tabs store) " ")
+        " ·"))
+     (if classicist-apparatus--tab
+         (concat
+          (when visible
+            (concat " "
+                    (classicist-apparatus--citation-string (car visible))
+                    (when (cdr visible)
+                      (concat "–" (classicist-apparatus--citation-string
+                                   (car (last visible)))))))
+          (format " · %d" shown))
+     (concat
      " "
      ;; PERCENT SIGNS DOUBLED, a header line being a mode-line construct.
      (propertize (string-replace
@@ -2161,11 +2315,13 @@ editor, or as printed."
                (when (cdr visible)
                  (concat "–" (classicist-apparatus--citation-string
                               (car (last visible)))))))
-     (format " · %d" shown))))
+     (format " · %d" shown))))))
 
 (defun classicist-apparatus--text-of (item)
   "What the bar prints for ITEM, and its face, as (TEXT . FACE)."
   (let ((entry (plist-get item :entry)))
+    (if (eq (plist-get item :kind) 'layer)
+        (cons (or (plist-get entry :text) "") nil)
     (if (eq (plist-get item :kind) 'departure)
         (cons (or (plist-get entry :against) "") 'classicist-apparatus-departure)
       (cons (or (and (classicist-apparatus--against-p)
@@ -2173,7 +2329,7 @@ editor, or as printed."
                 (plist-get entry :note)
                 "")
             (and (eq (plist-get entry :lemma-found) 'missing)
-                 'classicist-apparatus-unplaced)))))
+                 'classicist-apparatus-unplaced))))))
 
 (defun classicist-apparatus--echo (item)
   "The help echo for ITEM: what its sigla mean, and how it was placed."
@@ -2186,7 +2342,14 @@ editor, or as printed."
                                  (plist-get entry :sigla)))))
     (string-join
      (delq nil
-           (list (and (eq (plist-get item :kind) 'departure)
+           (list (and (plist-get entry :href)
+                      (substitute-command-keys
+                       "\\<classicist-apparatus-mode-map>\\[classicist-apparatus-open-link] opens it where OSEO points."))
+                 (and (eq (plist-get item :kind) 'layer)
+                      (plist-get entry :oct-cite)
+                      (format "The edition's line is %s."
+                              (plist-get entry :oct-cite)))
+                 (and (eq (plist-get item :kind) 'departure)
                       (format "The TLG's text and %s's differ here; no note."
                               (classicist-apparatus--whose
                                classicist-apparatus--store)))
@@ -2246,9 +2409,15 @@ A note whose lemma was not found is marked `?\\=' and shown faintly."
                                        'help-echo echo))
                   (setq last label)))
     (when (null shown)
-      (insert (propertize (if visible
-                              "Nothing in this apparatus on these lines."
-                            "No lines of the text on the screen.")
+      (insert (propertize (cond ((not visible)
+                                 "No lines of the text on the screen.")
+                                (classicist-apparatus--tab
+                                 (format "Nothing in the %s on these lines."
+                                         (downcase
+                                          (classicist-apparatus--tab-label
+                                           classicist-apparatus--store
+                                           classicist-apparatus--tab))))
+                                (t "Nothing in this apparatus on these lines."))
                           'face 'shadow)))
     (setq header-line-format (classicist-apparatus--header (length shown)
                                                            visible))
@@ -2258,6 +2427,47 @@ A note whose lemma was not found is marked `?\\=' and shown faintly."
     (dolist (window (get-buffer-window-list (current-buffer) nil t))
       (set-window-point window (point-min))
       (set-window-start window (point-min)))))
+
+(defun classicist-apparatus--switch-tab (step)
+  "Show the kind of note STEP tabs on from this one, round."
+  (unless (derived-mode-p 'classicist-apparatus-mode)
+    (user-error "Not in an apparatus bar"))
+  (let* ((tabs (classicist-apparatus--tabs classicist-apparatus--store))
+         (here (or (seq-position tabs classicist-apparatus--tab) 0)))
+    (when (null (cdr tabs))
+      (user-error "This store has only the apparatus"))
+    (setq classicist-apparatus--tab
+          (nth (mod (+ here step) (length tabs)) tabs)
+          classicist-apparatus--items-cache
+          (classicist-apparatus--items classicist-apparatus--store
+                                       classicist-apparatus--tab))
+    (if (buffer-live-p classicist-apparatus--source)
+        (classicist-apparatus--refresh classicist-apparatus--source)
+      (classicist-apparatus--render nil nil))
+    (message "%s" (classicist-apparatus--tab-label classicist-apparatus--store
+                                                   classicist-apparatus--tab))))
+
+(defun classicist-apparatus-next-tab ()
+  "Show the next kind of note: the apparatus, a commentary, the scholarship."
+  (interactive)
+  (classicist-apparatus--switch-tab 1))
+
+(defun classicist-apparatus-previous-tab ()
+  "Show the previous kind of note."
+  (interactive)
+  (classicist-apparatus--switch-tab -1))
+
+(defun classicist-apparatus-open-link (&optional position)
+  "Open where the note at POSITION, or point, points: a scholarship note\\='s
+book or article, through the link OSEO gives -- the reader\\='s library\\='s,
+if it was saved through one."
+  (interactive)
+  (let* ((item (get-text-property (or position (point))
+                                  'classicist-apparatus-item))
+         (href (plist-get (plist-get item :entry) :href)))
+    (unless href
+      (user-error "No link on this note"))
+    (browse-url href)))
 
 (defun classicist-apparatus-toggle-against ()
   "Switch every bar between the apparatus read against the text, and as printed.
@@ -2329,9 +2539,12 @@ rather than fetching."
                                            (plist-get store :author)
                                            (plist-get store :work))))
     (when fresh
+      (unless (member classicist-apparatus--tab
+                      (classicist-apparatus--tabs fresh))
+        (setq classicist-apparatus--tab nil))
       (setq classicist-apparatus--store fresh
             classicist-apparatus--items-cache
-            (classicist-apparatus--items fresh)))
+            (classicist-apparatus--items fresh classicist-apparatus--tab)))
     (if (buffer-live-p classicist-apparatus--source)
         (classicist-apparatus--refresh classicist-apparatus--source)
       (classicist-apparatus--render nil nil))))
@@ -2351,9 +2564,12 @@ it, and it shows whichever was last moved."
       (unless (derived-mode-p 'classicist-apparatus-mode)
         (classicist-apparatus-mode))
       ;; AFTER THE MODE, which kills local variables.
+      (unless (member classicist-apparatus--tab
+                      (classicist-apparatus--tabs store))
+        (setq classicist-apparatus--tab nil))
       (setq classicist-apparatus--store store
             classicist-apparatus--items-cache
-            (classicist-apparatus--items store)
+            (classicist-apparatus--items store classicist-apparatus--tab)
             classicist-apparatus--labels labels
             classicist-apparatus--source browser))
     (with-current-buffer browser

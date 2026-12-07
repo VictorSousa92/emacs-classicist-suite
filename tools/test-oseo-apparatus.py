@@ -852,6 +852,100 @@ class Whole(unittest.TestCase):
         self.assertNotIn("674a", store)
         self.assertIn("the same edition as the TLG's", buf.getvalue())
 
+    # THE OTHER KINDS OF NOTE: Ross's commentary, OSEO's scholarship
+
+    def bekker_page(self, others=""):
+        lines = ["000000034-", "000000035-", "00001013a-", "1013a0001-",
+                 "1013a0002-"]
+        texts = ["Ἀρχὴ λέγεται", "κινηθείη πρῶτον", "", "ἀρχή, ἐξ ἐναντίας",
+                 "γένοιτο, οἷον"]
+        out = ['<html><body><div class="editors">W. D. Ross (ed.)</div>'
+               '<div class="div1"><h2><span sortable-milestone="title-x" '
+               'id="t-1" class="lineMilestone"></span>Δ</h2>']
+        for n, (ms, text) in enumerate(zip(lines, texts)):
+            out.append('<p><span sortable-milestone="%s" id="ms-%d" '
+                       'class="lineMilestone"></span><span class="textNode">'
+                       '%s</span></p>' % (ms, n, text))
+        out.append('</div>' + others + '</body></html>')
+        p = oa.Page()
+        p.feed("".join(out))
+        return p
+
+    def test_a_line_with_only_its_number(self):
+        # Ross's Δ begins `000000034-', page and column from `00001013a-'
+        p = self.bekker_page()
+        self.assertEqual([k for k, _ in p.lines],
+                         ["1012b0034-", "1012b0035-", "1013a0001-",
+                          "1013a0002-"])
+        self.assertEqual(p.unresolved, [])
+
+    def test_a_page_milestone_is_not_a_line(self):
+        # Slings marks a Stephanus page `000000595-', followed by 595a
+        p = oa.Page()
+        p.feed('<p><span sortable-milestone="0594e0005-" id="a" '
+               'class="lineMilestone"></span><span class="textNode">τέλος'
+               '</span></p><p><span sortable-milestone="000000595-" id="b" '
+               'class="lineMilestone"></span></p><p><span '
+               'sortable-milestone="0595a0001-" id="c" class="lineMilestone">'
+               '</span><span class="textNode">Καὶ μήν</span></p>')
+        self.assertEqual([k for k, _ in p.lines], ["0594e0005-", "0595a0001-"])
+        self.assertEqual(p.unresolved, [])
+
+    def test_other_kinds_filed(self):
+        others = (
+            # a commentary note under the title: to the first line after it
+            '<div class="paratextContainer paradot legend-t-1"><span '
+            'sortable-milestone="t-1" class="legend note-legend"><a>Editor’s '
+            'Note</a></span><div class="note"><div class="notep">The subjects '
+            'of this book.</div></div></div>'
+            # one with a lemma and a reach
+            '<div class="paratextContainer paradot legend-ms-3"><span '
+            'sortable-milestone="ms-3" class="legend note-legend"><a>Editor’s '
+            'Note</a></span><div class="note"><div class="notep"><b>1–2. '
+            'ἀρχή,</b> as if not ὅθεν.</div><div class="notep">More.</div>'
+            '</div></div>'
+            '<div class="paratextContainer paratriangle secondaryscholarship">'
+            '<span sortable-milestone="1013a0001- 1013a0001-" '
+            'class="legend note-legend"><a>Secondary scholarship</a></span>'
+            '<div class="note"><div class="notep"><span class="locus">1.'
+            '</span> <a href="http://lib.example/graham"><span>On 1013a1–2 '
+            'see Graham, <i>Two Systems</i> (1990), 157</span></a></div>'
+            '</div></div>'
+            '<div class="paratextContainer paratriangle dictionarydefinition">'
+            '<span sortable-milestone="1013a0002-" class="legend note-legend">'
+            '<a>Dictionary definition</a></span><div class="note"><div '
+            'class="notep">2. <a class="dictionary-service-link" '
+            'data-entryid="lex-1" data-dictionaryid="OLD">See OLD sv '
+            'genus</a></div></div></div>')
+        p = self.bekker_page(others)
+        layers = oa.layers_of(p, None, {"author": "Ross",
+                                        "label": "Ross 1924"})
+        self.assertEqual([(l["kind"], l["author"]) for l in layers],
+                         [("commentary", "Ross"), ("scholarship", "OSEO"),
+                          ("dictionary", "OLD")])
+        com = layers[0]["entries"]
+        self.assertEqual([e["cite"] for e in com], ["1012b.34", "1013a.1"])
+        self.assertEqual(com[1]["lemma"], "1–2. ἀρχή,")
+        self.assertEqual(com[1]["to"], "1013a.2")
+        self.assertIn("\n\nMore.", com[1]["text"])
+        sch = layers[1]["entries"][0]
+        self.assertEqual((sch["cite"], sch["to"], sch["author"], sch["href"]),
+                         ("1013a.1", "1013a.2", "Graham",
+                          "http://lib.example/graham"))
+        self.assertNotIn("1.", sch["text"][:3])
+        self.assertEqual(layers[2]["entries"][0]["entry"], "lex-1")
+
+    def test_a_sigla_page(self):
+        p = oa.Page()
+        p.feed('<h2>SIGLA</h2><ol class="abbreviations"><li><p><abbr '
+               'title="Parisinus gr. 1853, saec. x">E</abbr> = Parisinus</p>'
+               '</li><li><p><abbr title="Laurentianus 87. 12">A<sup>b</sup>'
+               '</abbr> = Laurentianus</p></li></ol>')
+        self.assertEqual(p.abbreviations,
+                         {"E": "Parisinus gr. 1853, saec. x",
+                          "Ab": "Laurentianus 87. 12"})
+        self.assertEqual((p.lines, p.notes), ([], []))
+
     def test_a_page_described(self):
         d = tempfile.mkdtemp()
         html = os.path.join(d, "p.html")
