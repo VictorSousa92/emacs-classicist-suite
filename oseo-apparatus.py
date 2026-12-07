@@ -606,6 +606,39 @@ def strip_page_lines(p):
     return other
 
 
+def key_of_cite(text):
+    """A citation as the reader types it, `1036b29' or `1036b.29' or Thucydides'
+    `1.1.2.1', as a key; None if it is neither."""
+    t = re.sub(r"\s+", "", text or "")
+    m = re.match(r"^(\d+)([a-e])\.?(\d+)$", t)
+    if m:
+        return (int(m.group(1)), m.group(2), int(m.group(3)))
+    if re.match(r"^\d+(?:\.\d+)+$", t):
+        return tuple(int(x) for x in t.split("."))
+    return None
+
+
+def elsewhere(key, note, oct_text):
+    """The line of the page's other column, same number, where NOTE's words
+    are -- for a note OSEO files in the wrong column: Ross's `29 τι Ab Al.
+    Asc.: τι ἴσως EJΓ' under 1036a29 is about b29's γάρ τι.  None if none
+    is, or the key is not by page and column."""
+    if len(key) != 3 or not isinstance(key[1], str):
+        return None
+    mine = {norm(w) for w in re.findall(r"\S+", note)
+            if re.search("[%s]" % GREEK, w) and not is_sigla(w) and norm(w)}
+    best, most = None, 0
+    for col in "abcde":
+        k = (key[0], col, key[2])
+        if col == key[1] or k not in oct_text:
+            continue
+        there = {n for _, n in words(oct_text[k])}
+        hits = len(mine & there)
+        if hits > most:
+            best, most = k, hits
+    return best
+
+
 def key_of(value):
     m = LINE_MS.match(value)
     if m:
@@ -2548,6 +2581,18 @@ def main(argv=None):
     # THE READER'S ANSWERS ABOUT STRAYS: {cite, note, exclude}.
     excluded = {(c["cite"], c["note"]) for c in corrections
                 if c.get("note") and c.get("exclude")}
+    # NOTES THE READER MOVED to another line, OSEO having filed them under
+    # the wrong one: {(CITE, NOTE): KEY}.  A move to a line the page has not
+    # got is not made, and is counted.
+    oct_known = {k for k, _ in oct_lines}
+    moves_given, move_failed = {}, 0
+    for c in corrections:
+        if c.get("note") and c.get("move"):
+            k = key_of_cite(c["move"])
+            if k in oct_known:
+                moves_given[(c["cite"], c["note"])] = k
+            else:
+                move_failed += 1
     answered_strays = {(c["cite"], c["note"]) for c in corrections
                        if c.get("note")}
 
@@ -2574,7 +2619,14 @@ def main(argv=None):
             c = cite(key_of(p.milestones[p.notes[k][0]]))
             if (c, note_text(k)) not in answered_strays and \
                     not lost_lemma(REF.sub("", note_text(k), count=1)):
-                out.append({"kind": "stray", "cite": c, "note": note_text(k)})
+                q = {"kind": "stray", "cite": c, "note": note_text(k)}
+                # PERHAPS ANOTHER COLUMN'S, where its words are on the line
+                # of that number there: offered as where to move it
+                other = elsewhere(key_of(p.milestones[p.notes[k][0]]),
+                                  note_text(k), dict(oct_lines))
+                if other:
+                    q["elsewhere"] = cite(other)
+                out.append(q)
         # A LOST LEMMA is asked for, not about: the reader types the word.
         for k in range(len(p.notes)):
             c = cite(key_of(p.milestones[p.notes[k][0]]))
@@ -2623,6 +2675,7 @@ def main(argv=None):
     # next note on the line is looked for there or after.
     floor_at = {}
     by_order = 0
+    moves = 0
     for number, ((mid, pieces), note) in enumerate(zip(p.notes, texts)):
         oct_key = key_of(p.milestones[mid])
         given = lemmata_given.get((cite(oct_key), note_text(number)))
@@ -2643,6 +2696,12 @@ def main(argv=None):
                 "cite": cite(oct_key), "note": note,
                 "why": "repeated" if number in left_out else "reader"})
             continue
+        # MOVED BY THE READER to the line it belongs to, OSEO having filed it
+        # under another: placed, and kept, as that line's
+        moved_to = moves_given.get((cite(oct_key), note_text(number)))
+        if moved_to:
+            oct_key = moved_to
+            moves += 1
         # THE SIGLA WITHOUT THEIR PUNCTUATION: an entry made by splitting
         # marks `W:' as a siglum, and its meaning is filed under `W'.
         used = sorted({part
@@ -3027,6 +3086,10 @@ def main(argv=None):
                     % (aligned.matched, len(aligned.a), found, rewritten,
                        tlg_name, moved,
                        sum(1 for d in departures if not d["covered"])))
+    if moves or move_failed:
+        summary += ("; %d notes moved to the line the reader gave%s"
+                    % (moves, (" (%d to a line the page has not got, not "
+                               "moved)" % move_failed) if move_failed else ""))
     if aligned and by_order:
         summary += ("; %d lemmata placed by the line's order, after the note "
                     "before" % by_order)

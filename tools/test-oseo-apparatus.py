@@ -1271,6 +1271,27 @@ class Levels(unittest.TestCase):
                          oa.words("Εἰκὸς μὲν"))
 
 
+class Moved(unittest.TestCase):
+    """A note OSEO files under the wrong line, moved by the reader."""
+
+    def test_the_line_typed(self):
+        for typed in ("1036b29", "1036b.29", " 1036 b 29 "):
+            self.assertEqual(oa.key_of_cite(typed), (1036, "b", 29))
+        self.assertEqual(oa.key_of_cite("1.1.2.1"), (1, 1, 2, 1))
+        self.assertIsNone(oa.key_of_cite("b29"))
+
+    def test_the_other_column_offered(self):
+        text = {(1036, "a", 29): "εἴδους ὁ ὁρισμός· ποῖα οὖν ἐστὶ τῶν μερῶν",
+                (1036, "b", 29): "γάρ τι τὸ ζῷον, καὶ ἄνευ κινήσεως"}
+        self.assertEqual(oa.elsewhere((1036, "a", 29),
+                                      "29 τι Ab Al. Asc.: τι ἴσως EJΓ", text),
+                         (1036, "b", 29))
+        # NOTHING THERE: nothing offered
+        self.assertIsNone(oa.elsewhere((1036, "a", 29), "29 ἴσως E", text))
+        # NOT BY PAGE AND COLUMN: Thucydides'
+        self.assertIsNone(oa.elsewhere((1, 1, 2, 1), "τι E", text))
+
+
 class Graphetai(unittest.TestCase):
     """`γρ.', γράφεται, is a sign among the witnesses, not a new entry."""
 

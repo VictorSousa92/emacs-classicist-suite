@@ -1155,7 +1155,10 @@ printed -- each recorded, and not asked again.  s skips this one and q stops
 asking: neither is recorded, and the next import asks again.
 
 OR A NOTE THAT MAY BE ANOTHER WORK\\='S, with no word near its line: y
-leaves it out and n keeps it, both recorded.
+leaves it out and n keeps it, both recorded.  m moves it to the line it is
+about, typed -- OSEO files some notes under the wrong line -- with the
+line of that number in the page\\='s other column offered where the note\\='s
+words are there.
 
 OR A NOTE WHOSE LEMMA THE PAGE LOST, opening with its sigla: the lemma is
 typed in, and the note is filed and read with it.  RET leaves it as it is."
@@ -1186,21 +1189,42 @@ The lemma (RET leaves the note as it is, q stops asking): "
                             :lemma typed)
                       answers)))
         (if (equal (plist-get c :kind) "stray")
-            (pcase (read-char-choice
-                    (format "%s (%d of %d): no word of this note is near its \
-line -- another work's?
+            (let ((there (plist-get c :elsewhere)))
+              (pcase (read-char-choice
+                      (format "%s (%d of %d): no word of this note is near \
+its line -- another work's%s?
   %s
-Leave it out?  y yes  n keep it  s skip  q stop asking "
-                            (plist-get c :cite) n total (plist-get c :note))
-                    '(?y ?n ?s ?q))
-              (?y (push (list :cite (plist-get c :cite)
-                              :note (plist-get c :note) :exclude t)
-                        answers))
-              (?n (push (list :cite (plist-get c :cite)
-                              :note (plist-get c :note) :exclude :json-false)
-                        answers))
-              (?s nil)
-              (?q (throw 'stop nil)))
+Leave it out?  y yes  n keep it  m move it to its line  s skip  q stop asking "
+                              (plist-get c :cite) n total
+                              ;; ANOTHER COLUMN'S, perhaps: its words are on
+                              ;; the line of that number there
+                              (if there
+                                  (format ", or %s's" there)
+                                "")
+                              (plist-get c :note))
+                      '(?y ?n ?m ?s ?q))
+                (?y (push (list :cite (plist-get c :cite)
+                                :note (plist-get c :note) :exclude t)
+                          answers))
+                (?n (push (list :cite (plist-get c :cite)
+                                :note (plist-get c :note) :exclude :json-false)
+                          answers))
+                ;; MOVED, OSEO having filed it under the wrong line: Ross's
+                ;; `29 τι Ab' under 1036a29 is b29's.  The line typed, the
+                ;; suggestion by default.
+                (?m (let ((to (string-trim
+                               (read-string
+                                (format "%s's line, as 1036b29%s: "
+                                        (plist-get c :cite)
+                                        (if there (format " (RET for %s)" there)
+                                          ""))
+                                nil nil there))))
+                      (unless (string-empty-p to)
+                        (push (list :cite (plist-get c :cite)
+                                    :note (plist-get c :note) :move to)
+                              answers))))
+                (?s nil)
+                (?q (throw 'stop nil))))
         (let* ((printed (plist-get c :printed))
                (suggest (plist-get c :suggest))
                (char (read-char-choice
