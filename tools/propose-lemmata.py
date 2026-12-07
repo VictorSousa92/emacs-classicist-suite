@@ -5,7 +5,7 @@ for the reader to check.
     python3 tools/propose-lemmata.py PAGE.html [PAGE.html ...] > lemmata.org
     python3 tools/propose-lemmata.py FOLDER > lemmata.org
     python3 tools/propose-lemmata.py FOLDER --tlg TLG.tsv \
-        --keep YOUR-LIST.org > lemmata.org
+        --forms greek-analyses.txt --keep YOUR-LIST.org > lemmata.org
 
 ROSS PRINTS READINGS WITHOUT A LEMMA by the hundred: `οἰόμεθα recc.', the
 recentiores' verb for the text's ἡγούμεθα; `ταύταις Γ' for αὗται;
@@ -61,6 +61,43 @@ SHORT = {"δε", "δη", "τε", "γε", "γαρ", "ουν", "μεν", "αν", "
 keep = {}
 tlg_lines, tlg_same = {}, False
 
+# THE DICTIONARY WORDS OF THE FORMS ON THE LINES, from Diogenes'
+# `greek-analyses.txt': {LETTERS: {(LEMMA LETTERS, LEMMA IN GREEK)}}.  Two
+# forms of one word are a reading of each other whatever their letters --
+# Ab's ἐστί for the text's εἴη at 983a7, both εἰμί; `συμβαίνειν Ab' for
+# συμβῆναι at 983a1, both συμβαίνω.
+LEMMATA = {}
+GROUP = re.compile(r"\{([^}]+)\}")
+FIELDS = re.compile(r"^([0-9]+) ([0-9]) ([^\t]*)\t")
+
+
+def letters_of(beta):
+    """A beta-code key or lemma as Greek letters, nothing else: what the
+    words of the lines are compared by."""
+    return re.sub(r"[^a-z]", "", beta.lower()).translate(oa.BETA)
+
+
+def load_lemmata(path, needed):
+    """The dictionary words of the forms in NEEDED, a set of normalised
+    words, from PATH.  One pass, and only those forms kept: the file has a
+    form a line and is too big to hold whole."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            key, _, rest = line.partition("\t")
+            form = letters_of(key)
+            if form not in needed:
+                continue
+            for group in GROUP.findall(rest):
+                m = FIELDS.match(group)
+                if not m:
+                    continue
+                # FORM,LEMMA where the form carries quantities, else LEMMA
+                lemma = m.group(3).split(",")[-1]
+                lem = letters_of(lemma)
+                if lem:
+                    # NAMED BY ITS LETTERS, `ειμι', for the reason shown
+                    LEMMATA.setdefault(form, set()).add((lem, lem))
+
 # HOW FAR EACH LINE IS FROM BEING THE NOTE'S: its own, the next, the one
 # before.
 NEAR = {0: 0, 1: 8, -1: 20}
@@ -95,6 +132,16 @@ def likeness(r, w):
         # THE ANCHOR of a reading of several words: `τῷ ἐλαχίστῳ Ab' is
         # about the text's ἐλαχίστῳ, and not about a τι near it
         return 100, "the text's own word"
+    # ANOTHER FORM OF THE SAME WORD, by Diogenes' analyses: whatever the
+    # letters, ἐστί for εἴη, συμβαίνειν for συμβῆναι.  The short words --
+    # the article, εἰμί -- less, being forms of each other everywhere.
+    common = {lem for lem, _ in LEMMATA.get(rn, ())} & \
+        {lem for lem, _ in LEMMATA.get(wn, ())}
+    if common:
+        name = sorted(b for lem, b in LEMMATA[rn] if lem in common)[0]
+        if rn in SHORT and wn in SHORT:
+            return 60, "another form of the same word, %s" % name
+        return 78, "another form of the same word, %s" % name
     short = min(len(rn), len(wn))
     if len(rn) <= 3 or len(wn) <= 3:
         # SHORT WORDS only by their like: `δὴ' for δὲ, `τὸ' for τὰ
@@ -118,10 +165,15 @@ def likeness(r, w):
     s = suffix_len(rn, wn)
     if short >= 6 and (s >= 5 or (s == 4 and abs(len(rn) - len(wn)) <= 2)):
         return 50 + min(s, 9), "the same ending, -%s" % rn[-s:]
+    # FOUR LETTERS AT THE START of long words, weakly: συμβαίνειν and
+    # συμβῆναι, a present for an aorist, where the analyses are not given.
+    # Weak because so many compounds begin συμβ-, ἀπο-, παρα-.
+    if p >= 4 and short >= 6:
+        return 48, "the same beginning, perhaps another form"
     return 0, None
 
 
-def proposals(reading, tokens, starts=(0,), allowed=None):
+def proposals(reading, tokens, starts=(0,), allowed=None, floor=0):
     """Every stretch of TOKENS the READING might be about, best first.
 
     STARTING ON A LINE OF STARTS, the note's own by default: an apparatus
@@ -129,14 +181,16 @@ def proposals(reading, tokens, starts=(0,), allowed=None):
     edition's own -- the page's, which the apparatus numbers -- so the
     lemma is on its line.  A stretch may run on into the next line.
     ALLOWED, a set of token indices, adds starts: the edges of the lines
-    either side.
+    either side.  FLOOR is the first token the stretch may start at: the
+    notes on a line are in the line's order, and a note comes after the one
+    before it.
 
     READING is [(ORIGINAL, NORMALISED)]; TOKENS [(ORIGINAL, NORMALISED,
     LINE OFFSET)], the lines in order.  Each proposal is (SCORE, START, END,
     WHY)."""
     n = len(reading)
     out = []
-    for start in range(len(tokens)):
+    for start in range(floor, len(tokens)):
         for length in sorted({max(1, n - 1), n, n + 1}):
             span = tokens[start:start + length]
             if len(span) < length:
@@ -158,28 +212,31 @@ def proposals(reading, tokens, starts=(0,), allowed=None):
             if [oa.accented(t[0]) for t in span] == \
                     [oa.accented(r[0]) for r in reading]:
                 continue
-            used, total, whys, matched = set(), 0, [], 0
-            unmatched = []
-            for r in reading:
-                best = (0, None, None)
-                for k, t in enumerate(span):
-                    if k in used:
-                        continue
-                    sc, why = likeness(r, (t[0], t[1]))
-                    if sc > best[0]:
-                        best = (sc, k, why)
-                if best[1] is not None:
-                    used.add(best[1])
-                    total += best[0]
+            # THE BEST PAIRS FIRST, whatever the reading's order: in `καὶ
+            # αἱ J2Γ' at 1093b14 the reading's καὶ had taken the line's αἱ,
+            # a letter apart, before αἱ could take its own
+            pairs = sorted(((likeness(r, (t[0], t[1])), i, k)
+                            for i, r in enumerate(reading)
+                            for k, t in enumerate(span)),
+                           key=lambda x: -x[0][0])
+            used, taken, total, whys, matched = set(), {}, 0, [], 0
+            for (sc, why), i, k in pairs:
+                if sc <= 0 or i in taken or k in used:
+                    continue
+                taken[i] = (sc, why)
+                used.add(k)
+            for i, r in enumerate(reading):
+                if i in taken:
+                    sc, why = taken[i]
+                    total += sc
                     matched += 1
-                    if best[0] < 95 or n == 1:
-                        whys.append(best[2])
-                else:
-                    unmatched.append(r)
+                    if sc < 95 or n == 1:
+                        whys.append(why)
+            unmatched = [r for i, r in enumerate(reading) if i not in taken]
+            # ENOUGH OF THE READING MATCHED: all its words but one, and at
+            # least one -- a stretch with none is no proposal
             if matched < max(1, n - 1):
                 continue
-            # A WORD OF THE STRETCH UNMATCHED where the reading is as long
-            # or longer counts against it
             # A WORD THE READING MATCHES ON THE LINE IT STARTS ON: `φύεσθαι
             # τῷ' at 1015a16 began on the note's line only by the φύεσθαι it
             # left out, and took the next line's τῷ for the line's τὸ
@@ -257,7 +314,8 @@ def confidence(props):
 
 
 def notes_of(path, sigla_pages=()):
-    """The page's notes as the import keys them: (CITE, NOTE, TEXT, KEY),
+    """The page's notes as the import keys them: (CITE, NOTE, TEXT, KEY,
+    PIECES),
     NOTE the import's text for the note, TEXT without its reference; and
     its lines, {KEY: TEXT}, and their order."""
     p = oa.Page()
@@ -297,7 +355,7 @@ def notes_of(path, sigla_pages=()):
         else:
             text = re.sub(
                 r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+\s+", "", text)
-        out.append((oa.cite(key), note, text.strip(), key))
+        out.append((oa.cite(key), note, text.strip(), key, pieces))
     return out, lines, p
 
 
@@ -351,6 +409,13 @@ def main(argv=None):
         del args[i:i + 2]
     tlg_lines = dict(oa.join_hyphens(oa.read_tlg(tlg_path))) \
         if tlg_path else {}
+    # DIOGENES' ANALYSES, for two forms of one word: --forms, the file the
+    # import already gives the converter for typos
+    forms_path = None
+    if "--forms" in args:
+        i = args.index("--forms")
+        forms_path = args[i + 1]
+        del args[i:i + 2]
     pages, sigla = [], []
     for a in args:
         if os.path.isdir(a):
@@ -370,6 +435,19 @@ def main(argv=None):
         first[pg] = min((k for k, _ in lines), default=None) \
             if lines else None
     pages.sort(key=lambda x: (first[x] is None, first[x] or ()))
+    if forms_path:
+        # ONLY THE FORMS ON THE LINES and in the readings, collected first
+        needed = set()
+        for pg in pages:
+            notes, lines, p = notes_of(pg, sigla)
+            for _, t in lines:
+                needed.update(n for _, n in oa.words(t))
+            for *_, text, _key, _pieces in notes:
+                needed.update(oa.norm(w) for w in
+                              (oa.variant_only(text, p.sigla) or []))
+        for t in tlg_lines.values():
+            needed.update(n for _, n in oa.words(t))
+        load_lemmata(forms_path, needed)
 
     w = sys.stdout.write
     w("#+TITLE: Readings without a lemma: the words proposed\n"
@@ -400,16 +478,29 @@ def main(argv=None):
         tlg_same = bool(both) and agree >= 0.9 * len(both)
         title = os.path.basename(pg).split(" - ")[0]
         body = []
-        for cite_, note, text, key in notes:
-            reading = oa.variant_only(text, p.sigla)
-            if not reading:
+        # WHERE THE LAST NOTE ON THE LINE IS: a token index, the next note's
+        # lemma starting there or after.  `ἐστί Ab' at 983a7 follows the note
+        # on εἰ τι, and is about the εἴη after it, not the ἐστί before.
+        floor_key, floor = None, 0
+        for cite_, note, text, key, pieces in notes:
+            if key != floor_key:
+                floor_key, floor = key, 0
+            if key not in pos:
                 continue
+            reading = oa.variant_only(text, p.sigla)
             # `γρ.' IS THE WITNESS'S, γράφεται, a reading in the margin: not
             # a word of the reading
-            reading = [(r, oa.norm(r)) for r in reading
+            reading = [(r, oa.norm(r)) for r in reading or []
                        if oa.norm(r) and oa.norm(r) != "γρ"]
-            if not reading or key not in pos:
-                continue
+            # A WORD IN ⟨⟩ IS ADDED by the editor or the witness, and not a
+            # reading of any word: `⟨ἡ⟩ ἐν Bonitz' at 1051a27 is about the
+            # text's ἐν, and was matched to the line's last ἥ τε.  Kept out
+            # of the matching, and said.
+            supplied = [r for r in reading if "⟨" in r[0] or "⟩" in r[0]]
+            if supplied and len(supplied) < len(reading):
+                reading = [r for r in reading if r not in supplied]
+            else:
+                supplied = []
             # THE LINE AS THE EDITION PRINTS IT: OSEO's, or where the TLG is
             # the same edition and OSEO breaks the line elsewhere, the TLG's
             # -- the printed page the apparatus numbers
@@ -433,7 +524,47 @@ def main(argv=None):
             # ITS OWN LINE, which is certain where the copies agree: `τῶ Ab'
             # at 1015a16 is about the line's τὸ, τῷ φύεσθαι for τὸ
             # φύεσθαι, and not about the τῷ that begins the next line.
-            props = elsewhere(proposals(reading, tokens))
+            own0 = next((k for k, t in enumerate(tokens) if t[2] == 0),
+                        len(tokens))
+            floor = max(floor, own0)
+            if not reading:
+                # A NOTE WITH ITS OWN LEMMA moves the line on to where its
+                # lemma begins, at or after the last
+                # FROM THE TEXT WITHOUT ITS REFERENCE: the pieces still have
+                # Ross's bare line number, `7 εἴ τι Ab1: ἥτις E', and gave no
+                # lemma.  Its first Greek word places it -- here εἴ, the
+                # text's εἴ τις, which the note leaves out.
+                first = []
+                for token in text.split():
+                    if oa.is_sigla(token) or \
+                            oa.clean(token).strip(".,;:()") in p.sigla:
+                        break
+                    # A SUPPLIED WORD, ⟨ἡ⟩, is not in the text and places
+                    # nothing: `⟨ἡ⟩ ἐν Bonitz' is placed by its ἐν, and had
+                    # been by the ἥ at the line's end
+                    if "⟨" in token or "⟩" in token:
+                        continue
+                    word = oa.norm(token)
+                    if word:
+                        first = [word]
+                        break
+                    if re.search("[:\\]]", token):
+                        break
+                if first:
+                    at = next((k for k in range(floor, len(tokens))
+                               if tokens[k][2] == 0 and
+                               (tokens[k][1] == first[0] or (
+                                   len(first[0]) > 3 and
+                                   oa.edits(tokens[k][1], first[0]) <= 1))),
+                              None)
+                    if at is not None:
+                        floor = at
+                continue
+            props = elsewhere(proposals(reading, tokens, floor=floor))
+            if supplied:
+                added = "adds %s" % " ".join(r[0] for r in supplied)
+                props = [(q[0], q[1], q[2], "; ".join(
+                    x for x in (added, q[3]) if x)) for q in props]
             conf = confidence(props)
             # THE LINES EITHER SIDE ONLY WHERE ITS OWN GIVES NOTHING, and
             # then never above low: OSEO may have filed the note a line out,
@@ -445,7 +576,7 @@ def main(argv=None):
             # a note about something else.  Said, and the word proposed at
             # low confidence, rather than a neighbour hunted for.
             same = [k for k, t in enumerate(tokens)
-                    if t[2] == 0 and len(reading) == 1 and
+                    if k >= floor and t[2] == 0 and len(reading) == 1 and
                     oa.accented(t[0]) == oa.accented(reading[0][0])]
             if same:
                 k = same[0]
@@ -454,6 +585,11 @@ def main(argv=None):
                           "something else")] + props
                 conf = "low"
             totals[conf] += 1
+            # THE NEXT NOTE AFTER THIS ONE, where it is sure of its place:
+            # high only.  A guess moved on from would shut out the next
+            # note's word -- `καὶ αἱ J2Γ' at 1093b14 did, for `ὥρᾳ J'.
+            if props and conf == "high" and tokens[props[0][1]][2] == 0:
+                floor = props[0][1]
             lemma = " ".join(t[0] for t in tokens[props[0][1]:props[0][2]]) \
                 if props else ""
             why = props[0][3] if props else \

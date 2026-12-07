@@ -1369,6 +1369,49 @@ class Proposals(unittest.TestCase):
             "δεκτικὴ εἶναι λέγεται φύσις, καὶ αἱ γενέσεις καὶ τὸ φύεσθαι",
             "τῷ ἀπὸ ταύτης εἶναι κινήσεις"), "τὸ")
 
+    def test_another_form_of_the_word(self):
+        d = tempfile.mkdtemp()
+        forms = os.path.join(d, "greek-analyses.txt")
+        with open(forms, "w", encoding="utf-8") as f:
+            f.write("e)sti/\t{1234 9 ei)mi/\tto be\tpres ind act 3rd sg}\n"
+                    "ei)/h\t{1234 9 ei)mi/\tto be\tpres opt act 3rd sg}\n"
+                    "sumbai/nein\t{999 9 sumbai/nw\tto meet\tpres inf}\n"
+                    "sumbh=nai\t{999 9 sumbai/nw\tto meet\taor inf}\n"
+                    "lu/w\t{5 9 lu/w\tloose\tpres ind}\n")
+        self.pl.LEMMATA.clear()
+        # ONLY THE FORMS NEEDED are kept
+        self.pl.load_lemmata(forms, {oa.norm(w) for w in
+                                     ("ἐστί", "εἴη", "συμβαίνειν",
+                                      "συμβῆναι")})
+        self.assertNotIn(oa.norm("λύω"), self.pl.LEMMATA)
+        try:
+            # 983a7: Ab's ἐστί for the text's εἴη
+            score, why = self.pl.likeness(("ἐστί", oa.norm("ἐστί")),
+                                          ("εἴη", oa.norm("εἴη")))
+            self.assertGreaterEqual(score, 75)
+            self.assertIn("ειμι", why)
+            # 983a1: a present for an aorist
+            self.assertIn("another form", self.pl.likeness(
+                ("συμβαίνειν", oa.norm("συμβαίνειν")),
+                ("συμβῆναι", oa.norm("συμβῆναι")))[1])
+        finally:
+            self.pl.LEMMATA.clear()
+        # WITHOUT THE ANALYSES, the same beginning, weakly
+        score, why = self.pl.likeness(("συμβαίνειν", oa.norm("συμβαίνειν")),
+                                      ("συμβῆναι", oa.norm("συμβῆναι")))
+        self.assertTrue(0 < score < 55)
+
+    def test_after_the_note_before(self):
+        # THE NOTES ON A LINE ARE IN ITS ORDER: a stretch may not start
+        # before FLOOR, the place of the note before
+        r = [("ἐστί", oa.norm("ἐστί"))]
+        line = "ἐπιστημῶν ἐστί, κἂν εἴ τις τῶν θείων ἐστίν"
+        tokens = [(w, n, 0) for w, n in oa.words(line)]
+        at = [n for _, n, _ in tokens].index(oa.norm("εἴ"))
+        props = self.pl.elsewhere(self.pl.proposals(r, tokens, floor=at))
+        self.assertTrue(all(q[1] >= at for q in props))
+        self.assertEqual(tokens[props[0][1]][0], "ἐστίν")
+
     def test_keep_your_changes(self):
         d = tempfile.mkdtemp()
         given = os.path.join(d, "given.org")
