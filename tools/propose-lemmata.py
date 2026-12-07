@@ -488,7 +488,10 @@ def main(argv=None):
                 floor_key, floor = key, 0
             if key not in pos:
                 continue
-            reading = oa.variant_only(text, p.sigla)
+            # `ci.', coniecit, between a reading and its scholar: `δὴ ci.
+            # Bonitz' is a conjecture, proposed for like any reading
+            reading = oa.variant_only(re.sub(r"(?<=\s)ci\.\s+", "", text),
+                                      p.sigla)
             # `γρ.' IS THE WITNESS'S, γράφεται, a reading in the margin: not
             # a word of the reading
             reading = [(r, oa.norm(r)) for r in reading or []

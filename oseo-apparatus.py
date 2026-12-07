@@ -1892,6 +1892,9 @@ def strays(notes, milestones, oct_lines, sigla=()):
             bare_k = re.sub(
                 r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+(?:\s*[–-]\s*\d+)?\s+", "",
                 REF.sub("", clean(text_k).strip(), count=1))
+            # `ci.', coniecit, between a reading and its scholar: `δὴ ci.
+            # Bonitz' is a conjecture, a reading as Susemihl's is
+            bare_k = re.sub(r"(?<=\s)ci\.\s+", "", bare_k)
             if variant_only(re.sub(r"\s+", " ", bare_k).strip(), sigla):
                 continue
             if ns and not near_line(ns, key, pages=True, kinship=True):
@@ -1918,6 +1921,13 @@ def split_entries(text):
     depth = 0
     for tok in re.finditer(r"\S+", head):
         word = tok.group(0)
+        # `γρ.' IS A SIGN AMONG THE WITNESSES, γράφεται, `reads as a
+        # variant': Greek, but not a new entry.  `τρόπος codd. Γ γρ. Al.
+        # Asc.c: λόγος Al.' at 995a17 is one note, and was split at it.
+        if depth == 0 and re.match(r"^γρ\.?,?$", word):
+            if seen_greek:
+                sigla_after = True
+            continue
         if depth == 0 and not word.startswith("("):
             greek = bool(re.search("[%s]" % GREEK, word)) and \
                 not is_sigla(word)

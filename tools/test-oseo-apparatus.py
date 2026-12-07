@@ -1271,6 +1271,17 @@ class Levels(unittest.TestCase):
                          oa.words("Εἰκὸς μὲν"))
 
 
+class Graphetai(unittest.TestCase):
+    """`γρ.', γράφεται, is a sign among the witnesses, not a new entry."""
+
+    def test_not_split_at_gr(self):
+        note = "τρόπος codd. Γ γρ. Al. Asc.c: λόγος Al."
+        self.assertEqual(oa.split_entries(note), [note])
+        # A REAL RUN-ON is still split
+        self.assertEqual(len(oa.split_entries(
+            "τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν βT")), 2)
+
+
 class LineOrder(unittest.TestCase):
     """The notes on a line are in its order: a lemma is looked for after
     the note before it on the line, and only then as before."""
@@ -1345,6 +1356,9 @@ class Readings(unittest.TestCase):
         # A RANGE IN THE REFERENCE, and a scholar for the witness
         self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν",
                                   "988a 1–2 οὐκ ἄρʼ Susemihl"), [])
+        # A CONJECTURE with `ci.'
+        self.assertEqual(self.ask("τὸ μὲν οὖν ἔστιν", "20 δὴ ci. Bonitz"),
+                         [])
 
     def test_a_lemma_elsewhere_still_asked(self):
         # ANOTHER WORK'S, as the Sophist's were in the Statesman: a lemma
