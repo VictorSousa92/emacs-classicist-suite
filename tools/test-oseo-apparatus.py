@@ -1347,6 +1347,47 @@ class Proposals(unittest.TestCase):
         word, why = self.best("τῷ ἐλαχίστῳ", "ἐλαχίστῳ μὴ τι τῷ ἐλαχίστῳ")
         self.assertIn("ἐλαχίστῳ", word)
 
+    def best_on(self, reading, before, line, after):
+        r = [(w, oa.norm(w)) for w in reading.split()]
+        tokens = [(w, n, off) for off, text in ((-1, before), (0, line),
+                                                 (1, after))
+                  for w, n in oa.words(text)]
+        props = self.pl.elsewhere(self.pl.proposals(r, tokens))
+        return " ".join(t[0] for t in tokens[props[0][1]:props[0][2]]) \
+            if props else None
+
+    def test_its_own_line(self):
+        # 980b24: recc.'s καί is for the line's κἂν, not the next line's καὶ
+        self.assertEqual(self.best_on(
+            "καὶ", "μανθάνειν ὅσα μὴ δύναται τῶν ψόφων ἀκούειν",
+            "κἂν εἴ τι τοιοῦτον ἄλλο γένος ζῴων ἔστι), μανθάνει",
+            "δ' ὅσα πρὸς τῇ μνήμῃ καὶ ταύτην ἔχει τὴν αἴσθησιν"), "κἂν")
+        # 1015a16: Ab's τῶ is for the line's τὸ, not the τῷ beginning the
+        # next line, reached by a stretch starting on the line's last word
+        self.assertEqual(self.best_on(
+            "τῶ", "ἡ γὰρ ὕλη τῷ ταύτης",
+            "δεκτικὴ εἶναι λέγεται φύσις, καὶ αἱ γενέσεις καὶ τὸ φύεσθαι",
+            "τῷ ἀπὸ ταύτης εἶναι κινήσεις"), "τὸ")
+
+    def test_keep_your_changes(self):
+        d = tempfile.mkdtemp()
+        given = os.path.join(d, "given.org")
+        yours = os.path.join(d, "yours.org")
+        head = ("** 980b.24 · καὶ recc.  :medium:\n:PROPERTIES:\n"
+                ":CITE: 980b.24\n:NOTE: 24 καὶ recc.\n")
+        with open(given, "w", encoding="utf-8") as f:
+            f.write("* Book I\n" + head + ":LEMMA: μνήμῃ καὶ\n:END:\n")
+        with open(yours, "w", encoding="utf-8") as f:
+            f.write("* Book I\n" + head + ":LEMMA: κἂν\n:END:\n")
+        self.assertEqual(self.pl.edits_of(yours, given),
+                         {("980b.24", "24 καὶ recc."): "κἂν"})
+        # A LIST WITH :PROPOSED: needs no other to tell your changes
+        with open(yours, "w", encoding="utf-8") as f:
+            f.write("* Book I\n" + head + ":LEMMA:\n:PROPOSED: κἂν\n"
+                    ":END:\n")
+        self.assertEqual(self.pl.edits_of(yours),
+                         {("980b.24", "24 καὶ recc."): ""})
+
     def test_read_back(self):
         lc = load_tool("lemmata-to-corrections")
         d = tempfile.mkdtemp()

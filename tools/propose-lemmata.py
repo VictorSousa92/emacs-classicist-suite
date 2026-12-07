@@ -4,12 +4,22 @@ for the reader to check.
 
     python3 tools/propose-lemmata.py PAGE.html [PAGE.html ...] > lemmata.org
     python3 tools/propose-lemmata.py FOLDER > lemmata.org
+    python3 tools/propose-lemmata.py FOLDER --tlg TLG.tsv \
+        --keep YOUR-LIST.org > lemmata.org
 
 ROSS PRINTS READINGS WITHOUT A LEMMA by the hundred: `οἰόμεθα recc.', the
 recentiores' verb for the text's ἡγούμεθα; `ταύταις Γ' for αὗται;
 `ὑπολαμβάνομεν Ab' for ὑπολαμβάνεσθαι.  The apparatus leaves the reader to
 see which word of the line is meant, and a list of the guesses, each with
 its line, is quicker to check than the notes one by one.
+
+THE NOTE'S OWN LINE, which the apparatus numbers.  Given the TLG's text,
+--tlg, and where it is the same edition, the copies' lines are compared:
+where they agree, as Ross's do in 7911 of 7960, the line is certain; where
+OSEO breaks a line elsewhere, the TLG's is the printed page's and is the one
+searched.  The lines either side only where the line gives nothing, and
+then marked low.  --keep YOUR-LIST.org carries over the lemmata you
+changed in a list made before.
 
 WHAT IS PROPOSED, for a note that is only a reading and its witness: the
 word or words of the line the reading stands for, with why, how sure, and
@@ -47,6 +57,9 @@ SHORT = {"δε", "δη", "τε", "γε", "γαρ", "ουν", "μεν", "αν", "
          "τι", "τις", "το", "τα", "τον", "την", "της", "του", "τω", "των",
          "ο", "οι", "αι", "τοις", "ταις", "τας", "τους", "ταυτα", "τουτο",
          "αλλ", "αλλα", "επι", "περι", "προς", "δια", "κατα", "μετα", "ετι"}
+
+keep = {}
+tlg_lines, tlg_same = {}, False
 
 # HOW FAR EACH LINE IS FROM BEING THE NOTE'S: its own, the next, the one
 # before.
@@ -108,8 +121,15 @@ def likeness(r, w):
     return 0, None
 
 
-def proposals(reading, tokens):
+def proposals(reading, tokens, starts=(0,), allowed=None):
     """Every stretch of TOKENS the READING might be about, best first.
+
+    STARTING ON A LINE OF STARTS, the note's own by default: an apparatus
+    numbers the line its lemma begins on, and the lines searched are the
+    edition's own -- the page's, which the apparatus numbers -- so the
+    lemma is on its line.  A stretch may run on into the next line.
+    ALLOWED, a set of token indices, adds starts: the edges of the lines
+    either side.
 
     READING is [(ORIGINAL, NORMALISED)]; TOKENS [(ORIGINAL, NORMALISED,
     LINE OFFSET)], the lines in order.  Each proposal is (SCORE, START, END,
@@ -123,7 +143,14 @@ def proposals(reading, tokens):
                 continue
             # A STRETCH ON ONE LINE OR RUNNING ON, never back
             offsets = [t[2] for t in span]
-            if offsets != sorted(offsets):
+            if offsets != sorted(offsets) or not (
+                    offsets[0] in starts or (allowed and start in allowed)):
+                continue
+            # ONE WORD IS NEVER ITS OWN WORD ELSEWHERE: `καὶ recc.' at
+            # 980b24 is the recentiores' καί for the text's κἂν, and not
+            # about μνήμῃ καὶ on the next line
+            if n == 1 and any(oa.accented(t[0]) == oa.accented(reading[0][0])
+                              for t in span):
                 continue
             # THE TEXT PRINTS THE READING ITSELF, accents and all: not a
             # reading of it.  With other accents it is one -- `αὐτῆς E' for
@@ -153,6 +180,11 @@ def proposals(reading, tokens):
                 continue
             # A WORD OF THE STRETCH UNMATCHED where the reading is as long
             # or longer counts against it
+            # A WORD THE READING MATCHES ON THE LINE IT STARTS ON: `φύεσθαι
+            # τῷ' at 1015a16 began on the note's line only by the φύεσθαι it
+            # left out, and took the next line's τῷ for the line's τὸ
+            if used and all(span[k][2] != offsets[0] for k in used):
+                continue
             spare = [span[k] for k in range(len(span)) if k not in used]
             # A READING WORD WITH NO MATCH, where every word of the stretch
             # has one, is added by the witness, and scored so -- the length
@@ -162,7 +194,10 @@ def proposals(reading, tokens):
                 total += ADDED * len(unmatched)
             # EVERY WORD OF THE STRETCH NOT MATCHED counts against it, so
             # that `αὗται' is not outdone by `εἰσὶν αὗται'
-            score = total / n - NEAR.get(offsets[0], 30) \
+            near = NEAR.get(offsets[0], 30)
+            if allowed and start in allowed:
+                near = 10 if offsets[0] > 0 else 15
+            score = total / n - near \
                 - (0 if added else 6 * abs(length - n)) - 10 * len(spare)
             if length == n + 1 and spare and n == 1:
                 whys = ["leaves out %s" % " ".join(t[0] for t in spare)] \
@@ -179,8 +214,10 @@ def proposals(reading, tokens):
                     whys = ["leaves out %s" % " ".join(t[0] for t in spare)] \
                         + [w for w in whys if w]
             if offsets[0] != 0:
-                whys.append("on the %s" % ("next line" if offsets[0] > 0
-                                           else "line before"))
+                whys.append("%s the %s" % (
+                    "at the edge of" if allowed and start in allowed
+                    else "on",
+                    "next line" if offsets[0] > 0 else "line before"))
             out.append((score, start, start + length,
                         "; ".join(w for w in dict.fromkeys(whys) if w)))
     out.sort(key=lambda x: -x[0])
@@ -264,10 +301,56 @@ def notes_of(path, sigla_pages=()):
     return out, lines, p
 
 
+def edits_of(edited, was=None):
+    """The reader's changes in EDITED, a list made before: {(CITE, NOTE):
+    LEMMA} where its `:LEMMA:' is not what was proposed -- its own
+    `:PROPOSED:', or WAS, the list as it was given."""
+    def read(path):
+        text = open(path, encoding="utf-8").read()
+        out = {}
+        for block in re.split(r"^\*\* ", text, flags=re.M)[1:]:
+            props = dict(re.findall(r"^:(CITE|NOTE|LEMMA|PROPOSED):[ \t]*(.*?)"
+                                    r"[ \t]*$", block, re.M))
+            if "CITE" in props and "NOTE" in props:
+                out[(props["CITE"], props["NOTE"])] = props
+        return out
+    mine = read(edited)
+    given = read(was) if was else {}
+    out = {}
+    for k, props in mine.items():
+        before = props.get("PROPOSED", given.get(k, {}).get("LEMMA"))
+        if before is not None and props.get("LEMMA", "") != before:
+            out[k] = props.get("LEMMA", "")
+    return out
+
+
 def main(argv=None):
     args = list(argv if argv is not None else sys.argv[1:])
     if not args:
         sys.exit(__doc__.split("\n\n")[1])
+    # YOUR CHANGES CARRIED OVER: --keep YOUR-LIST, and --was THE LIST AS IT
+    # WAS GIVEN for one made before `:PROPOSED:' was written
+    global keep
+    edited = was = None
+    if "--keep" in args:
+        i = args.index("--keep")
+        edited = args[i + 1]
+        del args[i:i + 2]
+    if "--was" in args:
+        i = args.index("--was")
+        was = args[i + 1]
+        del args[i:i + 2]
+    keep = edits_of(edited, was) if edited else {}
+    # THE TLG'S TEXT, to compare the copies' lines: --tlg TSV, as the
+    # converter takes it
+    global tlg_lines, tlg_same
+    tlg_path = None
+    if "--tlg" in args:
+        i = args.index("--tlg")
+        tlg_path = args[i + 1]
+        del args[i:i + 2]
+    tlg_lines = dict(oa.join_hyphens(oa.read_tlg(tlg_path))) \
+        if tlg_path else {}
     pages, sigla = [], []
     for a in args:
         if os.path.isdir(a):
@@ -295,7 +378,8 @@ def main(argv=None):
       "Each note is only a reading and its witness.  =:LEMMA:= is the word\n"
       "or words of the text it is proposed to be about: correct it, or empty\n"
       "it to leave the note as printed.  =:CITE:= and =:NOTE:= are the\n"
-      "import's key for the note -- leave them.  The tags say how sure the\n"
+      "import's key for the note -- leave them, and =:PROPOSED:=, which is\n"
+      "what was proposed.  The tags say how sure the\n"
       "proposal is; =C-c / m high= shows only those.\n\n")
     totals = {"high": 0, "medium": 0, "low": 0, "none": 0}
     for pg in pages:
@@ -305,6 +389,15 @@ def main(argv=None):
         order = [k for k, _ in lines]
         pos = {k: i for i, k in enumerate(order)}
         text_of = dict(lines)
+        # THE SAME EDITION where nearly every line is word for word the
+        # TLG's: Ross's 7911 of 7960.  Another edition's lines are not the
+        # TLG's, and are not compared.
+        global tlg_same
+        both = [k for k in order if k in tlg_lines]
+        agree = sum(1 for k in both
+                    if [n for _, n in oa.words(text_of[k])]
+                    == [n for _, n in oa.words(tlg_lines[k])])
+        tlg_same = bool(both) and agree >= 0.9 * len(both)
         title = os.path.basename(pg).split(" - ")[0]
         body = []
         for cite_, note, text, key in notes:
@@ -317,16 +410,37 @@ def main(argv=None):
                        if oa.norm(r) and oa.norm(r) != "γρ"]
             if not reading or key not in pos:
                 continue
-            tokens = []
+            # THE LINE AS THE EDITION PRINTS IT: OSEO's, or where the TLG is
+            # the same edition and OSEO breaks the line elsewhere, the TLG's
+            # -- the printed page the apparatus numbers
+            def line_of(k):
+                if tlg_same and k in tlg_lines and \
+                        [n for _, n in oa.words(text_of[k])] != \
+                        [n for _, n in oa.words(tlg_lines[k])]:
+                    return tlg_lines[k], True
+                return text_of[k], False
+            tokens, differs = [], False
             for off in (-1, 0, 1):
                 i = pos[key] + off
                 if 0 <= i < len(order):
-                    for wo, wn in oa.words(text_of[order[i]]):
+                    line_text, other = line_of(order[i])
+                    if off == 0:
+                        differs = other
+                    for wo, wn in oa.words(line_text):
                         tokens.append((wo, wn, off))
             # THE LINE BEFORE LAST in the tokens' order, so that a stretch
             # runs on from it into the note's line
+            # ITS OWN LINE, which is certain where the copies agree: `τῶ Ab'
+            # at 1015a16 is about the line's τὸ, τῷ φύεσθαι for τὸ
+            # φύεσθαι, and not about the τῷ that begins the next line.
             props = elsewhere(proposals(reading, tokens))
             conf = confidence(props)
+            # THE LINES EITHER SIDE ONLY WHERE ITS OWN GIVES NOTHING, and
+            # then never above low: OSEO may have filed the note a line out,
+            # or the reading is not what it seems
+            if not props:
+                props = elsewhere(proposals(reading, tokens, starts=(-1, 1)))
+                conf = "low" if props else "none"
             # ONE WORD THE LINE PRINTS AS IT IS: the witness for the text, or
             # a note about something else.  Said, and the word proposed at
             # low confidence, rather than a neighbour hunted for.
@@ -351,15 +465,30 @@ def main(argv=None):
                 for t in tokens[props[0][1]:props[0][2]]:
                     marked = marked.replace(t[0], "*%s*" % t[0], 1)
             body.append("** %s · %s  :%s:\n" % (cite_, text, conf))
+            yours = keep.get((cite_, note))
             body.append(":PROPERTIES:\n:CITE: %s\n:NOTE: %s\n:LEMMA: %s\n"
-                        ":END:\n" % (cite_, note, lemma))
+                        ":PROPOSED: %s\n:END:\n"
+                        % (cite_, note, yours if yours is not None else lemma,
+                           lemma))
+            if yours is not None:
+                body.append("- yours :: kept from your list%s\n"
+                            % ("" if yours else ", left as printed"))
             if lemma:
                 body.append("- reads :: %s] %s\n" % (lemma, text))
             body.append("- why :: %s\n" % why)
             i = pos[key]
             if i > 0:
                 body.append("- line before :: %s\n" % text_of[order[i - 1]])
-            body.append("- line %s :: %s\n" % (cite_, marked))
+            if differs:
+                marked = tlg_lines[key]
+                if props and all(t[2] == 0
+                                 for t in tokens[props[0][1]:props[0][2]]):
+                    for t in tokens[props[0][1]:props[0][2]]:
+                        marked = marked.replace(t[0], "*%s*" % t[0], 1)
+                body.append("- OSEO's line :: %s\n" % text_of[key])
+                body.append("- line %s, the TLG's :: %s\n" % (cite_, marked))
+            else:
+                body.append("- line %s :: %s\n" % (cite_, marked))
             if i + 1 < len(order):
                 body.append("- next line :: %s\n" % text_of[order[i + 1]])
             if len(props) > 1:
@@ -375,6 +504,8 @@ def main(argv=None):
                      "like them\n" % (sum(totals.values()), totals["high"],
                                       totals["medium"], totals["low"],
                                       totals["none"]))
+    if keep:
+        sys.stderr.write("%d of your changes kept\n" % len(keep))
     return 0
 
 
