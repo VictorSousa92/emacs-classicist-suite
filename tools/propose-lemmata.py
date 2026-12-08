@@ -555,13 +555,23 @@ def main(argv=None):
                     if re.search("[:\\]]", token):
                         break
                 if first:
-                    at = next((k for k in range(floor, len(tokens))
-                               if tokens[k][2] == 0 and
-                               (tokens[k][1] == first[0] or (
-                                   len(first[0]) > 3 and
-                                   oa.edits(tokens[k][1], first[0]) <= 1))),
-                              None)
-                    if at is not None:
+                    def is_first(k):
+                        return tokens[k][2] == 0 and (
+                            tokens[k][1] == first[0] or (
+                                len(first[0]) > 3 and
+                                oa.edits(tokens[k][1], first[0]) <= 1))
+                    # AN ORDINAL SAYS WHICH, counted from the line's start:
+                    # `καὶ alt. Ab' is the line's second καί, wherever the
+                    # notes before it were
+                    occ = oa.ordinal_of(text)
+                    hits = [k for k in range(len(tokens)) if is_first(k)]
+                    if occ == -1 and hits:
+                        at = hits[-1]
+                    elif occ > 1 and len(hits) >= occ:
+                        at = hits[occ - 1]
+                    else:
+                        at = next((k for k in hits if k >= floor), None)
+                    if at is not None and at >= floor:
                         floor = at
                 continue
             props = elsewhere(proposals(reading, tokens, floor=floor))

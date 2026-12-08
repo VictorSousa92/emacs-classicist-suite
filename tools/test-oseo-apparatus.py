@@ -1419,6 +1419,69 @@ class ApparatusLatin(unittest.TestCase):
         self.assertTrue(oa.is_sigla("Ab"))
 
 
+class Ordinals(unittest.TestCase):
+    """pr., alt., tert., ult. and their kin: which occurrence of a word on
+    its line a note is about."""
+
+    def test_after_and_before(self):
+        cases = [("καὶ alt. Ab Asc.l: ἡ EΓ", 2),
+                 ("τὸ δὲ alt. om. E", 2),            # after a phrase
+                 ("τὸ pr., alt., tert. om. E", 1),   # the first of a chain
+                 ("καὶ alt. et tert. om. Γ", 2),
+                 ("alterum καὶ om. C E G M", 2),     # before the word
+                 ("post alt. πρὸς add. τὸ A E F M", 2),
+                 ("τὸ ult. om. Ab", -1),
+                 ("ἓν pr. … ὄν EJΓ", 1)]
+        for text, want in cases:
+            self.assertEqual(oa.ordinal_of(text), want, text)
+
+    def test_not_ordinals_of_a_word(self):
+        for text in ("14 καλῶς Ab, corr. man. alt.",   # a second hand
+                     "τὸ alt. rec.",                   # a recension
+                     "E alt. καὶ",                     # after a siglum
+                     "tertium ε",                      # a letter
+                     "primum afuisse ci. Christ"):     # Latin prose
+            self.assertEqual(oa.ordinal_of(text), 1, text)
+
+    def test_placed_on_the_second(self):
+        line = "καὶ γὰρ ὕλη καὶ εἶδος"
+        al = oa.Aligned([((981, "a", 2), line)], [((981, "a", 2), line)])
+        _, found, i = al.place((981, "a", 2), [oa.norm("καὶ")], occurrence=2)
+        self.assertEqual(i, 3)
+        _, found, i = al.place((981, "a", 2), [oa.norm("καὶ")], occurrence=-1)
+        self.assertEqual(i, 3)
+        # MORE THAN THE LINE HAS: as if none -- Bywater's `pr. Kb'
+        _, found, i = al.place((981, "a", 2), [oa.norm("γὰρ")], occurrence=2)
+        self.assertEqual(i, 1)
+
+
+class Columns(unittest.TestCase):
+    """A column's notes filed under another, found as a batch."""
+
+    def test_batch(self):
+        text = {(1036, "a", n): "ἄγνωστος καθʼ αὑτήν ὕλη" for n in range(9, 14)}
+        text.update({(1036, "b", 9): "τοῦ τριγώνου ὡς",
+                     (1036, "b", 11): "σάρκες καὶ ὀστᾶ",
+                     (1036, "b", 12): "ἐπὶ τῶν κύκλων",
+                     (1036, "b", 13): "ὡς ἐν ὕλῃ"})
+        notes = [("1036a.9", "a 9 τοῦ Ab: ἐπὶ τοῦ EJΓ", (1036, "a", 9)),
+                 ("1036a.11", "καὶ pr. AbΓ: ἢ EJ", (1036, "a", 11)),
+                 ("1036a.12", "12 ἐπὶ om. Ab", (1036, "a", 12)),
+                 ("1036a.13", "13 ὕλη E: ὕλης Ab", (1036, "a", 13))]
+        out = oa.column_shifts(notes, text)
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["from"], out[0]["to"]), ("1036a", "1036b"))
+        self.assertEqual([m["move"] for m in out[0]["notes"]],
+                         ["1036b.9", "1036b.11", "1036b.12"])
+
+    def test_two_are_not_a_batch(self):
+        text = {(1036, "a", 9): "ἄγνωστος", (1036, "b", 9): "τοῦ τριγώνου",
+                (1036, "a", 11): "ὕλη", (1036, "b", 11): "σάρκες καὶ"}
+        notes = [("1036a.9", "a 9 τοῦ Ab", (1036, "a", 9)),
+                 ("1036a.11", "καὶ Ab", (1036, "a", 11))]
+        self.assertEqual(oa.column_shifts(notes, text), [])
+
+
 class LineOrder(unittest.TestCase):
     """The notes on a line are in its order: a lemma is looked for after
     the note before it on the line, and only then as before."""

@@ -653,6 +653,65 @@ def elsewhere(key, note, oct_text):
     return best
 
 
+def lemma_run(text):
+    """The first run of Greek in TEXT's lemma part, normalised: the words a
+    note is about.  Its reference off; up to three words."""
+    t = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
+               r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", text)
+    head = re.split(r"\]|:(?![^()]*\))", t, maxsplit=1)[0]
+    run = []
+    for tok in head.split():
+        greek = re.search("[%s]" % GREEK, tok) and not is_sigla(tok)
+        if greek and norm(tok):
+            run.append(norm(tok))
+            if len(run) == 3:
+                break
+        elif run:
+            break
+    return run
+
+
+def column_shifts(notes, oct_text):
+    """Batches of notes OSEO files under the wrong column of a page.
+
+    NOTES are (CITE, NOTE, KEY).  A note FITS a line where every word of its
+    lemma run is on it.  Where at least three notes of a column fit not
+    their own line but the same-numbered line of the page's same other
+    column, and they are at least half that column's notes which do not fit
+    their own lines, they are a batch: [{from, to, notes: [{cite, note,
+    move}]}].  Ross's 1036a holds twelve of 1036b's notes -- `καὶ pr. AbΓ'
+    on a line with no καί, b11 having three."""
+    def fits(run, key):
+        line = oct_text.get(key)
+        if not run or line is None:
+            return False
+        there = {n for _, n in words(line)}
+        return all(w in there for w in run)
+    by_col = {}
+    for c, note, key in notes:
+        if len(key) != 3 or not isinstance(key[1], str) or \
+                not isinstance(key[2], int):
+            continue
+        run = lemma_run(note)
+        if not run or fits(run, key):
+            continue
+        col = by_col.setdefault((key[0], key[1]), {"misfit": 0, "to": {}})
+        col["misfit"] += 1
+        for other in "abcde":
+            k = (key[0], other, key[2])
+            if other != key[1] and fits(run, k):
+                col["to"].setdefault(other, []).append(
+                    {"cite": c, "note": note, "move": cite(k)})
+    out = []
+    for (page, col), d in sorted(by_col.items()):
+        for other, moves in sorted(d["to"].items(), key=lambda x: -len(x[1])):
+            if len(moves) >= 3 and len(moves) * 2 >= d["misfit"]:
+                out.append({"from": "%d%s" % (page, col),
+                            "to": "%d%s" % (page, other), "notes": moves})
+            break
+    return out
+
+
 def key_of(value):
     m = LINE_MS.match(value)
     if m:
@@ -731,9 +790,69 @@ def lemma_words(pieces):
     return out
 
 
+# THE ORDINALS, which say which of a word's occurrences on its line a note
+# is about: `981a 2 καὶ alt. Ab Asc.l: ἡ EΓ' is the second καί of 981a2.
+# `ult.' is the last.  Written after the word or before it -- Jones and
+# Powell's `14 alterum καὶ om. C E G M', `post prius καὶ add. οἱ'.
+ORDINALS = {"pr": 1, "prius": 1, "primum": 1, "prim": 1,
+            "alt": 2, "alterum": 2, "sec": 2, "secundum": 2,
+            "tert": 3, "tertium": 3, "quart": 4, "quartum": 4,
+            "ult": -1, "ultimum": -1}
+# NOT AN ORDINAL OF A WORD next to these: a hand, a scribe, a corrector, a
+# recension, an edition, a speaker, a grammatical person, a passage --
+# `man. alt.', `alt. rec.', `alt. interloc.', `pr. pers.', `alt. loco'.
+ORDINAL_NOT = {"man", "m", "scr", "corr", "rec", "ed", "interloc", "pers",
+               "loco", "lect", "tantum", "anal"}
+
+
+def ordinal_of(text):
+    """The occurrence the ordinal next to TEXT's first lemma word gives: 1,
+    2, ..., or -1 for the last; 1 where there is none.
+
+    ONLY THE LEMMA'S PART, before a `]' or a `:', and only next to its FIRST
+    GREEK WORD, after it or before it.  The first of a chain, `τὸ pr., alt.,
+    tert. om. E'.  Not next to a word of ORDINAL_NOT, nor after a siglum
+    (`E alt.'), nor on a single letter (`tertium ε', a letter of the word,
+    not a word)."""
+    head = re.split(r"\]|:(?![^()]*\))", text, maxsplit=1)[0]
+    toks = head.split()
+
+    def plain(t):
+        return clean(t).strip(".,;:()").lower()
+
+    for g, t in enumerate(toks):
+        if re.search("[%s]" % GREEK, t) and not is_sigla(t):
+            break
+    else:
+        return 1
+    if len(norm(toks[g])) <= 1:
+        return 1
+    # AFTER THE LEMMA'S OWN WORDS, the first run of Greek: `καὶ alt.', and
+    # `τὸ δὲ alt.', the second τὸ δέ -- the search counts the phrase.  Not
+    # `καὶ alt. rec.'
+    e = g
+    while e + 1 < len(toks) and re.search("[%s]" % GREEK, toks[e + 1]) \
+            and not is_sigla(toks[e + 1]) \
+            and plain(toks[e + 1]) not in ORDINALS:
+        e += 1
+    if e + 1 < len(toks) and plain(toks[e + 1]) in ORDINALS:
+        after = plain(toks[e + 2]) if e + 2 < len(toks) else ""
+        if after not in ORDINAL_NOT:
+            return ORDINALS[plain(toks[e + 1])]
+    # BEFORE IT: `alterum καὶ', `post prius καὶ'; not `E alt.', `man. alt.'
+    if g >= 1 and plain(toks[g - 1]) in ORDINALS:
+        before = toks[g - 2] if g >= 2 else ""
+        if plain(before) not in ORDINAL_NOT and not (
+                before and is_sigla(before)
+                and plain(before) not in APPARATUS_LATIN):
+            return ORDINALS[plain(toks[g - 1])]
+    return 1
+
+
 def lemma_occurrence(pieces):
     """Which occurrence on its line a note's first lemma word is: `καὶ3' is
-    the third καί.  1 where the note does not say."""
+    the third καί, `καὶ alt.' the second, `καὶ ult.' the last (-1).  1
+    where the note does not say."""
     head = []
     for text, in_abbr in pieces:
         if in_abbr:
@@ -741,7 +860,14 @@ def lemma_occurrence(pieces):
         head.append(text)
     t = REF.sub("", clean("".join(head)), count=1)
     m = re.match(r"\s*[%s\u0300-\u036f'’ʼ]+(\d)(?!\d)" % GREEK, greekish(t))
-    return int(m.group(1)) if m else 1
+    if m:
+        return int(m.group(1))
+    # A REFERENCE LEFT, Ross's bare `29' or `981a 2': not part of the lemma
+    t = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
+               r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", t)
+    # THE ORDINAL MAY BE AMONG THE WITNESSES' PIECES, `καὶ alt. Ab': the
+    # head stops at the first siglum, which is after it
+    return ordinal_of(t)
 
 
 def join_hyphens(lines):
@@ -1275,6 +1401,18 @@ class Aligned:
                 return [oct_key]
 
         n = len(first_words)
+        # THE LAST ON ITS LINE, `ult.': the last match on the note's own
+        # line, else as the first
+        if occurrence < 0:
+            idx = self.a_by_line.get(oct_key, [])
+            last = [idx[pos] for pos in range(len(idx))
+                    if (floor is None or idx[pos] >= floor)
+                    and len(list(self.a_by_line_span(oct_key, pos, n))) == n
+                    and all(self.same_word(j, w) for j, w in zip(
+                        self.a_by_line_span(oct_key, pos, n), first_words))]
+            if last:
+                return last[-1]
+            occurrence = 1
         for candidates in tiers:
             for k in candidates:
                 idx = self.a_by_line.get(k, [])
@@ -1347,6 +1485,10 @@ class Aligned:
         if i is None:
             i = (self.find(oct_key, first_words, search, occurrence)
                  if first_words else None)
+        # MORE OCCURRENCES THAN THE LINE HAS: not an ordinal after all --
+        # Bywater's `pr. Kb' is Kb's first hand -- and placed as if none
+        if i is None and first_words and occurrence != 1:
+            i = self.find(oct_key, first_words, search, 1)
         found = i is not None
         if i is None:
             idx = self.a_by_line.get(oct_key)
@@ -2756,9 +2898,23 @@ def main(argv=None):
         out = [c for c in typo_candidates(aligned, forms, lemmata,
                                           confusions(corrections))
                if (c["cite"], c["printed"]) not in answered]
+        # A COLUMN'S NOTES FILED UNDER ANOTHER, asked about once, as a batch;
+        # its notes not asked about again one by one
+        in_batch = set()
+        for batch in column_shifts(
+                [(cite(key_of(p.milestones[mid])), note_text(k),
+                  key_of(p.milestones[mid]))
+                 for k, (mid, _) in enumerate(p.notes)
+                 if is_line(p.milestones.get(mid) or "")
+                 and (cite(key_of(p.milestones[mid])), note_text(k))
+                 not in answered_strays],
+                dict(oct_lines)):
+            out.append(dict(batch, kind="column"))
+            in_batch.update((m["cite"], m["note"]) for m in batch["notes"])
         for k in ask:
             c = cite(key_of(p.milestones[p.notes[k][0]]))
             if (c, note_text(k)) not in answered_strays and \
+                    (c, note_text(k)) not in in_batch and \
                     not lost_lemma(REF.sub("", note_text(k), count=1)):
                 q = {"kind": "stray", "cite": c, "note": note_text(k)}
                 # PERHAPS ANOTHER COLUMN'S, where its words are on the line

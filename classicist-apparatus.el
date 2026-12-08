@@ -1167,6 +1167,42 @@ typed in, and the note is filed and read with it.  RET leaves it as it is."
         (n 0)
         (total (length candidates)))
     (catch 'stop
+      ;; A COLUMN'S NOTES FILED UNDER ANOTHER, asked first and once for the
+      ;; batch: Ross's 1036a holds thirteen of 1036b's.  y saves a move for
+      ;; each, n keeps each where it is, both recorded.
+      (dolist (c candidates)
+        (when (equal (plist-get c :kind) "column")
+          (setq n (1+ n))
+          (let* ((moves (plist-get c :notes))
+                 (show (lambda (m)
+                         (format "  %s  %s" (plist-get m :cite)
+                                 (truncate-string-to-width
+                                  (plist-get m :note) 44 nil nil "…")))))
+            (pcase (read-char-choice
+                    (format "%s (%d of %d): %d notes seem to be %s's, e.g.
+%s
+Move them to %s?
+y move them  n leave them  s skip  q stop "
+                            (plist-get c :from) n total (length moves)
+                            (plist-get c :to)
+                            (mapconcat show (seq-take moves 2) "\n")
+                            (plist-get c :to))
+                    '(?y ?n ?s ?q))
+              (?y (dolist (m moves)
+                    (push (list :cite (plist-get m :cite)
+                                :note (plist-get m :note)
+                                :move (plist-get m :move))
+                          answers)))
+              (?n (dolist (m moves)
+                    (push (list :cite (plist-get m :cite)
+                                :note (plist-get m :note)
+                                :exclude :json-false)
+                          answers)))
+              (?s nil)
+              (?q (throw 'stop nil))))))
+      (setq candidates (seq-remove (lambda (c)
+                                     (equal (plist-get c :kind) "column"))
+                                   candidates))
       (dolist (c candidates)
         (setq n (1+ n))
         ;; A STRAY NOTE, which is a different question: whether the note is
