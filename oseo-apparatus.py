@@ -2038,9 +2038,18 @@ def split_entries(text):
     body = unglue(text[len(ref_):])
     head = re.split(r":(?![^()]*\))|\]", body, maxsplit=1)[0]
     seen_greek = sigla_after = False
+    # THE WORD AFTER `ante' OR `post' IS A PLACE, not the entry's reading:
+    # `ante τὸν γρ. Al. καὶ ὥσπερ τῶν μαθηματικῶν' (985b12) is Alexander
+    # writing καὶ ὥσπερ ... before τὸν -- one entry, whose reading comes
+    # after its witness.  It was cut at καὶ.
+    place_next = False
     depth = 0
     for tok in re.finditer(r"\S+", head):
         word = tok.group(0)
+        if depth == 0 and clean(word).strip(".,;:").lower() in ("ante",
+                                                                 "post"):
+            place_next = True
+            continue
         # `γρ.' IS A SIGN AMONG THE WITNESSES, γράφεται, `reads as a
         # variant': Greek, but not a new entry.  `τρόπος codd. Γ γρ. Al.
         # Asc.c: λόγος Al.' at 995a17 is one note, and was split at it.
@@ -2051,6 +2060,12 @@ def split_entries(text):
         if depth == 0 and not word.startswith("("):
             greek = bool(re.search("[%s]" % GREEK, word)) and \
                 not is_sigla(word)
+            if greek and place_next:
+                # THE PLACE, and not a reading
+                place_next = False
+                depth += word.count("(") - word.count(")")
+                depth = max(depth, 0)
+                continue
             if greek and seen_greek and sigla_after:
                 first = (ref_ + body[:tok.start()]).strip()
                 return [first] + split_entries(body[tok.start():].strip())

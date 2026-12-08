@@ -1331,6 +1331,14 @@ class Moved(unittest.TestCase):
 class Graphetai(unittest.TestCase):
     """`γρ.', γράφεται, is a sign among the witnesses, not a new entry."""
 
+    def test_a_reading_after_its_witness(self):
+        # `ante τὸν' is a place; Alexander's reading follows γρ. Al.
+        note = "ante τὸν γρ. Al. καὶ ὥσπερ τῶν μαθηματικῶν"
+        self.assertEqual(oa.split_entries(note), [note])
+        # A NOTE WITH ITS READING before γρ. and another after is still two
+        self.assertEqual(len(oa.split_entries(
+            "λόγος γρ. E ὅρος Ab")), 2)
+
     def test_not_split_at_gr(self):
         note = "τρόπος codd. Γ γρ. Al. Asc.c: λόγος Al."
         self.assertEqual(oa.split_entries(note), [note])
