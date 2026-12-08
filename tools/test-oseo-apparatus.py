@@ -766,6 +766,36 @@ class Whole(unittest.TestCase):
         self.assertIn(':cite "283e.10"', store)
         self.assertIn(':to "283e.11"', store)
 
+    def run_notes(self, lines, notes):
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        out = os.path.join(d, "s.eld")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, notes))
+        with open(tsv, "w", encoding="utf-8") as f:
+            for v, text in lines:
+                k = oa.key_of(v)
+                f.write("%d.%s.%d\t%s\n" % (k[0], k[1], k[2], text))
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main([html, "--corpus", "tlg", "--author", "0059", "--work",
+                     "008", "--tlg", tsv, "--tlg-editor", "Burnet",
+                     "--out", out])
+        with open(out, encoding="utf-8") as f:
+            return f.read()
+
+    def test_an_ellipsis_range(self):
+        # `ὅση … 11 νοητὴ EJΓ' reaches line 11; the range after `ante' in a
+        # transposition is its target, not its reach
+        lines = [("0283e0010-", "καὶ ὅση κινητὴ"), ("0283e0011-", "ὕλη νοητὴ δὲ"),
+                 ("0283e0012-", "διὸ ἡμιόνου")]
+        store = self.run_notes(lines, [
+            ("0283e0010-", "e 10 ὅση … 11 νοητὴ %s: ὅσα κινεῖται W" % T)])
+        self.assertIn(':to "283e.11"', store)
+        store = self.run_notes(lines, [
+            ("0283e0010-", "e 10 ὅση ante διὸ … 12 ἡμιόνου transposui")])
+        self.assertIn(":to nil", store)
+
     def test_a_note_corrected_by_the_reader(self):
         # OSEO's copy prints `ὧς' for the lemma ὧν: asked about as another
         # work's, then corrected, and read as corrected

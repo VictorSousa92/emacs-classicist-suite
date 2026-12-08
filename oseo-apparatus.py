@@ -686,7 +686,13 @@ def column_shifts(notes, oct_text):
         if not run or line is None:
             return False
         there = {n for _, n in words(line)}
-        return all(w in there for w in run)
+        if all(w in there for w in run):
+            return True
+        # ITS LONGEST WORD AND HALF ITS WORDS: `αἱ σάρκες Ab' is Ab adding
+        # the article to b11's σάρκες, and αἱ is not on the line
+        longest = max(run, key=len)
+        return len(longest) >= 4 and longest in there and \
+            2 * sum(1 for w in run if w in there) >= len(run)
     by_col = {}
     for c, note, key in notes:
         if len(key) != 3 or not isinstance(key[1], str) or \
@@ -3064,6 +3070,33 @@ def main(argv=None):
         elif end:
             ep, es, el, ew = end
             to_key = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
+        # A RANGE WITH AN ELLIPSIS, Ross's `ὅση … 11 νοητὴ EJΓ' at 1036a10:
+        # to the line after the `…', on the note's page and column unless it
+        # names them, `περὶ — 1037a 5 νοητή'.  Only a dash was read, and
+        # these notes covered their first line only.
+        if to_key is None and len(oct_key) == 3 and \
+                isinstance(oct_key[2], int):
+            head_ = re.split(r"\]|:(?![^()]*\))", note_text(number),
+                             maxsplit=1)[0]
+            # THE LEMMA ONLY, up to its first Latin word or siglum: in `ἐὰν
+            # … ᾖ ante διὸ … 4 ἡμιόνου transposui' the second range is
+            # where Ross moves it, not the note's reach
+            kept = []
+            head_ = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?"
+                           r"\d+\.?\s+", "", head_)
+            for tok in head_.split():
+                if (re.search(r"[A-Za-z]", tok) and not
+                        re.search("[%s]" % GREEK, tok)) or is_sigla(tok):
+                    break
+                kept.append(tok)
+            head_ = " ".join(kept)
+            m = re.search(r"[…—]\s*(?:(\d{3,4})\s*([a-e])\s*)?(\d+)\s+\S",
+                          head_)
+            if m:
+                end_ = (int(m.group(1)) if m.group(1) else oct_key[0],
+                        m.group(2) or oct_key[1], int(m.group(3)))
+                if end_ > tuple(oct_key):
+                    to_key = end_
         # A NOTE THAT GIVES ITS LINES FIRST, `29, 30 verba uncinis inclusa
         # EΓ Asc.: om. Ab' at 986a29: the two lines it covers, the first its
         # own -- on its page and column, a bare number changing neither
