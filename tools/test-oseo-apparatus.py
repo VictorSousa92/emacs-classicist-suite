@@ -1504,6 +1504,26 @@ class Columns(unittest.TestCase):
         self.assertEqual([m["move"] for m in out[0]["notes"]],
                          ["1036b.9", "1036b.11", "1036b.12"])
 
+    def test_one_left_after_moves(self):
+        # THIRTEEN MOVED ALREADY: the one left over is offered with them
+        text = {(1036, "a", 11): "ὕλη νοητὴ δὲ ἡ ἐν τοῖς αἰσθητοῖς",
+                (1036, "b", 11): "σάρκες καὶ ὀστᾶ τοῦ ἀνθρώπου"}
+        notes = [("1036a.11", "11 αἱ σάρκες Ab", (1036, "a", 11))]
+        self.assertEqual(oa.column_shifts(notes, text), [])
+        out = oa.column_shifts(notes, text, {(1036, "a", "b"): 13})
+        self.assertEqual([m["move"] for m in out[0]["notes"]], ["1036b.11"])
+
+    def test_a_reading_by_its_main_word(self):
+        # `αἱ σάρκες' shares only an article with a11: no lemma guessed
+        a11 = [((1036, "a", 11), "ὕλη νοητὴ δὲ αἱ ἐν τοῖς αἰσθητοῖς")]
+        al = oa.Aligned(a11, a11)
+        self.assertIsNone(al.find_variant((1036, "a", 11),
+                                          [oa.norm("αἱ"), oa.norm("σάρκες")]))
+        b11 = [((1036, "b", 11), "σάρκες καὶ ὀστᾶ τοῦ ἀνθρώπου")]
+        al = oa.Aligned(b11, b11)
+        self.assertIsNotNone(al.find_variant(
+            (1036, "b", 11), [oa.norm("αἱ"), oa.norm("σάρκες")]))
+
     def test_two_are_not_a_batch(self):
         text = {(1036, "a", 9): "ἄγνωστος", (1036, "b", 9): "τοῦ τριγώνου",
                 (1036, "a", 11): "ὕλη", (1036, "b", 11): "σάρκες καὶ"}

@@ -671,7 +671,7 @@ def lemma_run(text):
     return run
 
 
-def column_shifts(notes, oct_text):
+def column_shifts(notes, oct_text, moved=None):
     """Batches of notes OSEO files under the wrong column of a page.
 
     NOTES are (CITE, NOTE, KEY).  A note FITS a line where every word of its
@@ -680,7 +680,12 @@ def column_shifts(notes, oct_text):
     column, and they are at least half that column's notes which do not fit
     their own lines, they are a batch: [{from, to, notes: [{cite, note,
     move}]}].  Ross's 1036a holds twelve of 1036b's notes -- `καὶ pr. AbΓ'
-    on a line with no καί, b11 having three."""
+    on a line with no καί, b11 having three.
+
+    MOVED, {(PAGE, FROM, TO): N}, counts the reader's moves already made
+    from one column to another: a note left over after them is offered with
+    them, though it is one -- `αἱ σάρκες Ab', after thirteen were moved."""
+    moved = moved or {}
     def fits(run, key):
         line = oct_text.get(key)
         if not run or line is None:
@@ -711,7 +716,9 @@ def column_shifts(notes, oct_text):
     out = []
     for (page, col), d in sorted(by_col.items()):
         for other, moves in sorted(d["to"].items(), key=lambda x: -len(x[1])):
-            if len(moves) >= 3 and len(moves) * 2 >= d["misfit"]:
+            before = moved.get((page, col, other), 0)
+            if len(moves) + before >= 3 and \
+                    (len(moves) + before) * 2 >= d["misfit"] + before:
                 out.append({"from": "%d%s" % (page, col),
                             "to": "%d%s" % (page, other), "notes": moves})
             break
@@ -1528,17 +1535,25 @@ class Aligned:
         idx = [j for key in keys for j in self.b_by_line.get(key, [])]
         n = len(reading)
 
+        # THE READING'S MAIN WORD MUST BE THERE, where it has one of four
+        # letters or more: `αἱ σάρκες Ab' shares only an article with any
+        # line but b11's σάρκες, and was written `τοῖς] αἱ σάρκες Ab'.
+        longest = max(reading, key=len)
+
         def common(span):
             pool = list(reading)
             hits = 0
+            main = len(longest) < 4
             for j in span:
                 w = self.b[j][1]
                 for m, r in enumerate(pool):
                     if w == r or (len(r) > 3 and edits(w, r) <= 2):
                         hits += 1
+                        if r == longest:
+                            main = True
                         del pool[m]
                         break
-            return hits
+            return hits if main else 0
 
         best, best_score = None, None
         for start in range(len(idx)):
@@ -2907,6 +2922,16 @@ def main(argv=None):
         # A COLUMN'S NOTES FILED UNDER ANOTHER, asked about once, as a batch;
         # its notes not asked about again one by one
         in_batch = set()
+        # THE READER'S MOVES ALREADY MADE, column to column, which count for
+        # a batch
+        moved_cols = {}
+        for c_ in corrections:
+            if c_.get("note") and c_.get("move"):
+                a_, b_ = key_of_cite(c_["cite"]), key_of_cite(c_["move"])
+                if a_ and b_ and len(a_) == 3 and len(b_) == 3 and \
+                        a_[0] == b_[0] and a_[1] != b_[1]:
+                    k_ = (a_[0], a_[1], b_[1])
+                    moved_cols[k_] = moved_cols.get(k_, 0) + 1
         for batch in column_shifts(
                 [(cite(key_of(p.milestones[mid])), note_text(k),
                   key_of(p.milestones[mid]))
@@ -2914,7 +2939,7 @@ def main(argv=None):
                  if is_line(p.milestones.get(mid) or "")
                  and (cite(key_of(p.milestones[mid])), note_text(k))
                  not in answered_strays],
-                dict(oct_lines)):
+                dict(oct_lines), moved_cols):
             out.append(dict(batch, kind="column"))
             in_batch.update((m["cite"], m["note"]) for m in batch["notes"])
         for k in ask:
