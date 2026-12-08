@@ -511,6 +511,33 @@ kinds of note are merged layer by layer."
     (should (eq (plist-get (car (classicist-apparatus--items store)) :kind)
                 'note))))
 
+;;;; A column's notes filed under another
+
+(ert-deftest classicist-apparatus-test-column-batch ()
+  "A batch moved whole, kept whole, or chosen note by note."
+  (let ((batch (list :kind "column" :from "1036a" :to "1036b"
+                     :notes (list (list :cite "1036a.11" :note "11 αἱ σάρκες Ab"
+                                        :move "1036b.11")
+                                  (list :cite "1036a.16" :note "16 τὸ alt. EJ"
+                                        :move "1036b.16")))))
+    (cl-flet ((answer (keys)
+                (cl-letf (((symbol-function 'read-char-choice)
+                           (lambda (&rest _) (pop keys))))
+                  (classicist-apparatus--ask-typos (list batch)))))
+      ;; WHOLE
+      (should (equal (mapcar (lambda (a) (plist-get a :move))
+                             (answer (list ?y)))
+                     '("1036b.11" "1036b.16")))
+      (should (cl-every (lambda (a) (eq (plist-get a :exclude) :json-false))
+                        (answer (list ?n))))
+      ;; CHOSEN: the first moved, the second kept
+      (let ((got (answer (list ?c ?y ?n))))
+        (should (equal (plist-get (nth 0 got) :move) "1036b.11"))
+        (should (eq (plist-get (nth 1 got) :exclude) :json-false))
+        (should (= (length got) 2)))
+      ;; A SKIP SAVES NOTHING for that note
+      (should (= (length (answer (list ?c ?s ?y))) 1)))))
+
 ;;;; Two editions of one work
 
 (defmacro classicist-apparatus-test--in-dir (&rest body)

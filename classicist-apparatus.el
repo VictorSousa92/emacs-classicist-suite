@@ -1169,7 +1169,8 @@ typed in, and the note is filed and read with it.  RET leaves it as it is."
     (catch 'stop
       ;; A COLUMN'S NOTES FILED UNDER ANOTHER, asked first and once for the
       ;; batch: Ross's 1036a holds thirteen of 1036b's.  y saves a move for
-      ;; each, n keeps each where it is, both recorded.
+      ;; each, n keeps each where it is, both recorded; c goes through them
+      ;; one by one.
       (dolist (c candidates)
         (when (equal (plist-get c :kind) "column")
           (setq n (1+ n))
@@ -1182,12 +1183,12 @@ typed in, and the note is filed and read with it.  RET leaves it as it is."
                     (format "%s (%d of %d): %d notes seem to be %s's, e.g.
 %s
 Move them to %s?
-y move them  n leave them  s skip  q stop "
+y move them  n leave them  c choose  s skip  q stop "
                             (plist-get c :from) n total (length moves)
                             (plist-get c :to)
                             (mapconcat show (seq-take moves 2) "\n")
                             (plist-get c :to))
-                    '(?y ?n ?s ?q))
+                    '(?y ?n ?c ?s ?q))
               (?y (dolist (m moves)
                     (push (list :cite (plist-get m :cite)
                                 :note (plist-get m :note)
@@ -1198,6 +1199,32 @@ y move them  n leave them  s skip  q stop "
                                 :note (plist-get m :note)
                                 :exclude :json-false)
                           answers)))
+              ;; CHOSEN ONE BY ONE: the batch is a guess, and part of it may
+              ;; be right where it is.  Each answer is saved as if the note
+              ;; had been asked about alone.
+              (?c (let ((i 0))
+                    (dolist (m moves)
+                      (setq i (1+ i))
+                      (pcase (read-char-choice
+                              (format "%s (%d of %d in the batch)
+  %s
+Move it to %s?
+y move  n keep  s skip  q stop "
+                                      (plist-get m :cite) i (length moves)
+                                      (truncate-string-to-width
+                                       (plist-get m :note) 56 nil nil "…")
+                                      (plist-get m :move))
+                              '(?y ?n ?s ?q))
+                        (?y (push (list :cite (plist-get m :cite)
+                                        :note (plist-get m :note)
+                                        :move (plist-get m :move))
+                                  answers))
+                        (?n (push (list :cite (plist-get m :cite)
+                                        :note (plist-get m :note)
+                                        :exclude :json-false)
+                                  answers))
+                        (?s nil)
+                        (?q (throw 'stop nil))))))
               (?s nil)
               (?q (throw 'stop nil))))))
       (setq candidates (seq-remove (lambda (c)
