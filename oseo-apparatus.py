@@ -2908,6 +2908,17 @@ def main(argv=None):
         elif end:
             ep, es, el, ew = end
             to_key = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
+        # A NOTE THAT GIVES ITS LINES FIRST, `29, 30 verba uncinis inclusa
+        # EΓ Asc.: om. Ab' at 986a29: the two lines it covers, the first its
+        # own -- on its page and column, a bare number changing neither
+        if to_key is None and len(oct_key) == 3 and \
+                isinstance(oct_key[2], int):
+            # Ross's `29, 30'; Burnet's `e 10, 11', a page and section first
+            m = re.match(r"^\s*(?:\d{3,4}\s*)?(?:[a-e]\s+)?(\d+)\s*[,–-]"
+                         r"\s*(\d+)\b", note_text(number))
+            if m and int(m.group(1)) == oct_key[2] and \
+                    int(m.group(2)) > oct_key[2]:
+                to_key = (oct_key[0], oct_key[1], int(m.group(2)))
         # A VARIANT-ONLY NOTE, its lemma not found because it gives none:
         # what the TLG prints there, a `]', and the note as printed -- the
         # user's form.  Filed at the line where that stretch begins, and no

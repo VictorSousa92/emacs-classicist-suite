@@ -742,6 +742,30 @@ class Whole(unittest.TestCase):
         self.assertIn(':note "δεῖν βTW: εἶναι Ast"', store)
         self.assertIn(":lemma-found t", store)
 
+    def test_a_note_that_gives_its_lines_first(self):
+        # `29, 30 verba uncinis inclusa EΓ Asc.: om. Ab': lines 29 and 30
+        d = tempfile.mkdtemp()
+        html, tsv = os.path.join(d, "p.html"), os.path.join(d, "t.tsv")
+        out = os.path.join(d, "s.eld")
+        lines = [("0283e0010-", "καὶ γὰρ [ἐγένετο τὴν ἡλικίαν] ἀλλὰ"),
+                 ("0283e0011-", "μαίων [ἐπὶ γέροντι] ἀπεφήνατο")]
+        notes = [("0283e0010-", "e 10, 11 verba uncinis inclusa %s: om. W"
+                  % T)]
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, notes))
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("283.e.10\tκαὶ γὰρ [ἐγένετο τὴν ἡλικίαν] ἀλλὰ\n"
+                    "283.e.11\tμαίων [ἐπὶ γέροντι] ἀπεφήνατο\n")
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            oa.main([html, "--corpus", "tlg", "--author", "0059", "--work",
+                     "008", "--tlg", tsv, "--tlg-editor", "Burnet",
+                     "--out", out])
+        with open(out, encoding="utf-8") as f:
+            store = f.read()
+        self.assertIn(':cite "283e.10"', store)
+        self.assertIn(':to "283e.11"', store)
+
     def test_a_note_corrected_by_the_reader(self):
         # OSEO's copy prints `ὧς' for the lemma ὧν: asked about as another
         # work's, then corrected, and read as corrected
