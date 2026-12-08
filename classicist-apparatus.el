@@ -1487,6 +1487,219 @@ an OSEO import, or a NEW that says neither its span nor its pages."
                   (append (classicist-apparatus--read-json-file corrections)
                           answers))))))))
 
+;;;; ------------------------------------------------------------------
+;;;; THE ANSWERS, seen and changed
+
+(defun classicist-apparatus--plist-keys (plist)
+  "The keys of PLIST, in order."
+  (let (out)
+    (while plist
+      (push (car plist) out)
+      (setq plist (cddr plist)))
+    (nreverse out)))
+
+(defun classicist-apparatus--answer-line (answer)
+  "ANSWER, a plist from a work\\='s corrections file, as one line to read and
+edit: CITE | word: PRINTED | as AS, or CITE | note: NOTE | WHAT.
+
+WHAT is `kept\\=', `left out\\=', `move LINE\\=', `lemma WORDS]\\=', `lemma
+none\\=' (as printed) and `edit TEXT\\=', joined by `; \\=' -- `edit\\=' last,
+being free text.  An answer of another shape is written as `json\\=' and its
+JSON, and read back as it was."
+  (let ((cite (plist-get answer :cite))
+        (keys (classicist-apparatus--plist-keys answer)))
+    (cond
+     ((and (plist-get answer :printed)
+           (cl-every (lambda (k) (memq k '(:cite :printed :as))) keys))
+      (format "%s | word: %s | %s" cite (plist-get answer :printed)
+              (if (plist-get answer :as)
+                  (concat "as " (plist-get answer :as))
+                "as printed")))
+     ((and (plist-get answer :note)
+           (cl-every (lambda (k) (memq k '(:cite :note :exclude :move :lemma
+                                                 :edit)))
+                     keys)
+           (cl-some (lambda (k) (memq k '(:exclude :move :lemma :edit))) keys))
+      (let (parts)
+        (when (plist-member answer :exclude)
+          (push (if (eq (plist-get answer :exclude) t) "left out" "kept")
+                parts))
+        (when (plist-get answer :move)
+          (push (concat "move " (plist-get answer :move)) parts))
+        (when (plist-member answer :lemma)
+          (let ((lemma (or (plist-get answer :lemma) "")))
+            (push (if (string-empty-p lemma) "lemma none"
+                    (concat "lemma " lemma))
+                  parts)))
+        (when (plist-get answer :edit)
+          (push (concat "edit " (plist-get answer :edit)) parts))
+        (format "%s | note: %s | %s" cite (plist-get answer :note)
+                (string-join (nreverse parts) "; "))))
+     (t (format "%s | json %s" (or cite "?")
+                (let ((json-null nil)) (json-encode answer)))))))
+
+(defun classicist-apparatus--parse-answer-line (line)
+  "LINE, as `classicist-apparatus--answer-line\\=' writes it, as a plist;
+nil for a blank line or a `#\\=' comment.  Signals an error otherwise."
+  (let ((l (string-trim line)))
+    (cond
+     ((or (string-empty-p l) (string-prefix-p "#" l)) nil)
+     ((string-match "\\`\\([^ |]+\\) | json \\(.*\\)\\'" l)
+      (let ((json-object-type 'plist) (json-array-type 'list))
+        (json-read-from-string (match-string 2 l))))
+     ((string-match "\\`\\([^ |]+\\) | word: \\(.*?\\) | as \\(.*\\)\\'" l)
+      (let ((as (match-string 3 l)))
+        (list :cite (match-string 1 l) :printed (match-string 2 l)
+              :as (unless (equal as "printed") as))))
+     ((string-match "\\`\\([^ |]+\\) | note: \\(.*?\\) | \\(.*\\)\\'" l)
+      (let ((out (list :cite (match-string 1 l) :note (match-string 2 l)))
+            (rest (match-string 3 l)))
+        (while (not (string-empty-p rest))
+          (let* ((edit (string-prefix-p "edit " rest))
+                 (cut (and (not edit) (string-search "; " rest)))
+                 (part (if (or edit (not cut)) rest (substring rest 0 cut))))
+            (setq rest (if (or edit (not cut)) "" (substring rest (+ cut 2))))
+            (cond
+             ((equal part "kept") (setq out (plist-put out :exclude :json-false)))
+             ((equal part "left out") (setq out (plist-put out :exclude t)))
+             ((string-prefix-p "move " part)
+              (setq out (plist-put out :move (string-trim (substring part 5)))))
+             ((equal part "lemma none") (setq out (plist-put out :lemma "")))
+             ((string-prefix-p "lemma " part)
+              (setq out (plist-put out :lemma (substring part 6))))
+             ((string-prefix-p "edit " part)
+              (setq out (plist-put out :edit (substring part 5))))
+             (t (error "Not an answer: `%s'" part)))))
+        out))
+     (t (error "Not an answer line: %s" l)))))
+
+(defun classicist-apparatus--write-answers (corrections answers)
+  "Write ANSWERS, plists, as the whole of CORRECTIONS, a JSON file; the
+file as it was is kept beside it as `.before-answers\\='."
+  (when (file-exists-p corrections)
+    (copy-file corrections (concat corrections ".before-answers") t))
+  (let ((json-null nil) (coding-system-for-write 'utf-8))
+    (with-temp-file corrections
+      (insert (json-encode (vconcat answers))))))
+
+(defvar-local classicist-apparatus--answers-file nil
+  "In an answers buffer: the corrections file it was made from.")
+
+(defvar classicist-apparatus-answers-mode-map
+  (let ((m (make-sparse-keymap)))
+    (keymap-set m "C-c C-c" #'classicist-apparatus-answers-save)
+    (keymap-set m "C-c C-k" #'classicist-apparatus-answers-quit)
+    m)
+  "Keys in an answers buffer.")
+
+(define-derived-mode classicist-apparatus-answers-mode text-mode "Answers"
+  "A work\\='s answers, a line each, to change, delete or add.
+\\<classicist-apparatus-answers-mode-map>\\[classicist-apparatus-answers-save] saves them, \\[classicist-apparatus-answers-quit] leaves them as they were.
+They take effect at the next import."
+  (setq-local truncate-lines t))
+
+(defun classicist-apparatus-answers (corpus author work)
+  "The answers given for CORPUS AUTHOR WORK\\='s imports, to read and change.
+
+EVERY ANSWER, a line: the typos corrected or kept, notes kept or left out,
+moved, corrected, given a lemma.  Change, delete or add lines, and save:
+the next import reads them.  From a browser on the work, or its bar."
+  (interactive
+   (let ((r (if (derived-mode-p 'classicist-apparatus-mode)
+                classicist-apparatus--store
+              (classicist-apparatus--reference))))
+     (unless r (user-error "From a browser or its apparatus bar"))
+     (list (plist-get r :corpus) (plist-get r :author) (plist-get r :work))))
+  (let* ((file (classicist-apparatus--corrections-file corpus author work))
+         (answers (classicist-apparatus--read-json-file file))
+         (buffer (get-buffer-create
+                  (format "*Answers %s%s-%s*" corpus author work))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "# The answers for %s %s:%s, from %s
+# A line each:  CITE | word: PRINTED | as WORD   or   | as printed
+#               CITE | note: NOTE | kept / left out / move LINE /
+#                      lemma WORDS] / lemma none / edit TEXT, joined by `; '
+# CITE and the note or word are how the import knows it: leave them.
+# Change, delete or add lines; C-c C-c saves, C-c C-k leaves them.
+
+" (upcase corpus) author work (abbreviate-file-name file)))
+        (dolist (a answers)
+          (insert (classicist-apparatus--answer-line a) "\n")))
+      (classicist-apparatus-answers-mode)
+      (setq classicist-apparatus--answers-file file)
+      (set-buffer-modified-p nil)
+      (goto-char (point-min))
+      (forward-line 6))
+    (pop-to-buffer buffer)))
+
+(defun classicist-apparatus-answers-save ()
+  "Save this buffer\\='s answers as the work\\='s, for the next import."
+  (interactive)
+  (unless classicist-apparatus--answers-file
+    (user-error "Not an answers buffer"))
+  (let ((answers nil) (n 0))
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (setq n (1+ n))
+        (let ((line (buffer-substring-no-properties
+                     (line-beginning-position) (line-end-position))))
+          (condition-case err
+              (let ((a (classicist-apparatus--parse-answer-line line)))
+                (when a (push a answers)))
+            (error (user-error "Line %d: %s" n (error-message-string err)))))
+        (forward-line 1)))
+    (classicist-apparatus--write-answers classicist-apparatus--answers-file
+                                         (nreverse answers))
+    (set-buffer-modified-p nil)
+    (message "%d answers saved; they take effect at the next import"
+             (length answers))))
+
+(defun classicist-apparatus-answers-quit ()
+  "Leave the answers as they were saved."
+  (interactive)
+  (set-buffer-modified-p nil)
+  (quit-window t))
+
+(defun classicist-apparatus-move-note (&optional position)
+  "Move the note at POSITION, or point, to another line, typed.
+
+FOR A NOTE OSEO FILES UNDER THE WRONG LINE that no question asked about:
+Ross\\='s `10 καὶ om. EJΓ\\=' under 1036a10 is 1036b10\\='s.  The move is saved
+as the note\\='s answer, beside any lemma given it, and the next import
+files it there."
+  (interactive)
+  (let* ((item (get-text-property (or position (point))
+                                  'classicist-apparatus-item))
+         (entry (plist-get item :entry))
+         (key (plist-get entry :key))
+         (store classicist-apparatus--store))
+    (unless entry (user-error "No note here"))
+    (unless key
+      (user-error "This note has no answer key: import the work again first"))
+    (let* ((to (string-trim
+                (read-string (format "Move %s's note to the line (as 1036b10): "
+                                     (car key)))))
+           (file (classicist-apparatus--corrections-file
+                  (plist-get store :corpus) (plist-get store :author)
+                  (plist-get store :work)))
+           (answers (classicist-apparatus--read-json-file file))
+           (found nil))
+      (when (string-empty-p to) (user-error "No line given"))
+      (dolist (a answers)
+        (when (and (equal (plist-get a :cite) (car key))
+                   (equal (plist-get a :note) (cadr key)))
+          (setq found t)
+          (plist-put a :move to)))
+      (unless found
+        (setq answers (append answers (list (list :cite (car key)
+                                                  :note (cadr key)
+                                                  :move to)))))
+      (classicist-apparatus--write-answers file answers)
+      (message "Saved: %s's note moves to %s at the next import" (car key) to))))
+
 (defun classicist-apparatus--target-file (corpus author work new)
   "Where NEW, a store made from a saved page, is filed, as (FILE . REPLACE).
 
@@ -2286,6 +2499,8 @@ The browser\\='s own citation face, so the two columns read as one."
     (keymap-set m "<backtab>" #'classicist-apparatus-previous-tab)
     (keymap-set m "o" #'classicist-apparatus-open-link)
     (keymap-set m "E" #'classicist-apparatus-errata)
+    (keymap-set m "m" #'classicist-apparatus-move-note)
+    (keymap-set m "A" #'classicist-apparatus-answers)
     (keymap-set m "n" #'next-line)
     (keymap-set m "p" #'previous-line)
     m)
@@ -3024,7 +3239,9 @@ to import one")
 (defcustom classicist-apparatus-keys
   '((classicist-apparatus-bar . "C-c v v")
     (classicist-apparatus-import . "C-c v i")
-    (classicist-apparatus-errata . "C-c v e"))
+    (classicist-apparatus-errata . "C-c v e")
+    (classicist-apparatus-import-oseo . "C-c v o")
+    (classicist-apparatus-answers . "C-c v a"))
   "The keys this file binds in a browser buffer, as (COMMAND . KEY).
 Nil for a KEY binds nothing.  Consulted when the keys are installed, so set
 it before the browser loads.

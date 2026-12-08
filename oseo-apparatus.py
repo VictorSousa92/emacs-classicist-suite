@@ -872,12 +872,13 @@ def lemma_occurrence(pieces):
             break
         head.append(text)
     t = REF.sub("", clean("".join(head)), count=1)
+    # A REFERENCE LEFT, Ross's bare `29' or `981a 2', taken off FIRST: before
+    # it, the digit of Walzer and Mingay's `19 καὶ1 om. Marc.' was not seen
+    t = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
+               r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", t)
     m = re.match(r"\s*[%s\u0300-\u036f'’ʼ]+(\d)(?!\d)" % GREEK, greekish(t))
     if m:
         return int(m.group(1))
-    # A REFERENCE LEFT, Ross's bare `29' or `981a 2': not part of the lemma
-    t = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
-               r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", t)
     # THE ORDINAL MAY BE AMONG THE WITNESSES' PIECES, `καὶ alt. Ab': the
     # head stops at the first siglum, which is after it
     return ordinal_of(t)
@@ -3026,6 +3027,9 @@ def main(argv=None):
             continue
         # MOVED BY THE READER to the line it belongs to, OSEO having filed it
         # under another: placed, and kept, as that line's
+        # THE NOTE AS THE ANSWERS KNOW IT, before any move: what the bar
+        # moves it by, and the answers buffer lists it as
+        answer_key = [cite(oct_key), note_text(number)]
         moved_to = moves_given.get((cite(oct_key), note_text(number)))
         if moved_to:
             oct_key = moved_to
@@ -3167,6 +3171,7 @@ def main(argv=None):
             # the TLG; nil where the TLG agrees or the note is not a reading.
             "against": smart,
             "oct": cite(oct_key),
+            "key": answer_key,
             # t found; `missing' looked for and not found, which the bar
             # shows faintly with a `?'; nil where there was no Greek lemma
             # to look for, or no TLG to look in.

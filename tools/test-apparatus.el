@@ -511,6 +511,71 @@ kinds of note are merged layer by layer."
     (should (eq (plist-get (car (classicist-apparatus--items store)) :kind)
                 'note))))
 
+;;;; The answers, seen and changed
+
+(ert-deftest classicist-apparatus-test-answer-lines ()
+  "Every kind of answer written as a line and read back as it was."
+  (dolist (a (list (list :cite "983a.17" :printed "τεθεωρκόσι" :as "τεθεωρηκόσι")
+                   (list :cite "993a.18" :printed "πράγματες" :as nil)
+                   (list :cite "981b.8" :note "οἰόμεθα recc." :exclude :json-false)
+                   (list :cite "988a.1" :note "988a 1–2 οὐκ ἄρʼ Susemihl"
+                         :exclude t)
+                   (list :cite "1036a.11" :note "11 αἱ σάρκες Ab"
+                         :move "1036b.11" :lemma "σάρκες]")
+                   (list :cite "1019b.6" :note "6 τὸ … τὸ recc." :lemma "")
+                   ;; AN EDIT IS FREE TEXT, `;' and `|' and all
+                   (list :cite "1048a.23" :note "ὧς codd. Γ Al.: ὡς ci. Christ"
+                         :edit "ὧν codd. Γ Al.; ὡς ci. Christ")
+                   ;; ANOTHER SHAPE, kept as JSON
+                   (list :cite "1.1.1.1" :note "x" :future "y")))
+    (let ((back (classicist-apparatus--parse-answer-line
+                 (classicist-apparatus--answer-line a))))
+      (should (equal (sort (classicist-apparatus--plist-keys back) #'string<)
+                     (sort (classicist-apparatus--plist-keys a) #'string<)))
+      (dolist (k (classicist-apparatus--plist-keys a))
+        (should (equal (plist-get back k) (plist-get a k))))))
+  (should-not (classicist-apparatus--parse-answer-line "# a comment"))
+  (should-not (classicist-apparatus--parse-answer-line "   "))
+  (should-error (classicist-apparatus--parse-answer-line "nonsense")))
+
+(ert-deftest classicist-apparatus-test-move-from-the-bar ()
+  "`m' in the bar saves a move beside the note's other answers."
+  (let* ((dir (make-temp-file "apparatus-" t))
+         (classicist-apparatus-directory dir)
+         (file (classicist-apparatus--corrections-file "tlg" "0086" "025")))
+    (unwind-protect
+        (progn
+          (classicist-apparatus--write-answers
+           file (list (list :cite "1036a.11" :note "11 αἱ σάρκες Ab"
+                            :lemma "τοῖς]")))
+          (with-temp-buffer
+            (classicist-apparatus-mode)
+            (setq classicist-apparatus--store
+                  (list :corpus "tlg" :author "0086" :work "025"))
+            (let ((inhibit-read-only t))
+              (insert (propertize
+                       "note" 'classicist-apparatus-item
+                       (list :entry (list :key (list "1036a.11"
+                                                     "11 αἱ σάρκες Ab")))))
+              (insert (propertize
+                       "note" 'classicist-apparatus-item
+                       (list :entry (list :key (list "1036a.10"
+                                                     "10 καὶ om. EJΓ"))))))
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _) "1036b.11")))
+              (classicist-apparatus-move-note 1))
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _) "1036b.10")))
+              (classicist-apparatus-move-note 5)))
+          (let ((got (classicist-apparatus--read-json-file file)))
+            ;; THE LEMMA KEPT, the move added; a new answer for the other
+            (should (equal (plist-get (nth 0 got) :move) "1036b.11"))
+            (should (equal (plist-get (nth 0 got) :lemma) "τοῖς]"))
+            (should (equal (plist-get (nth 1 got) :move) "1036b.10"))
+            (should (= (length got) 2))
+            (should (file-exists-p (concat file ".before-answers")))))
+      (delete-directory dir t))))
+
 ;;;; A column's notes filed under another
 
 (ert-deftest classicist-apparatus-test-column-batch ()
