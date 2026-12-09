@@ -14,6 +14,7 @@ page they do not name, and the reordering rules the user asked for.
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -1772,6 +1773,103 @@ class Proposals(unittest.TestCase):
         self.assertIn({"cite": "980a.1", "printed": "x", "as": "y"}, got)
         self.assertEqual(len(got), 3)
         self.assertTrue(os.path.exists(out + ".before-lemmata"))
+
+
+class TlgPosition(unittest.TestCase):
+    """Where the TLG prints each lemma, for a tool setting the TLG's text
+    with the apparatus: the line, the words and their occurrence on it, and
+    for a range its end.  With the same edition, the note's own line."""
+
+    run_book = Whole.run_book
+
+    def entry(self, store, cite):
+        """The fields of the entry filed at CITE, as a dict of strings."""
+        m = re.search(r'\(:cite "%s".*?:tlg-cite (\S+) :tlg-words ("[^"]*"|nil)'
+                      r' :tlg-occurrence (\S+) :tlg-end-cite (\S+)'
+                      r' :tlg-end-words ("[^"]*"|nil) :tlg-end-occurrence (\S+)'
+                      r' :tlg-lemma ("[^"]*"|nil)' % re.escape(cite), store,
+                      re.S)
+        self.assertIsNotNone(m, "no entry at %s" % cite)
+        keys = ("cite", "words", "occurrence", "end-cite", "end-words",
+                "end-occurrence", "lemma")
+        return {k: v.strip('"') for k, v in zip(keys, m.groups())}
+
+    def test_a_reference_before_the_lemma(self):
+        # `981a 2' AT THE HEAD OF THE NOTE: no lemma was read past it, and
+        # nothing was looked for -- 180 found of Metaphysics A's 581
+        line = "καὶ ἡ τέχνη καὶ ἡ ἐπιστήμη"
+        store = self.run_book([("0981a0002-", line)], [("981a.2", line)],
+                              [("0981a0002-", "981a 2 καὶ alt. %s: ἡ %s"
+                                % (W, T))])
+        e = self.entry(store, "981a.2")
+        self.assertEqual((e["cite"], e["words"], e["occurrence"]),
+                         ("981a.2", "καὶ", "2"))
+
+    def test_a_range(self):
+        line = "καὶ διὰ τοῦτο ταῦτα φρονιμώτερα καὶ μαθητικώτερα"
+        store = self.run_book([("0980b0021-", line)], [("980b.21", line)],
+                              [("0980b0021-", "ταῦτα … καὶ %s: τὰ μὲν %s"
+                                % (W, T))])
+        e = self.entry(store, "980b.21")
+        self.assertEqual((e["words"], e["occurrence"]), ("ταῦτα", "1"))
+        # the line's SECOND καί, the first standing before ταῦτα
+        self.assertEqual((e["end-cite"], e["end-words"],
+                          e["end-occurrence"]), ("980b.21", "καὶ", "2"))
+        self.assertEqual(e["lemma"], "ταῦτα … καὶ")
+
+    def test_a_bare_reading_keeps_its_line(self):
+        # `ποιεῖν W' is W's reading of the line's ποιεῖ: not the next line's
+        # ποιεῖν, which a search for it as a lemma found
+        store = self.run_book(
+            [("0981b0003-", "ποιεῖ μὲν ἄψυχα"), ("0981b0004-", "ποιεῖν δέ")],
+            [("981b.3", "ποιεῖ μὲν ἄψυχα"), ("981b.4", "ποιεῖν δέ")],
+            [("0981b0003-", "ποιεῖν %s" % W)])
+        e = self.entry(store, "981b.3")
+        self.assertEqual(e["words"], "ποιεῖ")
+        self.assertIn('"ποιεῖ] ποιεῖν W"', store)
+
+    def test_not_the_page_before(self):
+        # WITH THE SAME EDITION the note's line is the TLG's: OSEO files a
+        # Plato note a page late, not a Ross note
+        store = self.run_book(
+            [("0988a0005-", "οὐ γὰρ ἔστιν"), ("0989a0005-", "οὐδὲ μέν")],
+            [("988a.5", "οὐ γὰρ ἔστιν"), ("989a.5", "οὐδὲ μέν")],
+            [("0989a0005-", "γὰρ %s: δὲ %s" % (W, T))])
+        self.assertIn('(:cite "989a.5"', store)
+        self.assertNotIn('(:cite "988a.5"', store)
+
+    def test_a_reading_differing_in_accents(self):
+        # `ταῦτα' is a reading of ταὐτὰ: the same letters, another word
+        line = "ταὐτὰ λέγειν ἐν τοῖς ὅροις"
+        al = oa.Aligned([((1038, "a", 21), line)], [((1038, "a", 21), line)])
+        # without them, ταὐτὰ alone is taken for the reading itself, and
+        # passed over for a stretch a word too long
+        self.assertNotEqual(al.find_variant((1038, "a", 21),
+                                            [oa.norm("ταῦτα")]), (0, 1))
+        self.assertEqual(al.find_variant((1038, "a", 21), [oa.norm("ταῦτα")],
+                                         printed=[oa.accented("ταῦτα")]),
+                         (0, 1))
+
+    def test_a_witness_reading_before_the_colon(self):
+        # neither side the text's: `εἴ τι W: ἥτις T' is about εἴ τις
+        line = "ἐπιστημῶν ἐστί, κἂν εἴ τις τῶν θείων εἴη"
+        store = self.run_book([("0983a0007-", line)], [("983a.7", line)],
+                              [("0983a0007-", "εἴ τι %s: ἥτις %s" % (W, T))])
+        self.assertIn('"εἴ τις] εἴ τι W: ἥτις T"', store)
+        self.assertEqual(self.entry(store, "983a.7")["words"], "εἴ τις")
+
+    def test_over_a_line_break_whole(self):
+        # `τούτων τῶν' over the break, the TLG cutting τού- | των: given
+        # whole, to be found across the two lines, and no end of its own
+        store = self.run_book(
+            [("0989b0009-", "εἶχε γὰρ ἄν τι τούτων"),
+             ("0989b0010-", "τῶν χρωμάτων")],
+            [("989b.9", "εἶχε γὰρ ἄν τι τού-"),
+             ("989b.10", "των τῶν χρωμάτων")],
+            [("0989b0009-", "τούτων τῶν %s: τῶν τούτων %s" % (W, T))])
+        e = self.entry(store, "989b.9")
+        self.assertEqual(e["words"], "τούτων τῶν")
+        self.assertEqual(e["end-cite"], "nil")
 
 
 class Dump(unittest.TestCase):

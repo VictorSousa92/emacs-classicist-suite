@@ -671,6 +671,80 @@ def lemma_run(text):
     return run
 
 
+def tlg_position(aligned, tlg_lines, place_i, n_first, end_i, vspan,
+                 ell_end):
+    """Where the TLG prints a note's lemma, as a dict of `cite', `words',
+    `occurrence', and for a range or a lemma over a line break `end-cite',
+    `end-words', `end-occurrence'; with `lemma', the lemma to print.
+
+    FROM WHAT PLACING THE NOTE FOUND: the OCT word the lemma begins at
+    (PLACE_I, N_FIRST words), or the TLG words a bare reading stands for
+    (VSPAN); the OCT word a range ends at (END_I), or the word after an
+    ellipsis (ELL_END, its line or None for the lemma's own).  Empty where
+    nothing was found, or the TLG has no words there."""
+    b = aligned.b
+
+    def run(js):
+        k = b[js[0]][2]
+        seq = [b[x][1] for x in js]
+        lo = tlg_lines[k][0]
+        occ = 1 + sum(1 for q in range(lo, js[0])
+                      if [b[y][1] for y in range(q, q + len(seq))] == seq
+                      and all(b[y][2] == k for y in range(q, q + len(seq))))
+        return cite(k), " ".join(b[x][0] for x in js), occ
+
+    if vspan:
+        j1, j2 = vspan
+    elif place_i is not None:
+        span = aligned.tlg_span(place_i, place_i + max(n_first, 1))
+        if not span:
+            return {}
+        j1, j2 = span
+    else:
+        return {}
+    if j2 <= j1:
+        return {}
+    out = {}
+    # A RANGE: its first word and its last
+    je = None
+    if end_i is not None:
+        sp = aligned.tlg_span(end_i, end_i + 1)
+        if sp and sp[1] > sp[0]:
+            je = sp[1] - 1
+    elif ell_end:
+        line, word = ell_end
+        w = norm(word)
+        k0 = b[j1][2]
+        want = line if line else k0
+        for x in range(j1 + 1, len(b)):
+            if b[x][2] != want and b[x][2] > want:
+                break
+            if b[x][2] == want and b[x][1] == w:
+                je = x
+                break
+    if je is not None and je > j1:
+        out["cite"], out["words"], out["occurrence"] = run([j1])
+        out["end-cite"], out["end-words"], out["end-occurrence"] = run([je])
+        out["lemma"] = "%s … %s" % (b[j1][0], b[je][0])
+        return out
+    # A LEMMA: its words on its first line, and on its last where it runs
+    # over a line break
+    k1, kl = b[j1][2], b[j2 - 1][2]
+    out["cite"], out["words"], out["occurrence"] = run(
+        [x for x in range(j1, j2) if b[x][2] == k1])
+    # OVER ONE LINE BREAK, the lemma whole: `τούτων τῶν χρωμάτων', the TLG
+    # breaking `τού- | των' there, is found across the two lines by its
+    # words together, its occurrence that of its words on the first
+    if kl != k1 and tlg_lines[kl][0] == tlg_lines[k1][1] + 1:
+        out["words"] = " ".join(b[x][0] for x in range(j1, j2))
+    elif kl != k1:
+        out["end-cite"], out["end-words"], out["end-occurrence"] = run(
+            [x for x in range(j1, j2) if b[x][2] == kl])
+    out["lemma"] = re.sub(r"-\s+", "", " ".join(b[x][0]
+                                                for x in range(j1, j2)))
+    return out
+
+
 def column_shifts(notes, oct_text, moved=None):
     """Batches of notes OSEO files under the wrong column of a page.
 
@@ -749,6 +823,11 @@ def lemma(pieces):
             break
         head.append(text)
     t = REF.sub("", clean("".join(head)), count=1)
+    # A REFERENCE LEFT, Ross's `981a 2', `26', `21–22', `29, 30' at the head
+    # of a note: taken off, or no word of the lemma was read and nothing was
+    # looked for -- 180 lemmata found of Metaphysics A's 581 notes
+    t = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
+               r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", t)
     model = "]" if "]" in t else ":"
     t = re.split(r"[\]:]", t, maxsplit=1)[0]
     t = greekish(t)
@@ -1408,7 +1487,10 @@ class Aligned:
         # one line.  Searching on through the lines and pages either side
         # took `ὅσαι E' from 1029b9 to 1031b9; not found on its line, the
         # lemma is looked for as before, by the caller.
-        if floor is not None:
+        # AND WITH THE SAME EDITION, whose lines are the TLG's: `ποιεῖν
+        # recc.' at 981b3 met 981b4's ποιεῖν, and `γὰρ Γ' at 989a5 went to
+        # 988a5, a page late being OSEO's way with Plato and not with Ross
+        if floor is not None or getattr(self, "own_line", False):
             tiers = ([oct_key], [])
 
             def around(_):
@@ -1514,7 +1596,7 @@ class Aligned:
             return None, False, None
         return self.b[j][2], found, i
 
-    def find_variant(self, tlg_key, reading, lines=1):
+    def find_variant(self, tlg_key, reading, lines=1, printed=None):
         """The TLG words a variant-only note is about, as (J1, J2), or None.
 
         A NOTE THAT PRINTS ONLY A READING AND ITS WITNESS -- `ἀκηκόαμεν
@@ -1548,7 +1630,13 @@ class Aligned:
             for j in span:
                 w = self.b[j][1]
                 for m, r in enumerate(pool):
-                    if w == r or (len(r) > 3 and edits(w, r) <= 2):
+                    # A SHORT WORD A LETTER LONGER OR SHORTER, the rest the
+                    # same: the reading's τι is the text's τις at 983a7.
+                    # Not one letter for another, which made δέ of δή.
+                    if w == r or (len(r) > 3 and edits(w, r) <= 2) or (
+                            min(len(w), len(r)) >= 2
+                            and abs(len(w) - len(r)) == 1
+                            and (w.startswith(r) or r.startswith(w))):
                         hits += 1
                         if r == longest:
                             main = True
@@ -1574,7 +1662,12 @@ class Aligned:
                 # `ἔοικεν ἡμᾶς'.
                 if hits < max(1, n - 1):
                     continue
-                if [self.b[j][1] for j in span] == list(reading):
+                # THE TLG PRINTING THE READING ITSELF, accents and all where
+                # PRINTED gives them: `ταῦτα EJ' is a reading of 1038a21's
+                # ταὐτὰ, and without accents the two were one word
+                if [self.b[j][1] for j in span] == list(reading) and (
+                        printed is None or
+                        [accented(self.b[j][0]) for j in span] == printed):
                     continue
                 score = (hits, -(length - hits), -abs(length - n))
                 if best_score is None or score > best_score:
@@ -2291,6 +2384,9 @@ def variant_only(note, sigla=()):
     if ":" in note or "]" in note or re.search(
             r"\b(om|add|secl|del|transp|post|ante)\.", note):
         return None
+    # A REFERENCE FIRST, `21–22 μὲν καθόλου recc.': not part of the reading
+    note = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
+                  r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", note)
     out = []
     tokens = note.split()
     witness = False
@@ -2876,6 +2972,13 @@ def main(argv=None):
         aligned = Aligned(sorted(oct_lines, key=lambda kv: kv[0])
                           if blocks else oct_lines, tlg)
 
+    # WHERE EACH TLG LINE'S WORDS BEGIN AND END in the aligned text, for
+    # `tlg_position'
+    tlg_lines = {}
+    if aligned:
+        aligned.own_line = bool(same)
+        for x, (_, _, k) in enumerate(aligned.b):
+            tlg_lines.setdefault(k, [x, x])[1] = x
     forms_main = load_forms(args.forms) if same and args.forms and \
         os.path.exists(args.forms) else None
     left_out, ask = strays(p.notes, p.milestones, oct_lines, p.sigla)
@@ -3044,10 +3147,21 @@ def main(argv=None):
         first, end, _model = lemma(pieces)
         occurrence = lemma_occurrence(pieces)
         key, to_key, ok, smart = oct_key, None, False, None
+        # WHERE ON THE TLG'S LINES THE LEMMA WAS FOUND, for a tool setting
+        # the TLG's text with this apparatus: the OCT word it begins at, the
+        # one a range ends at, the TLG words a bare reading stands for
+        place_i, end_i, vspan, ell_end = None, None, None, None
+        # A BARE READING IS NOT A LEMMA: `ποιεῖν recc.' is what recc. read
+        # for the text's ποιεῖ, and looked for as a lemma it was found where
+        # the text does read ποιεῖν, a line on.  Filed by its own line, it is
+        # read below, against the words it stands for.
+        bare = variant_only(note, p.sigla) is not None
         if aligned:
-            placed, ok, i = aligned.place(oct_key, first,
+            placed, ok, i = aligned.place(oct_key, [] if bare else first,
                                           occurrence=occurrence,
                                           floor=floor_at.get(oct_key))
+            if ok and not getattr(aligned, "partial", False):
+                place_i = i
             if placed is not None:
                 key = placed
             if ok:
@@ -3061,7 +3175,9 @@ def main(argv=None):
             if end:
                 ep, es, el, ew = end
                 ekey = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
-                tk, _, _ = aligned.place(ekey, [norm(ew)])
+                tk, end_ok, end_at = aligned.place(ekey, [norm(ew)])
+                if end_ok:
+                    end_i = end_at
                 if tk and tk != key:
                     to_key = tk
             # THE TLG'S READING UNDER THE LEMMA, for a lemma found and not a
@@ -3119,13 +3235,19 @@ def main(argv=None):
                     break
                 kept.append(tok)
             head_ = " ".join(kept)
-            m = re.search(r"[…—]\s*(?:(\d{3,4})\s*([a-e])\s*)?(\d+)\s+\S",
+            m = re.search(r"[…—]\s*(?:(\d{3,4})\s*([a-e])\s*)?(\d+)\s+(\S+)",
                           head_)
             if m:
                 end_ = (int(m.group(1)) if m.group(1) else oct_key[0],
                         m.group(2) or oct_key[1], int(m.group(3)))
                 if end_ > tuple(oct_key):
                     to_key = end_
+                    ell_end = (end_, m.group(4))
+            else:
+                # ON THE SAME LINE: `ἐὰν … ᾖ', `τὸ … διελεῖν'
+                m = re.search(r"[…—]\s*([^\d\s]\S*)", head_)
+                if m and re.search("[%s]" % GREEK, m.group(1)):
+                    ell_end = (None, m.group(1))
         # A NOTE THAT GIVES ITS LINES FIRST, `29, 30 verba uncinis inclusa
         # EΓ Asc.: om. Ab' at 986a29: the two lines it covers, the first its
         # own -- on its page and column, a bare number changing neither
@@ -3148,18 +3270,44 @@ def main(argv=None):
             reading_words = variant_only(note, p.sigla)
             if reading_words:
                 span = aligned.find_variant(
-                    key, [norm(w) for w in reading_words])
+                    key, [norm(w) for w in reading_words],
+                    printed=[accented(w) for w in reading_words])
                 if span:
                     j1, j2 = span
+                    vspan = (j1, j2)
                     printed = " ".join(w for w, _, _ in aligned.b[j1:j2])
                     smart = "%s] %s" % (printed, note)
                     tlg_covered.update(range(j1, j2))
                     key, ok = aligned.b[j1][2], True
                     rewritten += 1
+        # A WITNESS'S READING BEFORE THE COLON, neither side the text's:
+        # `εἴ τι Ab1: ἥτις E' at 983a7 is about the line's εἴ τις, `τὰ μὲν
+        # οὖν Ab: μὲν οὖν τὰ recc.' about its οὖν τὰ μὲν.  Its lemma not
+        # found, the first reading is matched against the line as a bare
+        # reading is, and the note written against the words it stands for.
+        # ALSO WHERE ONLY ITS FIRST WORD WAS FOUND, as for a bare reading:
+        # εἴ is on 983a7, τι is not.
+        if aligned and (not ok or getattr(aligned, "partial", False)) and \
+                place_i is None and not end and key is not None and \
+                vspan is None and first and ":" in note and \
+                "]" not in note and not bare:
+            span = aligned.find_variant(
+                key, [norm(w) for w in first],
+                printed=[accented(w) for w in first])
+            if span:
+                j1, j2 = span
+                vspan = (j1, j2)
+                printed = " ".join(w for w, _, _ in aligned.b[j1:j2])
+                smart = "%s] %s" % (printed, note)
+                tlg_covered.update(range(j1, j2))
+                key, ok = aligned.b[j1][2], True
+                rewritten += 1
         note_words_at.setdefault(key, []).append(
             [n for _, n in words(unglue(note))])
         note_raw_at.setdefault(key, []).append(note)
         three = len(key) == 3 and isinstance(key[1], str)
+        tlg_at = tlg_position(aligned, tlg_lines, place_i, len(first),
+                              end_i, vspan, ell_end) if aligned else {}
         entries.append({
             "cite": cite(key),
             "page": str(key[0]) if three else None,
@@ -3172,6 +3320,17 @@ def main(argv=None):
             "against": smart,
             "oct": cite(oct_key),
             "key": answer_key,
+            # WHERE THE TLG PRINTS THE LEMMA: its line, its words as printed
+            # there and which occurrence of them on the line; a range or a
+            # lemma broken over a line has its end the same way.  Counted
+            # as `find_lemma' counts, word sequence by word sequence.
+            "tlg-cite": tlg_at.get("cite"),
+            "tlg-words": tlg_at.get("words"),
+            "tlg-occurrence": tlg_at.get("occurrence"),
+            "tlg-end-cite": tlg_at.get("end-cite"),
+            "tlg-end-words": tlg_at.get("end-words"),
+            "tlg-end-occurrence": tlg_at.get("end-occurrence"),
+            "tlg-lemma": tlg_at.get("lemma"),
             # t found; `missing' looked for and not found, which the bar
             # shows faintly with a `?'; nil where there was no Greek lemma
             # to look for, or no TLG to look in.
