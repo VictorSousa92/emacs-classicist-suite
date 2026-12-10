@@ -397,6 +397,41 @@ class Variants(unittest.TestCase):
                   (" corr. vel ", False), ("T", True)]
         self.assertEqual(oa.lemma(pieces)[0], [oa.norm("γνούσῃ")])
 
+    def test_run_together_after_the_colon(self):
+        # Ross: a note on τῷ ἐλαχίστῳ and one on μετρεῖται (983a17), the
+        # second printed inside the first's reading
+        self.assertEqual(
+            oa.split_entries("17 τῷ ἐλαχίστῳ Ab γρ. E Al.: τῶν οὐκ ἐλαχίστων "
+                             "E Asc.c μετρῆται Ab"),
+            ["17 τῷ ἐλαχίστῳ Ab γρ. E Al.: τῶν οὐκ ἐλαχίστων E Asc.c",
+             "μετρῆται Ab"])
+        # a line of its own, 988b1 and b2
+        self.assertEqual(oa.split_entries("ὕλη Ab 2 τὸ ἓν Bonitz: τὰ ἐν codd. Al."),
+                         ["ὕλη Ab", "2 τὸ ἓν Bonitz: τὰ ἐν codd. Al."])
+        # a siglum run on to its colon is the same entry (EN 1128b33)
+        self.assertEqual(oa.split_entries("33. τὰ τοιαῦτα Kb Γ:ταῦτα Lb Mb"),
+                         ["33. τὰ τοιαῦτα Kb Γ:ταῦτα Lb Mb"])
+        # capitals are manuscripts, though `AD' spells Latin (Rep. 340e7)
+        self.assertEqual(oa.split_entries("e7 οὖν om. F νῦν δὴ AD: νῦν F"),
+                         ["e7 οὖν om. F", "νῦν δὴ AD: νῦν F"])
+
+    def test_one_note_however_it_runs_on(self):
+        for one in [
+                # one more reading after a comma (1001a1)
+                "1001a 1 post ἑτέρας add. λέγειν Ab, λέγει J2",
+                # the editor's comment quoting Greek (Jaeger)
+                "33 ὅσαι Π Alp: ὅσα Ab sscr. E γρ edd.; ὅσαι tenendum est",
+                "ἐνόντα Alc recc.; οἱ λόγοι intellege; cf. 1035a22",
+                "τοῦ scripsi; τὸ codd. pendet a τῷ μὴ προσκατηγορεῖσθαι",
+                # a reference, not a note (Thucydides, Slings)
+                "περὶ] παρὰ Arist. Ἀθ. Πολ. 18. 3 (nisi ad vi. 57. 3 spectat)",
+                "d6 ἐκ– d7 πέτρας Od. τ 163",
+                "c6 δεχοίμεθα Apc, κατα- punctis deleto"]:
+            self.assertEqual(oa.split_entries(one), [one])
+        # but a `;' can end one of Ross's notes (1045b19)
+        self.assertEqual(len(oa.split_entries(
+            "19 ἕν om. EJΓ; ἓν καὶ γρ. E: τὸ μὲν Casaubon: ἕν, τὸ μὲν ci. Bonitz")), 2)
+
     def test_sigla_are_not_unglued(self):
         # βT is two sigla; τότ'TW a lemma and its sigla
         oa.GREEK_SIGLA.update({"β"})
@@ -1626,6 +1661,74 @@ def load_tool(name):
     return m
 
 
+class OneLetterWords(unittest.TestCase):
+    def test_an_ordinal_on_the_article(self):
+        # ἡ and ἢ are words with an ordinal; a bare letter is not
+        self.assertEqual(oa.ordinal_of("ἡ alt. om. J"), 2)            # 1089a35
+        self.assertEqual(oa.ordinal_of("ἡ alt.… 32 ταύτης in marg. J"), 2)
+        self.assertEqual(oa.ordinal_of("tertium ε om. E"), 1)
+
+
+class LexicalWord(unittest.TestCase):
+    """A one-word lemma on its own word, by breathing and iota subscript."""
+
+    def test_the_word_itself_on_the_line(self):
+        # 1019a16, `ἡ ἐν ἑτέρῳ ἢ ᾗ ἕτερον, οἷον ἡ'
+        line = "ἡ ἐν ἑτέρῳ ἢ ᾗ ἕτερον, οἷον ἡ".split()
+        b = [(w, oa.norm(w), (1019, "a", 16)) for w in line]
+        lines = {(1019, "a", 16): (0, len(b) - 1)}
+        self.assertEqual(oa.lexical_alternative(b, lines, 0, "ἢ"), 3)
+        self.assertEqual(oa.lexical_alternative(b, lines, 0, "ᾗ"), 4)
+        self.assertEqual(oa.lexical_alternative(b, lines, 0, "ἡ"), 0)
+        # an accent added by an enclitic is the same word: ἥ τε (1013a20)
+        b2 = [(w, oa.norm(w), (1013, "a", 20)) for w in "διὸ ἥ τε φύσις".split()]
+        self.assertEqual(oa.lexical_alternative(
+            b2, {(1013, "a", 20): (0, 3)}, 1, "ἡ"), 1)
+
+
+class Chapters(unittest.TestCase):
+    """The OCT's chapters, from OSEO's bold numbers: the TLG has none."""
+
+    def book(self, rows):
+        """A book's page: a title, then ROWS of (MILESTONE, TEXT, BOLD)."""
+        out = ['<html><body><div class="div1"><h2><span sortable-milestone='
+               '"title-" id="t" class="lineMilestone"></span>Ζ</h2>'
+               '<span sortable-milestone="1037b0007-" id="t0" '
+               'class="lineMilestone"></span>']
+        for n, (ms, text, bold) in enumerate(rows):
+            out.append('<li>%s<span sortable-milestone="%s" id="m%d" '
+                       'class="lineMilestone"></span><span class="textNode">'
+                       '%s</span></li>' % ("<b>%s</b>" % bold if bold else "",
+                                           ms, n, text))
+        out.append('</div></body></html>')
+        p = oa.Page()
+        p.feed("".join(out))
+        return p
+
+    def test_by_the_line_after_the_number(self):
+        p = self.book([("1037b0008-", "Νῦν δὲ λέγωμεν", "12"),
+                       ("1037b0009-", "περὶ ὁρισμοῦ", None),
+                       ("1038b0001-", "Ἐπεὶ δὲ περὶ", "3")])
+        chapters, said = oa.chapters_of(p)
+        # Ζ's 13 printed `3', and said; no chapter 1 before the first line
+        self.assertEqual(chapters, [{"cite": "1037b.8", "chapter": 12},
+                                    {"cite": "1038b.1", "chapter": 13}])
+        self.assertTrue(any("13 printed `3'" in x for x in said))
+
+    def test_the_first_chapter_unmarked(self):
+        p = self.book([("1042a0003-", "Ἐκ δὴ τῶν εἰρημένων", None),
+                       ("1042b0009-", "Ἐπεὶ δʼ ἡ μὲν", "2"),
+                       ("1043a0029-", "Δεῖ δὲ μὴ ἀγνοεῖν", "4")])
+        chapters, said = oa.chapters_of(p)
+        # chapter 1 at the first line WITH TEXT, not the empty one before
+        self.assertEqual([(c["cite"], c["chapter"]) for c in chapters],
+                         [("1042a.3", 1), ("1042b.9", 2), ("1043a.29", 4)])
+        # and none on a page that is not a book's beginning
+        p.titled = False
+        self.assertEqual(oa.chapters_of(p)[0][0]["chapter"], 2)
+        self.assertTrue(any("no chapter 3 marked" in x for x in said))
+
+
 class Proposals(unittest.TestCase):
     """tools/propose-lemmata.py: the words a reading without a lemma is
     about, on Ross's own examples."""
@@ -1638,6 +1741,34 @@ class Proposals(unittest.TestCase):
         props = self.pl.elsewhere(self.pl.proposals(r, tokens))
         p = props[0]
         return " ".join(t[0] for t in tokens[p[1]:p[2]]), p[3]
+
+    def test_a_particle_inside_another(self):
+        # μὲν Ab at 1047b7 is the line's μέντοι, not its οὐ
+        line = "μετρηθῆναι οὐ μέντοι μετρηθήσεσθαι—ὁ μὴ λογιζόμενος τὸ"
+        self.assertEqual(self.best("μὲν", line)[0], "μέντοι")
+        # its head before its tail: μηδὲ Ab at 1063a1 is about μὴ
+        line = "τὸ αὐτὸ φαίνεται τοῖς μὲν γλυκὺ τοῖς δὲ τοὐναντίον, μὴ"
+        self.assertEqual(self.best("μηδὲ", line)[0], "μὴ")
+        # and Ross's οὐκέτι for the witnesses' οὐκ ἔστι (1043b30)
+        line = "ἐάν τε νοητὴ ᾖ· ἐξ ὧν δ' αὕτη πρώτων, οὐκέτι, εἴπερ τὶ"
+        self.assertEqual(self.best("οὐκ ἔστι", line)[0], "οὐκέτι")
+
+    def test_what_is_proposed_for(self):
+        r = lambda t: self.pl.reading_of(t, {})
+        # a question asks about a word of the line (1044a32)
+        self.assertEqual(r("an δέ?"),
+                         (["δέ"], "a question: the word it asks about"))
+        # the first of several readings (1009b22), with its hand (986a8),
+        # its count (987a9) or what a scribe did (1020a8)
+        self.assertEqual(r("ἔχη E: εἶχον Γ")[0], ["ἔχη"])
+        self.assertEqual(r("ἡ δεκὰς τελεία δοκεῖ in marg. E1")[0],
+                         ["ἡ", "δεκὰς", "τελεία", "δοκεῖ"])
+        self.assertEqual(r("παρʼ ὧν bis Ab")[0], ["παρʼ", "ὧν"])
+        self.assertEqual(r("ἕν τε fecit E")[0], ["ἕν", "τε"])
+        # a note that names its word is not proposed for
+        for t in ["ταῦτα] τὰ Kb", "οὐδʼ om. Ab",
+                  "post ἑτέρας add. λέγειν Ab, λέγει J2"]:
+            self.assertEqual(r(t), (None, None))
 
     def test_one_word(self):
         line = "ἐστίν, καὶ διὰ τοῦτο τὴν τέχνην τῆς ἐμπειρίας ἡγούμεθα"

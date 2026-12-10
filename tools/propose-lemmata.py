@@ -122,6 +122,20 @@ def suffix_len(a, b):
     return n
 
 
+# THE PARTICLES MADE OF SHORT ONES, normalised, with their parts: a witness
+# that reads μέν where the text has μέντοι (1047b7, `μὲν Ab') has dropped
+# the -τοι, and its μέν is about the μέντοι of the line, not about a
+# particle that only shares a class with it.
+COMPOUND = {"μεντοι": ("μεν", "τοι"), "μενουν": ("μεν", "ουν"),
+            "τοινυν": ("τοι", "νυν"), "καιτοι": ("και", "τοι"),
+            "ητοι": ("η", "τοι"), "ουδε": ("ου", "δε"), "μηδε": ("μη", "δε"),
+            "ουτε": ("ου", "τε"), "μητε": ("μη", "τε"), "ειτε": ("ει", "τε"),
+            "ωστε": ("ως", "τε"), "γουν": ("γε", "ουν"),
+            "ουκουν": ("ουκ", "ουν"), "ουκετι": ("ουκ", "ετι"),
+            "μηκετι": ("μη", "ετι"), "δηπου": ("δη", "που"),
+            "δητα": ("δη",), "ουκ": ("ου",), "ουχ": ("ου",)}
+
+
 def likeness(r, w):
     """How much the reading's word R is like the text's word W, both
     (ORIGINAL, NORMALISED): (SCORE, WHY), SCORE 0 for not at all."""
@@ -143,6 +157,15 @@ def likeness(r, w):
             return 60, "another form of the same word, %s" % name
         return 78, "another form of the same word, %s" % name
     short = min(len(rn), len(wn))
+    # ONE PARTICLE INSIDE ANOTHER, μέν in μέντοι, either way round: above a
+    # short word a letter apart, which is chance, and well above a particle
+    # for a particle, which is only their class.  ITS HEAD BEFORE ITS TAIL:
+    # Ab's `μηδὲ' at 1063a1 is about the line's last μὴ, not its τοῖς δὲ.
+    if rn in COMPOUND.get(wn, ()) or wn in COMPOUND.get(rn, ()):
+        part, whole = (rn, wn) if wn in COMPOUND else (wn, rn)
+        return (64 if COMPOUND[whole][0] == part else 63), \
+            "a particle with or without its other half, %s in %s" % (
+                part, whole)
     if len(rn) <= 3 or len(wn) <= 3:
         # SHORT WORDS only by their like: `δὴ' for δὲ, `τὸ' for τὰ
         if (rn in SHORT or len(rn) <= 3) and (wn in SHORT or len(wn) <= 4) \
@@ -313,6 +336,62 @@ def confidence(props):
     return "low"
 
 
+# THE WORDS THAT SAY WHERE OR BY WHOM, between a reading and its witness or
+# before it: `in marg. E1', `bis Ab', `fort. Al.', `ex Al. ci. Bonitz',
+# `γρ. E'.  Not words of the reading.
+HOW_READ = {"in", "marg", "bis", "fort", "ex", "ci", "γρ", "sscr", "ut", "vid",
+            "et", "aliquos", "coniecisse", "refert", "fecit", "facit", "ter",
+            "pr", "alt"}
+
+
+def reading_of(text, sigla):
+    """(READING, KIND) for a note whose first reading has no lemma: READING
+    the Greek words, KIND what sort of note it is; (None, None) for a note
+    that names its word or is no reading at all.
+
+    variant_only takes only the plainest, a reading and its witness, and so
+    left out of the list 58 notes the placing could not anchor: the first of
+    several readings, `ἔχη E: εἶχον Γ' (1009b22); a reading with its hand
+    or its place, `ἡ δεκὰς τελεία δοκεῖ in marg. E1', `παρʼ ὧν bis Ab'; a
+    conjecture's own Latin, `εἴρηκεν ex Al. ci. Bonitz'.  AND A QUESTION,
+    `an δέ?' (1044a32), whose word is the line's to find as a reading's is."""
+    plain = oa.variant_only(re.sub(r"(?<=\s)ci\.\s+", "", text), sigla)
+    if plain:
+        return plain, None
+    t = text.strip()
+    q = re.fullmatch(r"(?:\d+\s+)?an\s+(.+?)\s*\?\s*", t)
+    if q:
+        words = [w for w in q.group(1).split()
+                 if re.search("[%s]" % oa.GREEK, w)]
+        return (words or None), "a question: the word it asks about"
+    if "]" in t or re.search(r"\b(om|add|secl|del|transp|post|ante|cf)\.",
+                             t.split(":")[0]):
+        return None, None
+    head = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?\d+"
+                  r"(?:\s*[,–-]\s*\d+)?\.?\s+", "", t.split(":")[0])
+    out, witness = [], False
+    for tok in head.split():
+        bare = oa.clean(tok).strip(".,;:()")
+        if oa.is_sigla(tok) or bare in sigla or \
+                bare.lower().rstrip(".") in HOW_READ | oa.WITNESS_WORDS:
+            witness = witness or not bare.lower().rstrip(".") in HOW_READ \
+                or bare.lower().startswith(("γρ", "ci"))
+            if out:
+                # the reading has ended; a hand or a place may come first
+                witness = True
+                break
+            continue
+        w = re.fullmatch(r"([%s\u0300-\u036f'’ʼ⟨⟩]+)\d?[,.;·]?" % oa.GREEK,
+                         oa.greekish(oa.clean(tok)))
+        if not w:
+            return None, None
+        out.append(w.group(1))
+    if not out:
+        return None, None
+    return out, ("the first of several readings" if ":" in t
+                 else "a reading with its hand or its source")
+
+
 def notes_of(path, sigla_pages=()):
     """The page's notes as the import keys them: (CITE, NOTE, TEXT, KEY,
     PIECES),
@@ -445,7 +524,7 @@ def main(argv=None):
                 needed.update(n for _, n in oa.words(t))
             for *_, text, _key, _pieces in notes:
                 needed.update(oa.norm(w) for w in
-                              (oa.variant_only(text, p.sigla) or []))
+                              (reading_of(text, p.sigla)[0] or []))
         for t in tlg_lines.values():
             needed.update(n for _, n in oa.words(t))
         load_lemmata(forms_path, needed)
@@ -490,8 +569,7 @@ def main(argv=None):
                 continue
             # `ci.', coniecit, between a reading and its scholar: `δὴ ci.
             # Bonitz' is a conjecture, proposed for like any reading
-            reading = oa.variant_only(re.sub(r"(?<=\s)ci\.\s+", "", text),
-                                      p.sigla)
+            reading, kind = reading_of(text, p.sigla)
             # `γρ.' IS THE WITNESS'S, γράφεται, a reading in the margin: not
             # a word of the reading
             reading = [(r, oa.norm(r)) for r in reading or []
@@ -531,6 +609,12 @@ def main(argv=None):
             own0 = next((k for k, t in enumerate(tokens) if t[2] == 0),
                         len(tokens))
             floor = max(floor, own0)
+            # THE FIRST OF SEVERAL READINGS IS USUALLY THE LEMMA, `τὸ Ab: τὰ
+            # E', and is on the line: only one that is not is proposed for
+            if kind == "the first of several readings" and reading and \
+                    all(r[1] in {t[1] for t in tokens if t[2] == 0}
+                        for r in reading):
+                reading, kind = None, None
             if not reading:
                 # A NOTE WITH ITS OWN LEMMA moves the line on to where its
                 # lemma begins, at or after the last
@@ -626,6 +710,8 @@ def main(argv=None):
             if lemma:
                 body.append("- reads :: %s] %s\n" % (lemma, text))
             body.append("- why :: %s\n" % why)
+            if kind:
+                body.append("- kind :: %s\n" % kind)
             i = pos[key]
             if i > 0:
                 body.append("- line before :: %s\n" % text_of[order[i - 1]])

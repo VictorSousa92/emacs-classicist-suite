@@ -1416,7 +1416,9 @@ an OSEO import, or a NEW that says neither its span nor its pages."
                                      :entries
                                      (funcall kept (funcall entries-of old)
                                               (funcall entries-of new))))))
-        (dolist (key '(:departures :left-out))
+        ;; THE OCT'S CHAPTERS as well, each by the line it begins on, so
+        ;; that the store has every book's and not only the last page's
+        (dolist (key '(:departures :left-out :chapters))
           (setq merged (plist-put merged key
                                   (funcall kept (plist-get old key)
                                            (plist-get new key)))))

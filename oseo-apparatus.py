@@ -305,6 +305,23 @@ class Page(html.parser.HTMLParser):
         # that names them: OSEO's Thucydides V-VIII has none, and was taken
         # for another edition than the TLG's, which is the same.
         self.meta_editors = []
+        # THE CHAPTERS, as the OCT prints them and OSEO keeps them: a bold
+        # number in the text, `<b>2</b>', before the chapter's first line --
+        # which the TLG, numbering by Bekker's pages only, does not have.
+        # [{"n": N, "row": the line's [KEY, TEXT]}]; the row, and not its
+        # index, so that resolve_bare's numbers reach it.
+        self.chapters = []
+        self.chapter_next = None      # a number read, its line not yet begun
+        self.bold = None              # the text of a <b> in the main text
+        self.in_text = False          # past the work's first milestone
+        self.titled = False           # the page opens with a book's title
+
+    def take_chapter(self):
+        """The line just begun is the first of the chapter read before it."""
+        if self.chapter_next is not None:
+            self.chapters.append({"n": self.chapter_next,
+                                  "row": self.lines[-1]})
+            self.chapter_next = None
 
     def feed(self, data):
         super().feed(data)
@@ -388,6 +405,9 @@ class Page(html.parser.HTMLParser):
             name = clean(a["content"]).strip()
             if name and name not in self.meta_editors:
                 self.meta_editors.append(name)
+        if tag == "b" and self.in_text and self.pieces is None and \
+                self.other is None and self.role() in (None, "text"):
+            self.bold = ""
         if tag == "span" and "lineMilestone" in cls and a.get("id"):
             v = a.get("sortable-milestone") or ""
             self.milestones[a["id"]] = v
@@ -416,9 +436,14 @@ class Page(html.parser.HTMLParser):
                 self.line = v
                 self.line_id = a["id"]
                 self.lines.append([v, ""])
+            if v == "title-" or full or BARE_MS.match(v):
+                self.in_text = True
+            if v == "title-":
+                self.titled = True
             if full:
                 self.line = v
                 self.lines.append([v, ""])
+                self.take_chapter()
             elif BARE_MS.match(v) and not (self.lines
                                            and self.lines[-1][0] == v):
                 self.bare.append({"line": len(self.lines), "id": a["id"],
@@ -426,6 +451,7 @@ class Page(html.parser.HTMLParser):
                                   "next": None})
                 self.line = v
                 self.lines.append([v, ""])
+                self.take_chapter()
         if tag == "div" and "paratextContainer" in cls:
             if "paradiamond" in cls:
                 self.container = next((c[len("legend-"):] for c in cls
@@ -488,6 +514,10 @@ class Page(html.parser.HTMLParser):
         self.stack.append((tag, role))
 
     def handle_endtag(self, tag):
+        if tag == "b" and self.bold is not None:
+            if self.bold.strip().isdigit():
+                self.chapter_next = int(self.bold.strip())
+            self.bold = None
         if tag == "abbr":
             self.abbr = None
             if self.any_abbr is not None:
@@ -511,6 +541,8 @@ class Page(html.parser.HTMLParser):
                 break
 
     def handle_data(self, data):
+        if self.bold is not None:
+            self.bold += data
         if self.any_abbr is not None:
             self.any_abbr[1] += data
         r = self.role()
@@ -671,8 +703,35 @@ def lemma_run(text):
     return run
 
 
+ORDINAL_WORD = re.compile(r"(?:pr|alt|tert|quart|ult|prius|alterum)\.?")
+
+
+def lexical(word):
+    """WORD's letters with its breathing and iota subscript, its accents off:
+    what tells the article ἡ from the conjunction ἢ and the relative ᾗ,
+    and lets ἥ τε stay the article it is."""
+    w = unicodedata.normalize("NFD", word.lower())
+    return "".join(c for c in w if c.isalpha() or c in "\u0313\u0314\u0345")
+
+
+def lexical_alternative(b, tlg_lines, j, printed):
+    """The TLG word to take for a one-word lemma PRINTED where J was found
+    by its letters alone: J itself, unless J is another word -- ἡ for the
+    lemma ἢ, ᾗ for ἡ, ἐν for ἕν -- and the line has the word itself, when
+    the one of those nearest J.  At 1019a16, `ἡ ἐν ἑτέρῳ ἢ ᾗ ἕτερον', the
+    notes on ἢ and on ᾗ had all been put on the first ἡ."""
+    k = b[j][2]
+    if not printed or lexical(b[j][0]) == lexical(printed):
+        return j
+    lo, hi = tlg_lines[k]
+    alt = [x for x in range(lo, hi + 1)
+           if b[x][2] == k and b[x][1] == b[j][1]
+           and lexical(b[x][0]) == lexical(printed)]
+    return min(alt, key=lambda x: abs(x - j)) if alt else j
+
+
 def tlg_position(aligned, tlg_lines, place_i, n_first, end_i, vspan,
-                 ell_end):
+                 ell_end, printed=None):
     """Where the TLG prints a note's lemma, as a dict of `cite', `words',
     `occurrence', and for a range or a lemma over a line break `end-cite',
     `end-words', `end-occurrence'; with `lemma', the lemma to print.
@@ -704,6 +763,10 @@ def tlg_position(aligned, tlg_lines, place_i, n_first, end_i, vspan,
         return {}
     if j2 <= j1:
         return {}
+    if not vspan and n_first == 1 and j2 == j1 + 1 and end_i is None \
+            and not ell_end:
+        j1 = lexical_alternative(b, tlg_lines, j1, printed)
+        j2 = j1 + 1
     out = {}
     # A RANGE: its first word and its last
     je = None
@@ -910,14 +973,18 @@ def ordinal_of(text):
     toks = head.split()
 
     def plain(t):
-        return clean(t).strip(".,;:()").lower()
+        return clean(t).strip(".,;:()…").lower()
 
     for g, t in enumerate(toks):
         if re.search("[%s]" % GREEK, t) and not is_sigla(t):
             break
     else:
         return 1
-    if len(norm(toks[g])) <= 1:
+    # A LETTER, `tertium ε', has neither breathing nor accent; the article
+    # and the conjunction, ἡ and ἢ, are words: `ἡ alt.… 32 ταύτης' (1072a31)
+    if len(norm(toks[g])) <= 1 and not re.search(
+            "[\u0300-\u036f\u0313\u0314\u0342\u0345]",
+            unicodedata.normalize("NFD", clean(toks[g]))):
         return 1
     # AFTER THE LEMMA'S OWN WORDS, the first run of Greek: `καὶ alt.', and
     # `τὸ δὲ alt.', the second τὸ δέ -- the search counts the phrase.  Not
@@ -2280,57 +2347,196 @@ def strays(notes, milestones, oct_lines, sigla=()):
     return left_out, ask
 
 
+# WORDS THAT NAME A WITNESS, or the editor himself, as sigla do: a reading
+# `codd.' or `recc.' have, one Ross `scripsi'.  Words of the apparatus's
+# Latin all the same -- not sigla -- but a reading is closed by them.
+WITNESS_WORDS = {"codd", "recc", "rec", "cett", "vulgo", "edd", "scripsi",
+                 "addidi", "seclusi", "inclusi", "supplevi", "conieci"}
+# WORDS THAT SAY WHAT HAPPENED TO THE LEMMA, which stand for a reading after
+# a `:' -- `τὸ alt. EJ Asc.: om. Ab' -- as Greek does.
+WHAT_HAPPENED = {"om", "add", "del", "secl", "transp", "incl"}
+ARTICLE = {"ὁ", "ἡ", "τὸ", "τό", "τοῦ", "τῷ", "τὸν", "τόν", "τὴν", "τήν", "τῆς",
+           "τῇ", "οἱ", "αἱ", "τὰ", "τά", "τῶν", "τοῖς", "ταῖς", "τοὺς", "τούς",
+           "τὰς", "τάς"}
+# A LINE OF ITS OWN, after the sigla of the entry before: `ὕλη Ab 2 τὸ ἓν
+# Bonitz' at 988b1 is a note on b1 and one on b2, run together by OSEO.
+LINE_AHEAD = re.compile(r"^(?:\d{3,4}\s*)?(?:[a-e]\s+)?\d+(?:\s*[\u2013-]\s*\d+)?"
+                        r"(?:\s*,\s*\d+)*\.?\s+(?=[%s<\[\u27e8\u2039\u2020])"
+                        % GREEK)
+
+
+def witnesses(word):
+    """Whether WORD is sigla for split_entries: as is_sigla has it, or a run
+    of the page's Greek sigla, `ΓΦ' -- which is_sigla, wanting a Latin
+    capital or Latin after the Greek, took for a Greek word, and so cut
+    `ὄντος codd. ΓΦ: ὄντος ἐντελέχεια' (1065b22) in two after `codd.'."""
+    if is_sigla(word):
+        return True
+    t = clean(word).strip(".,;:()[]")
+    # CAPITALS ARE MANUSCRIPTS even where their letters spell Latin: Slings's
+    # `AD', the Eudemian Ethics' `L' -- `ad' and `l.' to is_sigla, which so
+    # kept `οὖν om. F νῦν δὴ AD: νῦν F' (Rep. 340e7) as one note
+    if re.fullmatch(r"[A-Z]{1,4}\d*", t):
+        return True
+    # A LONE GREEK CAPITAL, with or without its mark, `Γ', `Γi', `Φ2', is a
+    # manuscript or a translation where the page has no SIGLA page to say so;
+    # the Greek of a note does not stand as a capital by itself
+    if re.fullmatch(r"[\u0391-\u03a9][a-z0-9]*", t):
+        return True
+    names = sorted(GREEK_SIGLA, key=len, reverse=True)
+    taken = 0
+    while t:
+        for g in names:
+            if g and t.startswith(g):
+                t = t[len(g):]
+                taken += 1
+                break
+        else:
+            # Latin or a digit after a Greek siglum, `Γi', is its mark
+            return taken > 0 and bool(re.fullmatch(r"[A-Za-z0-9]+", t))
+    return taken > 0
+
+
 def split_entries(text):
     """TEXT, one note as the page gives it, as the entries it holds.
 
     OSEO RUNS SOME NOTES TOGETHER: `d 9 τινὰ ἐν αὐτῇ W διαφυὴν W: διαφυγὴν
     βT' is a variant-only note on W's word order and a note on διαφυὴν.
     Read as one, its `lemma' matched neither text.  An entry has one run of
-    Greek before its witnesses; so where, before the first `:' or `]', a new
-    run of Greek follows sigla DIRECTLY, a new entry begins.  Greek in parentheses --
-    `(-ποιηκὸν β)' -- belongs to the entry it is in.  The reference stays
-    with the first entry; the rest follow it as continuations do."""
+    Greek before its witnesses; so where a new run of Greek follows sigla
+    DIRECTLY, a new entry begins.  Greek in parentheses -- `(-ποιηκὸν β)' --
+    belongs to the entry it is in.  The reference stays with the first
+    entry; the rest follow it as continuations do.
+
+    AFTER THE `:' AS BEFORE IT.  Ross's Metaphysics runs notes together
+    after the second reading as often as after the first: `τῷ ἐλαχίστῳ Ab
+    γρ. E Al.: τῶν οὐκ ἐλαχίστων E Asc.c μετρῆται Ab' at 983a17 is a note
+    on τῷ ἐλαχίστῳ and one on μετρεῖται, and the second printed inside the
+    first's reading, on the wrong word.  A `:' or `]' opens a further
+    reading of the same entry; Greek straight after ITS witnesses opens
+    another entry.  So does a line number there, `ὕλη Ab 2 τὸ ἓν Bonitz'.
+    A COMMA AFTER THE WITNESSES is one more reading of the same entry
+    after a `:' or a place -- `ἀθρῶν, τότε ci. Schwegler, ἀθρεῖ καὶ τότε
+    Christ', `post ἑτέρας add. λέγειν Ab, λέγει J2' -- and before them only
+    where what follows says nothing of a witness: `εἴη ἂν ἢ … εἴδη om. J,
+    ἦ ἂν ἡ … εἴδη in marg. habet' is J's margin.  `⟨τῷ⟩ add. Christ,
+    ⟨εἶναι⟩ addidi' is two additions, and two entries.  A comma between
+    witnesses, `fort. Al. et Asc., Jaeger', is neither.
+
+    ARISTOTLE'S LETTERS are not witnesses: `εἶναι τοῦ A] τοῦ A εἶναι a' at
+    1047b15 is one note, its `A' the lemma's own.  They come with the
+    article, τὸ A, τοῦ A, τὰ AB, and a witness does not: `οὐσίας μὲν E ἢ pr.
+    EΓ' (988b13) is a note ending in E and one on ἢ."""
     m = REF.match(text)
     ref_ = m.group(0) if m else ""
     body = unglue(text[len(ref_):])
-    head = re.split(r":(?![^()]*\))|\]", body, maxsplit=1)[0]
+    toks = list(re.finditer(r"\S+", body))
+
+    def is_witness(word, k=None):
+        if not witnesses(word):
+            return False
+        # capitals after the article are one of Aristotle's letters
+        if k is not None and k > 0 and \
+                re.fullmatch(r"[A-Z]{1,3}", clean(word).strip(".,;:]")) and \
+                clean(toks[k - 1].group(0)).strip(".,;:") in ARTICLE:
+            return False
+        return True
+
+    def nxt(k):
+        return toks[k + 1].group(0) if k + 1 < len(toks) else ""
+
+    def says_witness(k):
+        """Whether the Greek starting at token K is followed by a witness."""
+        for t in toks[k:]:
+            w = t.group(0)
+            if re.search("[%s]" % GREEK, w) and not is_witness(w) and \
+                    not re.match(r"^γρ\.?", w):
+                continue
+            return is_witness(w) or \
+                clean(w).strip(".,;:").lower() in WITNESS_WORDS
+        return False
+
     seen_greek = sigla_after = False
+    later = False          # past the entry's first `:' or `]'
+    had_place = False      # the entry opened with `ante' or `post'
+    comma = False          # the witnesses just ended in a comma
     # THE WORD AFTER `ante' OR `post' IS A PLACE, not the entry's reading:
     # `ante τὸν γρ. Al. καὶ ὥσπερ τῶν μαθηματικῶν' (985b12) is Alexander
     # writing καὶ ὥσπερ ... before τὸν -- one entry, whose reading comes
     # after its witness.  It was cut at καὶ.
     place_next = False
     depth = 0
-    for tok in re.finditer(r"\S+", head):
+
+    def cut(at):
+        first = (ref_ + body[:at]).strip().rstrip(",")
+        return [first] + split_entries(body[at:].strip())
+
+    for k, tok in enumerate(toks):
         word = tok.group(0)
-        if depth == 0 and clean(word).strip(".,;:").lower() in ("ante",
-                                                                 "post"):
-            place_next = True
+        low = clean(word).strip(".,;:").lower()
+        # A SIGLUM RUN ON TO ITS COLON, `Kb Γ:ταῦτα Lb Mb' (EN 1128b33): the
+        # witnesses end, the next reading of the same entry begins
+        pre_, colon_, post_ = word.partition(":")
+        if depth == 0 and colon_ and pre_ and post_ and \
+                re.search("[%s]" % GREEK, post_) and is_witness(pre_):
+            later, seen_greek, sigla_after, place_next = True, True, False, \
+                False
+            continue
+        if depth == 0 and low in ("ante", "post"):
+            place_next = had_place = True
             continue
         # `γρ.' IS A SIGN AMONG THE WITNESSES, γράφεται, `reads as a
         # variant': Greek, but not a new entry.  `τρόπος codd. Γ γρ. Al.
         # Asc.c: λόγος Al.' at 995a17 is one note, and was split at it.
-        if depth == 0 and re.match(r"^γρ\.?,?$", word):
+        if depth == 0 and re.match(r"^γρ\.?,?:?$", word):
+            # a sign before a WITNESS; before Greek it opens the reading,
+            # `ad τι add. γρ. ἔστι τοῦτο E' (1048b4)
             if seen_greek:
-                sigla_after = True
+                # after a witness it is one more, `τούτου E γρ ἂν Alc' a note
+                # ending in E's variant and one on ἂν
+                sigla_after = sigla_after or is_witness(nxt(k), k + 1)
+            if word.endswith(":"):
+                later, seen_greek, sigla_after = True, False, False
             continue
         if depth == 0 and not word.startswith("("):
+            if seen_greek and sigla_after and LINE_AHEAD.match(
+                    body[tok.start():]) and \
+                    reads_as_entry(LINE_AHEAD.sub("", body[tok.start():])):
+                return cut(tok.start())
             greek = bool(re.search("[%s]" % GREEK, word)) and \
-                not is_sigla(word)
+                not is_witness(word, k)
+            letter = not greek and witnesses(word) and not is_witness(word, k)
+            if greek and comma:
+                comma = False
+                if later or had_place or not says_witness(k):
+                    # one more reading of the same entry
+                    seen_greek, sigla_after = True, False
+                    depth += word.count("(") - word.count(")")
+                    depth = max(depth, 0)
+                    continue
+                return cut(tok.start())
+            comma = False
             if greek and place_next:
                 # THE PLACE, and not a reading
                 place_next = False
                 depth += word.count("(") - word.count(")")
                 depth = max(depth, 0)
                 continue
-            if greek and seen_greek and sigla_after:
-                first = (ref_ + body[:tok.start()]).strip()
-                return [first] + split_entries(body[tok.start():].strip())
+            if greek and seen_greek and sigla_after and reads_as_entry(
+                    body[tok.start():],
+                    strict=body[:tok.start()].rstrip().endswith(";")):
+                return cut(tok.start())
             if greek:
                 seen_greek = True
                 sigla_after = False
-            elif seen_greek and is_sigla(word):
+            elif letter:
+                # one of Aristotle's letters, text like the Greek round it
+                seen_greek, sigla_after = True, False
+            elif seen_greek and (is_witness(word, k) or low in WITNESS_WORDS):
                 sigla_after = True
+            elif later and low in WHAT_HAPPENED:
+                # `om.' after the `:' is the reading
+                seen_greek, sigla_after = True, False
             else:
                 # LATIN BETWEEN keeps it one entry: `ἂν om. W, qui mox
                 # κατανοήσομεν scripsit' is a sentence about W, and `sed'
@@ -2339,7 +2545,145 @@ def split_entries(text):
                 sigla_after = False
         depth += word.count("(") - word.count(")")
         depth = max(depth, 0)
+        if depth == 0 and (word.endswith(":") or "]" in word):
+            # a further reading of the same entry
+            later, seen_greek, sigla_after, place_next = True, False, False, \
+                False
+        elif depth == 0 and sigla_after and word.endswith(","):
+            comma = True
     return [text]
+
+
+# THE LATIN A NOTE IS MADE OF, outside parentheses: what was done, where,
+# by which hand, on whose word.  Anything else -- `tenendum est', `intellege',
+# `suspectum', `cf.' -- is the editor's comment, and Greek in it is quoted.
+NOTE_LATIN = {"om", "add", "del", "secl", "transp", "incl", "pr", "prius",
+              "alt", "tert", "quart", "ult", "bis", "ter", "quater", "sexies",
+              "sup", "lin", "in", "marg", "ras", "et", "fort", "ut", "vid",
+              "ci", "coni", "sscr", "ac", "pc", "mg", "ex", "fecit", "facit",
+              "ante", "post", "ad", "cum", "vel", "corr", "exp", "correxi",
+              "restitui", "transposui", "delevi", "dedi", "habet", "habent",
+              "praebet", "praebent", "legit", "legunt"} | WITNESS_WORDS
+
+
+def reads_as_entry(rest, strict=False):
+    """Whether REST, cut off a note after its `:' or at a line number, is an
+    entry of its own: Greek, then witnesses, with no Latin but a note's.
+
+    The cut after the `:' is right for Ross's run-on notes -- `... E Asc.c
+    μετρῆται Ab' -- and wrong where an editor goes on in a sentence that
+    quotes Greek: Jaeger's `ὅσα Ab sscr. E γρ edd.; ὅσαι tenendum est',
+    Slings's `F, ex v.l. γε τάξαι ortum', the Thucydides `περὶ] παρὰ Arist.
+    Ἀθ. Πολ. 18. 3'.  Those have no witness after their Greek, or Latin of
+    their own, or a `;' before them.  STRICT, after a `;', allows no Latin
+    after the witness either: Ross ends a note with one, `ἕν om. EJΓ; ἓν
+    καὶ γρ. E: ...' (1045b19), and Jaeger goes on about the same reading,
+    `τοῦ scripsi; τὸ codd. pendet a τῷ μὴ προσκατηγορεῖσθαι'."""
+    depth, greek, witness = 0, False, False
+    for tok in rest.split():
+        w = clean(tok)
+        opening = depth
+        depth = max(depth + w.count("(") - w.count(")"), 0)
+        if opening or w.startswith("("):
+            continue
+        bare = w.strip(".,;:[]⟨⟩<>†")
+        low = bare.lower()
+        if not bare or re.fullmatch(r"[\d–…\-.,]+[a-e]?", bare) or \
+                re.match(r"^γρ\.?", w):
+            pass
+        elif re.search("[%s]" % GREEK, bare) and not witnesses(bare):
+            if witness:
+                break          # the next entry's Greek: this one is complete
+            greek = True
+        elif witnesses(bare) or low in WITNESS_WORDS:
+            witness = greek or witness
+        elif low.rstrip(".") in NOTE_LATIN:
+            pass
+        elif witness and not strict:
+            # LATIN AFTER THE WITNESS is about the witness, `Π8, quae et
+            # στρατευόντων agnoscit': the entry is complete
+            break
+        else:
+            return False
+        if "]" in w and not witness:
+            # the lemma's bracket: its reading and witnesses follow,
+            # `λήκυθος] λήκυθος ἡ καλλίστη codd.'
+            greek = False
+        elif w.endswith((":", ";")) or "]" in w:
+            break
+    return greek and witness
+
+
+def chapters_of(p, aligned=None):
+    """The page's chapters as the store writes them, [{cite, chapter}], and
+    what was made good, [TEXT].
+
+    OSEO MARKS MOST BOOKS' FIRST CHAPTER NOT AT ALL: Ross's Metaphysics Ε, Η
+    to Ν begin at 2.  The page is one book, its title the first thing on it,
+    so chapter 1 is its first line with text -- not its first line, which
+    is the title's, empty: Ε's 1025b2, which the TLG has not.  AND IT
+    MISPRINTS: Ζ's chapter 13 is `3' (1038b1), a number below the one
+    before; Δ has no 13 at all, which is said and not guessed at.
+
+    BY THE TLG'S LINE where the two are aligned: OSEO numbers the first line
+    of Η 1042a2 and of Θ 1045b26, the TLG 1042a3 and 1045b27.  The chapter
+    is where its first word is in the TLG."""
+    def at_tlg(key):
+        if aligned is None or key not in aligned.a_by_line:
+            return key
+        for i in aligned.a_by_line[key]:
+            j = aligned.to_b[i]
+            if j is not None:
+                return aligned.b[j][2]
+        return key
+
+    out, said = [], []
+    first = next((key_of(v) for v, t in p.lines
+                  if LINE_MS.match(v) and t.strip()), None)
+    prev = None
+    for c in p.chapters:
+        if not LINE_MS.match(c["row"][0]):
+            continue
+        n = c["n"]
+        at = key_of(c["row"][0])
+        if prev is not None and n <= prev and (prev + 1) % 10 == n:
+            said.append("chapter %d printed `%d' (%s)"
+                        % (prev + 1, n, cite(at_tlg(at))))
+            n = prev + 1
+        elif prev is not None and n > prev + 1:
+            said.append("no chapter %s marked, before %s" % (
+                ", ".join(str(k) for k in range(prev + 1, n)),
+                cite(at_tlg(at))))
+        if not out and n != 1 and p.titled and first is not None and \
+                first < at:
+            out.append({"cite": cite(at_tlg(first)), "chapter": 1})
+            said.append("chapter 1 at the book's first line (%s)"
+                        % cite(at_tlg(first)))
+        out.append({"cite": cite(at_tlg(at)), "chapter": n})
+        prev = n
+    return out, said
+
+
+def own_line(p, mid, part):
+    """The milestone for PART, an entry split off a note under MID: MID, or
+    where PART opens with a line of its own -- `2 τὸ ἓν Bonitz' run on to a
+    note on 988b1 -- that line's, made as rekey_notes makes one.  Under MID
+    it was looked for on b1, and missed."""
+    value = p.milestones.get(mid) or ""
+    m = LINE_MS.match(value)
+    if not m:
+        return mid
+    r = re.match(r"^\s*(?:(\d{3,4})\s*)?(?:([a-e])\s+)?(\d+)\s", part)
+    if not r:
+        return mid
+    page_ = int(r.group(1)) if r.group(1) else int(m.group(1))
+    section = r.group(2) or m.group(2)
+    made = "%04d%s%04d-" % (page_, section, int(r.group(3)))
+    if made == value:
+        return mid
+    new_id = "%s#%s" % (mid, made)
+    p.milestones[new_id] = made
+    return new_id
 
 
 def split_sigla(token, known):
@@ -2862,7 +3206,9 @@ def main(argv=None):
         if len(parts) == 1:
             expanded.append((mid, pieces))
         else:
-            expanded.extend((mid, pieces_of(part)) for part in parts)
+            expanded.append((mid, pieces_of(parts[0])))
+            expanded.extend((own_line(p, mid, part), pieces_of(part))
+                            for part in parts[1:])
     p.notes = expanded
     editors = p.editors or "the OCT"
     oct_name = args.short or surname_short(editors) or "OCT"
@@ -3229,14 +3575,23 @@ def main(argv=None):
             kept = []
             head_ = re.sub(r"^\s*(?:\d{3,4}\s*[a-e]?\s+)?(?:[a-e]\s*)?"
                            r"\d+\.?\s+", "", head_)
-            for tok in head_.split():
+            # AN ORDINAL INSIDE THE RANGE is the lemma's, `ἓν pr. … ὄν'
+            # (998b22), `τὸ alt.… ἢ' (1048b19); and A COLUMN before the end's
+            # line, `ἔσται … b 1 εἰκών' (991a27): neither ends the lemma
+            toks_ = re.sub(r"(?<=\.)(?=[…—])", " ", head_).split()
+            for t_i, tok in enumerate(toks_):
+                if ORDINAL_WORD.fullmatch(tok) or (
+                        re.fullmatch(r"[a-e]", tok) and t_i + 1 < len(toks_)
+                        and re.fullmatch(r"\d+", toks_[t_i + 1])):
+                    kept.append(tok)
+                    continue
                 if (re.search(r"[A-Za-z]", tok) and not
                         re.search("[%s]" % GREEK, tok)) or is_sigla(tok):
                     break
                 kept.append(tok)
             head_ = " ".join(kept)
-            m = re.search(r"[…—]\s*(?:(\d{3,4})\s*([a-e])\s*)?(\d+)\s+(\S+)",
-                          head_)
+            m = re.search(r"[…—]\s*(?:(\d{3,4})\s*)?(?:([a-e])\s*)?(\d+)\s+"
+                          r"([^\d\s]\S*)", head_)
             if m:
                 end_ = (int(m.group(1)) if m.group(1) else oct_key[0],
                         m.group(2) or oct_key[1], int(m.group(3)))
@@ -3306,8 +3661,11 @@ def main(argv=None):
             [n for _, n in words(unglue(note))])
         note_raw_at.setdefault(key, []).append(note)
         three = len(key) == 3 and isinstance(key[1], str)
+        printed_first = next((o for o, n_ in words(unglue(note))
+                              if first and n_ == first[0]), None)
         tlg_at = tlg_position(aligned, tlg_lines, place_i, len(first),
-                              end_i, vspan, ell_end) if aligned else {}
+                              end_i, vspan, ell_end,
+                              printed_first) if aligned else {}
         entries.append({
             "cite": cite(key),
             "page": str(key[0]) if three else None,
@@ -3545,6 +3903,7 @@ def main(argv=None):
     edition_label = " ".join(
         x for x in (surnames(p.editors),
                     (p.published or "").split(";")[0].strip()) if x) or None
+    chapters, chapters_said = chapters_of(p, aligned or None)
     store = {
         "corpus": args.corpus, "author": args.author, "work": args.work,
         "edition": edition, "apparatus": edition,
@@ -3561,6 +3920,9 @@ def main(argv=None):
         # ONE EDITION, the page's and the TLG's: the departures are where
         # the two copies differ.
         "same-edition": bool(same),
+        # THE OCT'S CHAPTERS, which the TLG's text has not, by their first
+        # line: [(:cite "982a.4" :chapter 2) ...]
+        "chapters": chapters or None,
         # THE STEPHANUS PAGES THIS PAGE COVERS, for an import that files
         # one OSEO page of a work among the others: it replaces what the
         # store has on these pages and keeps the rest.
@@ -3594,6 +3956,9 @@ def main(argv=None):
         f.write("\n")
 
     summary = "%d notes from %d OCT lines" % (len(entries), len(oct_lines))
+    if chapters:
+        summary += "; %d chapters%s" % (len(chapters), (" (%s)" % "; ".join(
+            chapters_said)) if chapters_said else "")
     if store.get("layers"):
         summary += "; besides the apparatus %s" % ", ".join(
             "%d %s (%s)" % (len(l["entries"]), l["kind"], l["author"])
