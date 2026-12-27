@@ -210,9 +210,14 @@ two other elements may be satisfied by different occurrences of it.
 
 Diogenes' highlighting is switched off for these searches. It wraps each match
 in turn and does not match inside a wrapped word, so a pair pattern could not
-match a word already marked by the pattern of its own element. The words of
-the elements are marked in Emacs instead, in each passage as it arrives, every
-occurrence being marked as Diogenes would mark it.
+match a word already marked by the pattern of its own element. The words are
+marked in Emacs instead, in each passage once it has arrived in full. Only the
+words that satisfy the query are marked: the occurrence of the first element
+from which the others stand as specified, and the nearest such occurrence of
+each of the others. At Plato, *Theaetetus* 154b4, the passage contains ἦν
+twice, and only the second, which precedes τούτων, is marked. Where Emacs finds
+no such set in a passage that Diogenes returned, every occurrence of each
+element is marked.
 
 Homographs are not resolved. The interjection ὦ has the same spelling as the
 first person singular subjunctive of εἰμί, and only removing that form from

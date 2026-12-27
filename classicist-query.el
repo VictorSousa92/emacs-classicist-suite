@@ -120,6 +120,7 @@
                   (options-or-pattern &optional authors-plist))
 (declare-function diogenes--do-wordlist-search "diogenes-search"
                   (options word-list &optional authors-plist))
+(declare-function diogenes--search-whole-p "diogenes-search" (type))
 (declare-function diogenes--search-select-authors "diogenes-search"
                   (type &optional simple callback))
 
@@ -1266,11 +1267,10 @@ buffer\\'s."
 ;;;; Marking the words
 
 ;; DIOGENES MARKS NOTHING, its highlighting being off (see
-;; `classicist-query--perl-helpers\\='), so the words of the elements are
-;; marked here, in each passage as it arrives: every occurrence, as Diogenes
-;; would have marked them, a lemma\\'s forms as whole words and a typed word as
-;; Diogenes reads it.  Display only: the passages are Diogenes\\', and none is
-;; taken out.
+;; `classicist-query--perl-helpers\='), so the words are marked here, in each
+;; passage once it has arrived whole: the words that satisfy the query, a
+;; lemma\='s forms as whole words and a typed word as Diogenes reads it.
+;; Display only: the passages are Diogenes\=', and none is taken out.
 
 (defun classicist-query--fold (word lang)
   "WORD as the check compares it, for a corpus in LANG.
@@ -1357,16 +1357,23 @@ may end a word and its last begin one."
           (list how key loose)))))))
 
 (defun classicist-query--mark-spec ()
-  "The words to mark, from this buffer\\'s query: the elements that must appear.
-A list of plists, `:sequences\\=' from `classicist-query--matchers\\=' and
-`:lang\\='."
-  (let ((lang (classicist-query--language)))
+  "The words to mark, from this buffer\\='s query: the elements that must appear.
+
+A list of plists in the query\\='s order: `:sequences\\=' from
+`classicist-query--matchers\\=', `:relation\\=' and `:within\\=', where the element
+stands from the first, `:first\\=' on the first, and `:lang\\='."
+  (let ((lang (classicist-query--language))
+        (seen-first nil))
     (mapcar (lambda (element)
-              (list :sequences (classicist-query--matchers element lang)
-                    :lang lang))
+              (let ((first (not seen-first)))
+                (setq seen-first t)
+                (list :sequences (classicist-query--matchers element lang)
+                      :relation (plist-get element :relation)
+                      :within (plist-get element :within)
+                      :first first
+                      :lang lang)))
             (seq-remove (lambda (e) (plist-get e :negate))
                         classicist-query--elements))))
-
 (defun classicist-query--word-matches-p (matcher word)
   "Whether MATCHER, (HOW KEY LOOSE), matches WORD, (KEY LOOSE BEG END)."
   (pcase-let ((`(,how ,key ,loose) matcher))
@@ -1407,28 +1414,114 @@ common verb has hundreds."
               (push (cons i (+ i len -1)) found))))))
     (sort (delete-dups found) (lambda (a b) (< (car a) (car b))))))
 
-(defun classicist-query--mark-region (from to spec)
-  "Mark, between FROM and TO, the words of SPEC that are in a passage\\'s body."
-  (let ((inhibit-read-only t)
-        (lang (plist-get (car spec) :lang)))
-    (when (< from to)
-      (let ((words (classicist-query--passage-words from to lang)))
-        (dolist (c spec)
-          (dolist (span (classicist-query--occurrences
-                         words (plist-get c :sequences)))
-            (cl-loop for i from (car span) to (cdr span)
-                     for beg = (nth 2 (aref words i))
-                     for end = (nth 3 (aref words i))
-                     when (get-text-property beg 'body)
-                     do (add-text-properties
-                         beg end '(match t face match font-lock-face match)))))))))
+(defun classicist-query--placed-p (anchor span relation within)
+  "Whether SPAN stands as RELATION and WITHIN say from ANCHOR.
+Both are (FIRST . LAST); the distance is in words, 1 for the next."
+  (let ((after (and (> (car span) (cdr anchor)) (- (car span) (cdr anchor))))
+        (before (and (< (cdr span) (car anchor)) (- (car anchor) (cdr span)))))
+    (cl-flet ((near-enough (gap) (and gap (or (null within) (<= gap within)))))
+      (pcase relation
+        ('after (near-enough after))
+        ('before (near-enough before))
+        (_ (or (near-enough after) (near-enough before)
+               (and (null within) (not (equal span anchor)))))))))
 
+(defun classicist-query--passage-match (words spec)
+  "The spans of WORDS that satisfy SPEC, or nil if Emacs finds none.
+
+AN OCCURRENCE OF THE FIRST ELEMENT FROM WHICH ALL THE OTHERS STAND, the
+first such in the passage, and for each other element its occurrence placed
+as it says, the nearest taken.  These are the words the patterns matched,
+as nearly as Emacs can say it: the patterns are Perl\\='s and are not run
+here."
+  (let* ((first (seq-find (lambda (c) (plist-get c :first)) spec))
+         (anchors (classicist-query--occurrences words
+                                                 (plist-get first :sequences)))
+         (others (seq-remove (lambda (c) (plist-get c :first)) spec))
+         (result nil))
+    (while (and anchors (not result))
+      (let* ((anchor (pop anchors))
+             (spans (list anchor))
+             (ok t))
+        (dolist (c others)
+          (when ok
+            (let ((placed (seq-filter
+                           (lambda (span)
+                             (classicist-query--placed-p
+                              anchor span (plist-get c :relation)
+                              (plist-get c :within)))
+                           (classicist-query--occurrences
+                            words (plist-get c :sequences)))))
+              (if (not placed)
+                  (setq ok nil)
+                (push (car (seq-sort-by
+                            (lambda (span)
+                              (min (abs (- (car span) (cdr anchor)))
+                                   (abs (- (car anchor) (cdr span)))))
+                            #'< placed))
+                      spans)))))
+        (when ok (setq result spans))))
+    result))
+
+(defun classicist-query--mark-passage (start end spec)
+  "Mark the words between START and END, a passage\\='s body, that SPEC matched.
+
+ONLY THE WORDS THAT SATISFY THE QUERY: the occurrence of the first element
+from which the others stand as they say, and those others -- not every ἦν
+in a passage whose second ἦν is the one before τούτων.  Where Emacs finds
+no such set, though Diogenes found the passage, every occurrence of each
+element is marked, so that no passage is left with nothing marked."
+  (let* ((inhibit-read-only t)
+         (lang (plist-get (car spec) :lang))
+         (words (classicist-query--passage-words start end lang))
+         (spans (or (classicist-query--passage-match words spec)
+                    (mapcan (lambda (c)
+                              (classicist-query--occurrences
+                               words (plist-get c :sequences)))
+                            spec))))
+    (dolist (span spans)
+      (cl-loop for i from (car span) to (cdr span)
+               do (add-text-properties
+                   (nth 2 (aref words i)) (nth 3 (aref words i))
+                   '(match t face match font-lock-face match))))))
+
+(defun classicist-query--body-closed-p (end)
+  "Whether the passage body ending at END has arrived whole.
+
+THE BASE ENDS A BODY AT THE `_\\n\\=' OF ITS CLOSING LINE of underscores, and
+switches to the next header only then.  So a body that ends in `_\\n\\=' is
+whole, even at the end of the buffer, where the next passage has not begun
+to arrive -- which is where the last passage usually is, and why waiting for
+the next header left it unmarked until Diogenes found another."
+  (and (>= (- end (point-min)) 2)
+       (string= (buffer-substring-no-properties (- end 2) end) "_\n")))
+
+(defun classicist-query--mark-bodies (from spec final)
+  "Mark each passage body from FROM on; return where the next is to begin.
+
+A BODY IS MARKED ONCE IT IS WHOLE (`classicist-query--body-closed-p\\='), or
+the text after it is no longer a body, since the words that satisfy the
+query may be in its last line.  FINAL marks the last one too, when the
+search has finished."
+  (let ((pos from)
+        (done from))
+    (while (and pos
+                (< pos (point-max))
+                (setq pos (text-property-not-all pos (point-max) 'body nil)))
+      (let ((end (or (next-single-property-change pos 'body) (point-max))))
+        (if (and (not final) (>= end (point-max))
+                 (not (classicist-query--body-closed-p end)))
+            (setq pos nil)
+          (classicist-query--mark-passage pos end spec)
+          (setq done end
+                pos end))))
+    done))
 (defun classicist-query--attach-marks (spec)
   "Mark the words of SPEC in this results buffer as the passages arrive.
 
-AFTER THE BASE\\'S FILTER, which inserts the text and lays out headers and
-bodies, and only up to the last whole line, so that no word is read half
-arrived; the rest when the search finishes, after the base\\'s sentinel."
+AFTER THE BASE\\='S FILTER, which inserts the text and lays out headers and
+bodies, and a passage only once it is whole (`classicist-query--mark-bodies\\=');
+the last when the search finishes, after the base\\='s sentinel."
   (let ((process (get-buffer-process (current-buffer)))
         (from (copy-marker (point-min))))
     (when (and process spec)
@@ -1440,35 +1533,40 @@ arrived; the rest when the search finishes, after the base\\'s sentinel."
            (funcall filter proc string)
            (when (buffer-live-p (process-buffer proc))
              (with-current-buffer (process-buffer proc)
-               (let ((to (save-excursion
-                           (goto-char (point-max))
-                           (line-beginning-position))))
-                 (when (> to from)
-                   (classicist-query--mark-region from to spec)
-                   (set-marker from to)))))))
+               (set-marker from (classicist-query--mark-bodies from spec nil))))))
         (set-process-sentinel
          process
          (lambda (proc event)
            (when sentinel (funcall sentinel proc event))
            (when (buffer-live-p (process-buffer proc))
              (with-current-buffer (process-buffer proc)
-               (classicist-query--mark-region from (point-max) spec)))))))))
-
+               (classicist-query--mark-bodies from spec t)))))))))
 (defun classicist-query--with-authors (corpus then)
   "Call THEN with a sub-corpus of CORPUS, or nil for the whole of it.
 
 THE WHOLE CORPUS IS A QUESTION AND NOT A DEFAULT.  A query of several
 elements reads the corpus rather than an index, and the whole TLG is a
 hundred million words: a reader who meant three authors should not wait for
-all of them because nothing asked."
-  (if (y-or-n-p (format "Search the whole %s? " (upcase corpus)))
-      (funcall then nil)
-    (if (fboundp 'diogenes--search-select-authors)
-        (diogenes--search-select-authors
-         corpus nil
-         (lambda (chosen)
-           (funcall then (list :author-nums (plist-get chosen :authors)))))
-      (funcall then nil))))
+all of them because nothing asked.
+
+BY THE BASE\='S ROUTE, the one every Diogenes search takes: the question
+asked once, and if the whole corpus is not wanted, the corpus transient --
+authors by hand, by a regexp, a saved corpus or the TLG\='s criteria -- and
+the authors and works to edit before the search.  This used to ask the
+question itself and then call the base, which asked it again.  A base
+without `diogenes--search-whole-p\=' fails on the empty corpus a `yes\='
+gives it, so there the question is still asked here first."
+  (cl-flet ((then* (chosen)
+              (funcall then (when chosen
+                              (list :author-nums (plist-get chosen :authors))))))
+    (cond
+     ((fboundp 'diogenes--search-whole-p)
+      (diogenes--search-select-authors corpus nil #'then*))
+     ((y-or-n-p (format "Search the whole %s? " (upcase corpus)))
+      (funcall then nil))
+     ((fboundp 'diogenes--search-select-authors)
+      (diogenes--search-select-authors corpus nil #'then*))
+     (t (funcall then nil)))))
 
 (defun classicist-query-to-diorisis ()
   "Take this query to the Diorisis corpus.
