@@ -1,127 +1,238 @@
 # A query builder for the TLG
 
-What the TLG's own web interface calls ADVANCED PROXIMITY: three elements,
-each a word index (`WI`), a lemma (`L`) or a grammatical category (`G`),
-joined by *and*/*or*, within so many words. This is a design for the same
-thing over Diogenes' corpora, without the limit of three, and it is
-reachable from what the base already has.
+The TLG's web interface offers an advanced proximity search with three
+elements. Each is a word form (`WI`), a lemma (`L`) or a grammatical category
+(`G`), and the elements are combined with *and* or *not* within a given number
+of words. This document describes the same kind of search over the corpora
+read by Diogenes, without the limit of three elements, built on facilities the
+base already provides.
 
-## What already exists, and why this is not a large piece of work
+## Existing facilities
 
-**A Diogenes search takes a LIST of patterns.** Not one:
+A Diogenes search accepts a list of patterns, with the following options.
 
-    :pattern-list   every pattern must appear
-    :reject-pattern one that must not
-    :context        "sent", "para", or a number of LINES
-    :min-matches    how many of them in that context
+    :pattern-list   the patterns
+    :min-matches    how many of them must occur (default 1)
+    :reject-pattern a pattern that must not occur
+    :context        "sentence", "paragraph", "clause", "phrase", or a number of lines
 
-That *is* the proximity mechanism. `diogenes--do-search` and
-`diogenes--do-wordlist-search` both take it, and the second is what the TLG
-uses. There is no three-element limit to lift: a list is a list.
+These options are the proximity mechanism. `diogenes--do-search` reads the
+corpus with them, and `diogenes--do-wordlist-search` searches the TLG's word
+index for a list of forms. The number of elements is limited only by the
+length of the list.
 
-**And a lemma expands into forms with no lemmatised corpus.**
+A lemma is expanded into its forms without a lemmatised corpus.
 
     (diogenes--get-all-forms LEMMA LANG)
       => a list of entries, one per homograph
          (LEMMA RAW-LEMMA LEMMA-NR . ANALYSES)
          where each analysis is (FORM . (PARSE ...))
 
-So the lemma is expanded on the LEMMA side, out of the Perseus word lists
-and Morpheus, and the corpus is searched for the resulting forms. Nothing
-about the corpus need be lemmatised. `diogenes--lemma-forms-list` already
-wraps this, and `diogenes--morphological-search` already searches the TLG
-with the result.
+The forms come from the Perseus word lists and Morpheus, and the corpus is
+then searched for them. `diogenes--lemma-forms-list` wraps this function, and
+`diogenes--morphological-search` uses its result to search the TLG.
 
-**Which means the analyses are in hand for filtering.** Each form comes with
-its parse -- that is what the form-selection buffer annotates the candidates
-with -- so `aorist participles of λέγω` is a filter over a list that has
-already been fetched, not a second query.
+Each form comes with its morphological analysis, which the form-selection
+buffer also displays beside each candidate. A request such as "aorist
+participles of λέγω" is therefore a filter over a list already fetched, and
+needs no second query.
 
-## The four kinds of element
+## Kinds of element
 
 | | | how it becomes a pattern |
 |---|---|---|
-| `WI` | a form, or a regexp | itself |
-| `L` | every form of a lemma | expand, join as `\|` alternation |
-| `L`+`G` | the forms that match a parse | expand, FILTER, then join |
-| `not` | a form that must not appear | `:reject-pattern` |
+| `WI` | a form, or a regular expression | sent as typed, spelt by Diogenes |
+| `L` | every form of a lemma | expanded, then joined into one alternation in Perl |
+| `L`+`G` | the forms that match an analysis | expanded, filtered, then joined |
+| `L`, by hand | the forms ticked in the form-selection buffer | joined |
+| `not` | a form that must not appear | the rejection pattern, alone or paired with the first element |
 
-Each element is one pattern; every pattern goes into `:pattern-list`; the
-proximity is `:context` with `:min-matches`.
+Each element becomes one pattern in `:pattern-list`, and an element with a
+position adds one more (see "Order, distance and whole words").
 
-### Pure `G` is not possible on the TLG, and that is the boundary
+### Grammatical categories without a lemma
 
-`any aorist participle` needs every token in the corpus parsed. That is what
-Diorisis IS and what the TLG is not. So:
+A query for "any aorist participle" requires an analysis of every token in the
+corpus. Diorisis provides one and the TLG does not. A category qualified by a
+lemma can be searched in the whole TLG by filtering the lemma's forms. An
+unqualified category can only be searched in Diorisis, where every token
+carries its analysis. The builder offers no category without a lemma, and `D`
+passes a query to Diorisis.
 
-* `G` qualified by a lemma  -> the whole TLG, by filtered expansion
-* `G` unqualified           -> Diorisis, where every token carries its parse
+## Relation to the Diorisis query
 
-The builder should say this rather than offer a `G` that silently means
-something narrower. A line in the buffer -- *a category alone wants
-Diorisis; press `D`* -- and an offer to hand the query over.
+`diorisis-query` is the corresponding builder for the Diorisis corpus. It has
+no limit on the number of elements, matches forms, lemmata, morphology and
+punctuation, and measures distance in words or in syntactic nodes. We are not
+aware of a TLG interface that measures distance in syntactic nodes.
 
-## What Diorisis already does, and where each belongs
+* The TLG: about a hundred million words, without morphological analysis.
+  Words, lemmata and lemmata restricted by morphology, within a sentence,
+  paragraph, clause, phrase or number of lines, with order and distance in
+  words expressed in the patterns.
+* Diorisis: about ten million words, each token analysed and placed in a
+  syntactic tree. Any combination of elements, with distance in words or in
+  nodes.
 
-`diorisis-query` is this builder for the Diorisis corpus and is STRICTLY MORE
-CAPABLE than the TLG's interface: unlimited elements; form, lemma,
-morphology and punctuation; and distance measured in WORDS **or in
-syntactic nodes**, which no TLG interface can do.
+The builder can send the same query to either corpus. Some parts do not
+transfer. A category without a lemma cannot be searched in the TLG, and a TLG
+sub-corpus of several authors cannot be passed to Diorisis, whose `--text`
+option takes one author or one work. The positions of elements are not yet
+passed on.
 
-So the two are complements, not rivals:
+## Distance in words
 
-* **the TLG** -- a hundred million words, no parse. `WI`, `L`, `L`+`G`,
-  proximity by sentence, paragraph or line.
-* **Diorisis** -- ten million words, every token parsed and in a tree. Any
-  combination, and distance in nodes.
-
-The builder should be able to send the same query to either, and say what is
-lost in each direction: a `G` element cannot go to the TLG, and the TLG's
-sub-corpus of forty authors cannot go to Diorisis, whose `--text` takes one
-author or one work.
-
-## One honest mismatch
-
-The TLG says *within 5 words*. Diogenes counts **sentences, paragraphs and
-lines** -- `:context` takes `"sent"`, `"para"` or a number, and the number is
-lines. Words are not available on that side.
-
-So the builder offers what the engine has. A reader who wants words is in
-Diorisis' territory, where `:count` and `:scope` already measure both words
-and nodes.
+The TLG's interface states distance in words ("within 5 words"). Diogenes'
+`context` counts sentences, paragraphs, clauses, phrases or lines and has no
+measure in words. The builder writes the distance in words into the patterns,
+which are tried inside the passage the context defines (see "Order, distance
+and whole words"). Diorisis measures distance in words directly, through
+`:count` and `:scope`, and in syntactic nodes as well.
 
 ## Sub-corpora
 
-* **The TLG side is the strong one.** `diogenes--search-select-authors`
-  builds a custom corpus of any authors and works, and the search takes it as
-  `:author-nums`. Combining works of different authors already works.
-* **Diorisis is the weak one.** `--text` takes one author, or one work of
-  one author, and nothing more. A LIST of texts is the addition wanted
-  there, and it is a change to `diorisis--where` rather than to the builder.
+* The TLG. `diogenes--search-select-authors` builds a corpus from any set of
+  authors and works, and the search receives it as `:author-nums`. Works of
+  different authors can be combined.
+* Diorisis. `--text` takes one author, or one work of one author. Accepting a
+  list of texts would require a change to `diorisis--where`, not to the
+  builder.
 
-## What to build, in order
+## Implementation order
 
-1. **The element reader.** Four kinds; for `L` and `L`+`G`, expand and show
-   the count -- *`λέγω`: 447 forms* -- because a reader should see the size of
-   what they have asked for before it is searched.
-2. **The morphology filter.** Over the analyses already fetched. The feature
-   vocabulary is the one `diorisis-read-morphology' uses, which asks one
-   feature at a time and drops what cannot go with what has been chosen.
-3. **The query buffer.** `diorisis-query`'s, which is written and works:
-   elements listed, `a` to add, `d` to delete, `c` to clear, `RET` to run.
-   Worth sharing the buffer rather than writing a second one.
-4. **The assembly.** Patterns into `:pattern-list`, the negative into
-   `:reject-pattern`, the proximity into `:context` and `:min-matches`.
-5. **The hand-over to Diorisis**, for a query the TLG cannot answer.
+All five steps are implemented.
 
-## Two things to verify before writing
+1. The element reader, for every kind. For a lemma, alone or restricted by
+   morphology, the number of forms is shown when the element is added
+   (`λέγω`: 447 forms), so that the size of the search is visible before it
+   runs.
+2. The morphology filter, over the analyses already fetched. It uses the
+   feature vocabulary of `diorisis-read-morphology`, which asks for one
+   feature at a time and omits values incompatible with those already chosen.
+3. The query buffer, modelled on that of `diorisis-query`. Elements are
+   listed, `a` adds one, `d` deletes one, `k` clears them, `o` sets an
+   element's position and `RET` runs the search.
+4. The assembly of the patterns, the rejection, the context and
+   `:min-matches` (see "How Diogenes reads a pattern" and "Lemmata combined
+   with other elements").
+5. The hand-over to Diorisis, for queries the TLG cannot answer.
 
-* Whether `:pattern-list` patterns are REGEXPS on the Perl side. The whole
-  design rests on an alternation being a legal pattern, and nothing read so
-  far says it in as many words. `diogenes--do-search` passes them to the Perl
-  module; the module's own documentation is the authority.
-* How large an alternation the search will take. `λέγω` has hundreds of
-  forms; a common verb may have thousands, and a regexp of a thousand
-  alternatives may be slower than the corpus read it is meant to save.
-  Worth measuring before promising it, and worth a limit with a word to the
-  reader if it is.
+## How Diogenes reads a pattern
+
+The following was established by reading `Base.pm`, `Search.pm` and
+`UnicodeInput.pm` in the Diogenes server. It corrects three assumptions of the
+original design.
+
+* `context` takes the full names `sentence`, `paragraph`, `clause`, `phrase`
+  and `level`, or a number of lines (`3 lines`). Any other value is rejected
+  with "Illegal value for context". The abbreviations `sent` and `para`, which
+  the builder used to send, therefore stopped every search with more than one
+  element before any text was read. `clause` and `phrase` are narrower than a
+  sentence and are now offered as well.
+* `min_matches` defaults to 1, which accepts a passage containing any one of
+  the patterns. The builder now sends the number of patterns, so that every
+  element must be present.
+* Every pattern is converted according to the input encoding before the
+  search, and the default encoding is `Unicode`. `UnicodeInput.pm` treats a
+  pattern made only of ASCII letters as Latin, so beta code sent to the TLG
+  matched nothing. A Greek pattern loses the `|` and the parentheses of an
+  alternation in the conversion, and the `BETA code` encoding reads `(` as a
+  rough breathing. Only `input_pure` passes a pattern through unchanged, in
+  which case it has to be written in the TLG's own encoding.
+
+Words are therefore sent in Greek letters and spelt by Diogenes. A lemma
+searched on its own is sent as a list of its forms, each a separate pattern,
+with `min_matches` set to 1. The base's morphological search works the same
+way.
+
+## Lemmata combined with other elements
+
+`diogenes--search-script` passes the options to Perl through
+`diogenes--list->perl`, which writes each string in double quotes. Perl
+interpolates `$` and `@` inside double quotes, so a finished regular
+expression cannot be passed in this way. The builder instead writes a Perl
+program that constructs the patterns itself. Each form is given as a
+single-quoted string and converted by `unicode_pattern`, the routine Diogenes
+applies to a word typed by the user. The forms of a lemma are then joined into
+one alternation, `(?:a|b|...)`. The group is non-capturing so that `Search.pm`
+can embed the pattern in the expression it uses for highlighting. The
+patterns are assigned to the search object after it has been constructed, with
+`input_pure` set so that the constructor leaves them unchanged.
+
+The program is started by the base's `diogenes--do-search`, with
+`diogenes--search-script` replaced for the duration of the call, so the results
+appear in the usual search buffer. Words and lemmata that must not appear are
+combined into the single rejection pattern in the same way.
+
+The generated program was first tested against stub versions of the Diogenes
+modules. It compiles, the forms of a lemma are joined, and the characters `$`,
+`@`, `\` and `'` in a form reach Perl unchanged. Run on Plato in the TLG, a
+query for a form of εἰμί together with τούτων returns passages containing both.
+
+## Order, distance and whole words
+
+Diogenes searches the corpus for the first pattern of its list and cuts the
+passage (sentence, clause, phrase or lines) around each match. The passage is
+kept if every pattern of the list matches inside it and the rejection pattern
+does not. The builder states the whole query in these terms, so that Diogenes
+returns only the passages that satisfy it and its count is the number of such
+passages.
+
+* The first pattern is the element most likely to be rare, given alone: a
+  typed word before a lemma, and a lemma with fewer forms before one with
+  more. Only this pattern is searched across the corpus, so the choice
+  governs the speed of the search.
+* Each element after the first can have a position relative to the first
+  element, as in the TLG's proximity search. It may stand on either side of
+  the first, after it or before it, within a given number of words or
+  anywhere in the passage. The position is asked for when the element is
+  added and can be changed with `o`.
+* A placed element adds one pattern, for the pair it forms with the first
+  element. "X within three words after F" becomes F followed by a lookahead
+  for at most two intervening words and X, and "X before F" becomes X followed
+  by a lookahead for F, so that Perl never has to look backwards. These
+  patterns are tried only on the cut passage, and a pair that crosses the end
+  of the sentence does not match.
+* Words and the material between them are defined on the corpus's own
+  encoding. In the TLG, accents follow their letters and line breaks carry
+  citation bytes. A word divided at the end of a line is a hyphen followed by
+  those bytes, and counts as one word. The test for the start of a Greek word
+  is the one Diogenes applies in `make_loose_greek_pattern`.
+* The forms of a lemma must match whole words. A typed word is matched as in
+  Diogenes' own search box, inside a longer word unless a leading or trailing
+  space marks the start or end of a word.
+* An element that must not appear goes into the rejection pattern, as itself
+  if it has no position and as its pair with the first element if it has one
+  ("not within three words after the first").
+
+If the first element occurs more than once in a passage, the conditions for
+two other elements may be satisfied by different occurrences of it.
+
+Diogenes' highlighting is switched off for these searches. It wraps each match
+in turn and does not match inside a wrapped word, so a pair pattern could not
+match a word already marked by the pattern of its own element. The words of
+the elements are marked in Emacs instead, in each passage as it arrives, every
+occurrence being marked as Diogenes would mark it.
+
+Homographs are not resolved. The interjection ὦ has the same spelling as the
+first person singular subjunctive of εἰμί, and only removing that form from
+the element, or a search in Diorisis, separates the two.
+
+The patterns were tested in an imitation of Diogenes' loop (`pgrep`, and
+`extract_hits` with the plain matching used when highlighting is off) on raw
+text written as the TLG writes it, with a stand-in for `unicode_pattern`. On
+five passages of the *Euthyphro* and four constructed ones, every query gave
+the expected passages: both elements anywhere in the sentence, order alone,
+distance of one and of three words, either side, the first element after the
+other, an excluded element with a position, and two elements in different
+sentences. The stand-in cannot spell a form divided at the end of a line,
+which in the search itself is spelt by Diogenes. This version has not yet
+been run on the TLG.
+
+## Size of the alternation
+
+Not yet measured. εἰμί has 413 forms in the word list, and a frequent verb may
+have more. `pgrep` applies the first pattern to the whole of each file and the
+remaining patterns only to the passages found by the first, so the element
+with the fewest matches should come first. The builder places words before
+lemmata, and lemmata with fewer forms before those with more.

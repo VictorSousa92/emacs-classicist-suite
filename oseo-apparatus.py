@@ -206,10 +206,17 @@ def words(text):
     return out
 
 
-def words_marked(text, state):
+# THE BRACKETS OF A SUPPLEMENT, as OSEO prints them and as the TLG does
+ANGLES = ("⟨<", "⟩>")
+
+
+def words_marked(text, state, opens="[{", closes="]}"):
     """TEXT's words as `words' gives them, each with whether an editor has
     bracketed it -- (ORIGINAL, NORMALISED, BRACKETED) -- and STATE carried
     from line to line: a list, [DEPTH, WORDS SINCE IT OPENED].
+
+    OPENS and CLOSES the brackets counted: by default the rejecting ones;
+    ANGLES gives the words an editor has supplied, `⟨ἢ⟩', instead.
 
     A BRACKETED WORD IS ONE THE EDITOR PRINTS AND REJECTS: Burnet's `Τάχα δέ
     [γε]'.  `[ ]' and `{ }' both, editions differing in which they use --
@@ -225,8 +232,8 @@ def words_marked(text, state):
         pos = 0
         for m in GREEK_WORD.finditer(g):
             before = raw[pos:m.start()]
-            state[0] += before.count("[") + before.count("{")
-            state[0] -= before.count("]") + before.count("}")
+            state[0] += sum(before.count(c) for c in opens)
+            state[0] -= sum(before.count(c) for c in closes)
             state[0] = max(state[0], 0)
             pos = m.start()
             w = m.group(0)
@@ -243,8 +250,8 @@ def words_marked(text, state):
                     state[1] = 0
                 out.append((w, n, state[0] > 0))
         rest = raw[pos:]
-        state[0] += rest.count("[") + rest.count("{")
-        state[0] -= rest.count("]") + rest.count("}")
+        state[0] += sum(rest.count(c) for c in opens)
+        state[0] -= sum(rest.count(c) for c in closes)
         state[0] = max(state[0], 0)
     return out
 
@@ -767,7 +774,9 @@ def tlg_position(aligned, tlg_lines, place_i, n_first, end_i, vspan,
             and not ell_end:
         j1 = lexical_alternative(b, tlg_lines, j1, printed)
         j2 = j1 + 1
-    out = {}
+    # THE TLG WORD IT BEGINS AT, for the check of a line's order; taken
+    # off by the caller and not written
+    out = {"_start": j1}
     # A RANGE: its first word and its last
     je = None
     if end_i is not None:
@@ -775,16 +784,22 @@ def tlg_position(aligned, tlg_lines, place_i, n_first, end_i, vspan,
         if sp and sp[1] > sp[0]:
             je = sp[1] - 1
     elif ell_end:
-        line, word = ell_end
-        w = norm(word)
+        line, word = ell_end[:2]
+        # THE NTH OCCURRENCE, counting the lemma's own as the first: 2 for
+        # `bis', 3 for `ter'; otherwise the next
+        nth = ell_end[2] if len(ell_end) > 2 else 2
+        ws = [norm(x) for x in word.split()] or [norm(word)]
         k0 = b[j1][2]
         want = line if line else k0
+        seen = 1
         for x in range(j1 + 1, len(b)):
             if b[x][2] != want and b[x][2] > want:
                 break
-            if b[x][2] == want and b[x][1] == w:
-                je = x
-                break
+            if b[x][2] == want and [y[1] for y in b[x:x + len(ws)]] == ws:
+                seen += 1
+                if seen == nth:
+                    je = x + len(ws) - 1
+                    break
     if je is not None and je > j1:
         out["cite"], out["words"], out["occurrence"] = run([j1])
         out["end-cite"], out["end-words"], out["end-occurrence"] = run([je])
@@ -1006,6 +1021,42 @@ def ordinal_of(text):
                 and plain(before) not in APPARATUS_LATIN):
             return ORDINALS[plain(toks[g - 1])]
     return 1
+
+
+# WHAT A NOTE SAYS WAS DONE TO ITS LEMMA, where the text marks it: added
+# and printed in `⟨ ⟩', or rejected and printed in `[ ]'.  The Latin of
+# Ross's apparatus and of the editors he cites.
+SIGN_ADD = re.compile(r"(?<![\w.])(?:add\.|addidi|addidit|addit|suppl\.|"
+                      r"supplevi|supplevit|inserui|inseruit)(?!\w)")
+SIGN_SECL = re.compile(r"(?<![\w.])(?:secl\.|seclusi|seclusit|del\.|delevi|"
+                       r"delevit|damn\.|damnavit)(?!\w)")
+
+
+def lemma_is_range(pieces):
+    """Whether a note's lemma is a range: `μήτε … μήτε]', `τὸ … τὸ E', or one
+    to another line, `περὶ … 25 τόδε'.  Its first word is not its lemma."""
+    head = []
+    for text, in_abbr in pieces:
+        if in_abbr:
+            break
+        head.append(text)
+    t = re.split(r"[\]:]", clean("".join(head)), maxsplit=1)[0]
+    return bool(re.search(r"…|\.\s*\.\s*\.", t))
+
+
+def editorial_sign(note):
+    """`add' for a note saying its lemma was supplied, `secl' for one saying
+    it was rejected, else None.
+
+    NOT A NOTE ABOUT A PLACE: `post X add. Y' adds Y, which is not in the
+    text, after X, which is not supplied."""
+    if re.search(r"(?<!\w)(?:post|ante)(?!\w)", note):
+        return None
+    if SIGN_ADD.search(note):
+        return "add"
+    if SIGN_SECL.search(note):
+        return "secl"
+    return None
 
 
 def lemma_occurrence(pieces):
@@ -1427,13 +1478,18 @@ class Aligned:
         # WHETHER EACH WORD IS BRACKETED, its editor printing and rejecting
         # it; see `words_marked'.
         self.a_br, self.b_br = [], []
+        # AND WHETHER IT IS SUPPLIED, in `⟨ ⟩': the word an `addidi' is
+        # about, where the line has it twice
+        self.a_sup = []
         self.a_by_line = {}
-        state = [0, 0]
+        state, angles = [0, 0], [0, 0]
         for key, text in oct_lines:
-            for w, n, br in words_marked(text, state):
+            supplied = [x[2] for x in words_marked(text, angles, *ANGLES)]
+            for k, (w, n, br) in enumerate(words_marked(text, state)):
                 self.a_by_line.setdefault(key, []).append(len(self.a))
                 self.a.append((w, n, key))
                 self.a_br.append(br)
+                self.a_sup.append(k < len(supplied) and supplied[k])
         # THE OCT'S LINES IN ORDER, for a line's neighbours where they cannot
         # be worked out from its key: across a Thucydides section, 1.2.1.4
         # is followed by 1.2.2.1.
@@ -1614,6 +1670,44 @@ class Aligned:
                     if self.same_word(i, first_words[0]):
                         self.partial = True
                         return i
+        return None
+
+    def bracketed_at(self, oct_key, first_words, sign):
+        """The OCT word index on OCT_KEY's own line where FIRST_WORDS begin
+        inside the brackets SIGN is about, or None: `add' the supplied words
+        in `⟨ ⟩', `secl' the rejected ones in `[ ]'.
+
+        THE SIGNS SAY WHICH: at 1062b6 Ross prints `οὐθὲν μᾶλλον ⟨ἢ⟩ ἡ
+        ἀπόφασις [ἢ]', and `ἢ addidi' is the first ἢ, `ἢ seclusi' the second,
+        whichever order the notes come in."""
+        marks = self.a_sup if sign == "add" else self.a_br
+        n = len(first_words)
+        idx = self.a_by_line.get(oct_key, [])
+        for pos in range(len(idx)):
+            span = list(self.a_by_line_span(oct_key, pos, n))
+            if len(span) == n and marks[idx[pos]] and all(
+                    self.same_word(j, w) for j, w in zip(span, first_words)):
+                return idx[pos]
+        return None
+
+    def starts_at(self, i, first_words):
+        """Whether FIRST_WORDS are the OCT's words from index I."""
+        n = len(first_words)
+        return i + n <= len(self.a) and all(
+            self.same_word(i + k, w) for k, w in enumerate(first_words))
+
+    def next_same(self, oct_key, i, n):
+        """The next OCT word index on OCT_KEY's line after I where the N words
+        from I come again, ACCENTS AND BREATHINGS INCLUDED, or None.
+
+        WITH THEM, because without them the line's ἢ, ἡ and ᾗ are one word:
+        at 1019a20 `ἐν ἑτέρῳ ἢ ᾗ ἕτερον, ἡ δ' ὑφ' ἑτέρου ἢ ᾗ ἕτερον' the
+        second ἢ is the fourth η and not the second."""
+        want = [accented(self.a[i + k][0]) for k in range(n)]
+        for j in self.a_by_line.get(oct_key, []):
+            if j > i and j + n <= len(self.a) and all(
+                    accented(self.a[j + k][0]) == want[k] for k in range(n)):
+                return j
         return None
 
     def a_by_line_span(self, key, pos, n):
@@ -3452,6 +3546,14 @@ def main(argv=None):
     # WHERE THE LAST NOTE ON EACH OCT LINE WAS FOUND, an OCT word index: the
     # next note on the line is looked for there or after.
     floor_at = {}
+    # AND HOW MANY WORDS THE LEMMA HAD THAT SET IT, None for a range: a note
+    # with the same lemma after it is about the word's next occurrence
+    floor_n_at = {}
+    by_sign = by_next = 0
+    # WHERE EACH NOTE OF A LINE WAS FOUND, in the page's order: Ross's notes
+    # on a line are in its order, so a note found after the next one's word
+    # means one of the two is on the wrong word -- reported, not mended
+    line_order = {}
     by_order = 0
     moves = 0
     for number, ((mid, pieces), note) in enumerate(zip(p.notes, texts)):
@@ -3492,6 +3594,7 @@ def main(argv=None):
                                                p.sigla)})
         first, end, _model = lemma(pieces)
         occurrence = lemma_occurrence(pieces)
+        ranged = bool(end) or lemma_is_range(pieces)
         key, to_key, ok, smart = oct_key, None, False, None
         # WHERE ON THE TLG'S LINES THE LEMMA WAS FOUND, for a tool setting
         # the TLG's text with this apparatus: the OCT word it begins at, the
@@ -3503,9 +3606,31 @@ def main(argv=None):
         # read below, against the words it stands for.
         bare = variant_only(note, p.sigla) is not None
         if aligned:
+            start = floor_at.get(oct_key)
+            if first and not bare and occurrence == 1:
+                # THE BRACKETS FIRST: `ἢ addidi' is the line's ⟨ἢ⟩, `ἢ
+                # seclusi' its [ἢ], wherever the note before was
+                sign = editorial_sign(note)
+                at = aligned.bracketed_at(oct_key, first, sign) \
+                    if sign else None
+                if at is not None:
+                    start = at
+                    by_sign += 1
+                # THEN THE ORDER: a note with the lemma of the note before
+                # it on the line is about the word's next occurrence, if it
+                # has one -- Ross's `ἢ om. Ab Asc.' and then `ἢ om. Ab Γ
+                # Asc.' at 1019a20 are the first ἢ and the second.  With no
+                # next occurrence, both are about the one word.
+                elif start is not None and not ranged \
+                        and floor_n_at.get(oct_key) == len(first) \
+                        and aligned.starts_at(start, first):
+                    nxt = aligned.next_same(oct_key, start, len(first))
+                    if nxt is not None:
+                        start = nxt
+                        by_next += 1
             placed, ok, i = aligned.place(oct_key, [] if bare else first,
                                           occurrence=occurrence,
-                                          floor=floor_at.get(oct_key))
+                                          floor=start)
             if ok and not getattr(aligned, "partial", False):
                 place_i = i
             if placed is not None:
@@ -3518,6 +3643,10 @@ def main(argv=None):
                 if not getattr(aligned, "partial", False) and i is not None \
                         and i >= floor_at.get(oct_key, -1):
                     floor_at[oct_key] = i
+                    # NOT A RANGE'S: `μήτε … μήτε]' at 991b25 begins at the
+                    # first μήτε, and `μήτε] μηδὲ Ab' after it is that μήτε
+                    # too, not the next
+                    floor_n_at[oct_key] = None if ranged else len(first)
             if end:
                 ep, es, el, ew = end
                 ekey = (int(ep) if ep else oct_key[0], es or oct_key[1], el)
@@ -3567,7 +3696,11 @@ def main(argv=None):
         # these notes covered their first line only.
         if to_key is None and len(oct_key) == 3 and \
                 isinstance(oct_key[2], int):
-            head_ = re.split(r"\]|:(?![^()]*\))", note_text(number),
+            # THE READER'S LEMMA where there is one: `παρὰ τῶν … παρὰ τῶν]'
+            # is in the answer, not on the page, and was read as its first
+            # word alone
+            head_ = re.split(r"\]|:(?![^()]*\))",
+                             note if given else note_text(number),
                              maxsplit=1)[0]
             # THE LEMMA ONLY, up to its first Latin word or siglum: in `ἐὰν
             # … ᾖ ante διὸ … 4 ἡμιόνου transposui' the second range is
@@ -3599,10 +3732,22 @@ def main(argv=None):
                     to_key = end_
                     ell_end = (end_, m.group(4))
             else:
-                # ON THE SAME LINE: `ἐὰν … ᾖ', `τὸ … διελεῖν'
-                m = re.search(r"[…—]\s*([^\d\s]\S*)", head_)
+                # ON THE SAME LINE: `ἐὰν … ᾖ', `τὸ … διελεῖν'; and ALL ITS
+                # WORDS after the `…', so that `τῷ … ἔτι καὶ τῷ' ends at its
+                # last τῷ and not at ἔτι
+                m = re.search(r"[…—]\s*([^\d\s].*)$", head_)
                 if m and re.search("[%s]" % GREEK, m.group(1)):
-                    ell_end = (None, m.group(1))
+                    ell_end = (None, " ".join(
+                        w for w in m.group(1).split()
+                        if re.search("[%s]" % GREEK, w)))
+        # BIS AND TER: `παρʼ ὧν bis Ab' at 987a9, where the line has παρὰ
+        # τῶν twice, is about both, and its lemma runs from the first to the
+        # second.  Where the line has the word once, `ὡρισμένον bis E' is a
+        # witness writing it twice, and nothing is extended.
+        if to_key is None and ell_end is None and first and \
+                re.search(r"(?<!\w)(?:bis|ter)(?!\w)", note):
+            ell_end = (None, " ".join(first),
+                       3 if re.search(r"(?<!\w)ter(?!\w)", note) else 2)
         # A NOTE THAT GIVES ITS LINES FIRST, `29, 30 verba uncinis inclusa
         # EΓ Asc.: om. Ab' at 986a29: the two lines it covers, the first its
         # own -- on its page and column, a bare number changing neither
@@ -3666,6 +3811,10 @@ def main(argv=None):
         tlg_at = tlg_position(aligned, tlg_lines, place_i, len(first),
                               end_i, vspan, ell_end,
                               printed_first) if aligned else {}
+        start_j = tlg_at.pop("_start", None)
+        if start_j is not None and tlg_at:
+            # BY THE NOTE'S OWN LINE, whatever word of the TLG it lands on
+            line_order.setdefault(cite(oct_key), []).append(start_j)
         entries.append({
             "cite": cite(key),
             "page": str(key[0]) if three else None,
@@ -3996,6 +4145,22 @@ def main(argv=None):
     if aligned and by_order:
         summary += ("; %d lemmata placed by the line's order, after the note "
                     "before" % by_order)
+    out_of_order = sorted((k for k, at in line_order.items()
+                           if any(a > b for a, b in zip(at, at[1:]))),
+                          key=lambda c: [int(x) if x.isdigit() else x
+                                         for x in re.findall(r"\d+|\D+", c)])
+    if aligned and out_of_order:
+        summary += ("; %d lines with notes out of the line's order, one of "
+                    "each pair on the wrong word: %s"
+                    % (len(out_of_order),
+                       ", ".join(out_of_order[:12])
+                       + (" …" if len(out_of_order) > 12 else "")))
+    if aligned and by_next:
+        summary += ("; %d on a word's next occurrence, the note before having "
+                    "the same lemma" % by_next)
+    if aligned and by_sign:
+        summary += ("; %d on the word the brackets mark, ⟨ ⟩ for an addition "
+                    "and [ ] for a deletion" % by_sign)
     if renumbered:
         summary += ("; %d lines numbered twice by the page, renumbered: %s"
                     % (len(renumbered), ", ".join(

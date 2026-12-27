@@ -1613,6 +1613,151 @@ class LineOrder(unittest.TestCase):
         self.assertTrue(al.by_order)
 
 
+class SameLemma(unittest.TestCase):
+    """Two notes on a line with one lemma, the word on the line more than
+    once: the first note is the first occurrence, the next the next.  And a
+    note that says its word was added or rejected is the word the text
+    brackets so, ⟨ ⟩ or [ ]."""
+
+    run_book = Whole.run_book
+
+    def entries(self, store, cite):
+        """(WORDS, OCCURRENCE) of every entry filed at CITE, in order."""
+        return [(w.strip('"'), o) for w, o in re.findall(
+            r'\(:cite "%s".*?:tlg-words ("[^"]*"|nil) :tlg-occurrence (\S+)'
+            % re.escape(cite), store, re.S)]
+
+    def test_the_next_occurrence(self):
+        # 1019a20: by its letters ἢ is the line's first η and its fourth
+        line = "μις ἐν ἑτέρῳ ἢ ᾗ ἕτερον, ἡ δʼ ὑφʼ ἑτέρου ἢ ᾗ ἕτερον"
+        store = self.run_book([("1019a0020-", line)], [("1019a.20", line)],
+                              [("1019a0020-", "20 ἢ om. %s" % W),
+                               ("1019a0020-", "ἢ om. %s" % T)])
+        self.assertEqual(self.entries(store, "1019a.20"),
+                         [("ἢ", "1"), ("ἢ", "4")])
+
+    def test_one_occurrence_one_word(self):
+        # NO NEXT ONE: both notes are about the line's one word
+        line = "καὶ τὸ ἐντελεχείᾳ λέγομεν"
+        store = self.run_book([("1017b0003-", line)], [("1017b.3", line)],
+                              [("1017b0003-", "3 τὸ om. %s" % W),
+                               ("1017b0003-", "τὸ] τῷ %s" % T)])
+        self.assertEqual(self.entries(store, "1017b.3"),
+                         [("τὸ", "1"), ("τὸ", "1")])
+
+    def test_the_brackets_decide(self):
+        # 1062b6, the notes in the other order: the signs win over it
+        oct_ = "οὔσης οὐθὲν μᾶλλον ⟨ἢ⟩ ἡ ἀπόφασις [ἢ] τὸ ὅλον"
+        tlg = "οὔσης οὐθὲν μᾶλλον <ἢ> ἡ ἀπόφασις [ἢ] τὸ ὅλον"
+        store = self.run_book([("1062b0006-", oct_)], [("1062b.6", tlg)],
+                              [("1062b0006-", "6 ἢ seclusi"),
+                               ("1062b0006-", "ἢ addidi")])
+        self.assertEqual(self.entries(store, "1062b.6"),
+                         [("ἢ", "3"), ("ἢ", "1")])
+
+    def test_a_range_is_not_its_first_word(self):
+        # 991b25: `μήτε] μηδὲ' after `μήτε … μήτε]' is the first μήτε
+        line = "δεῖς, μήτε αὐταὶ ἀλλήλαις μήτε αἱ ἄλλαι πᾶσαι"
+        store = self.run_book([("0991b0025-", line)], [("991b.25", line)],
+                              [("0991b0025-", "25 μήτε … μήτε] μηδὲ … μηδὲ %s"
+                                % W),
+                               ("0991b0025-", "μήτε] μηδὲ %s" % T)])
+        self.assertEqual(self.entries(store, "991b.25")[1], ("μήτε", "1"))
+
+    def test_signs(self):
+        self.assertEqual(oa.editorial_sign("ἢ addidi"), "add")
+        self.assertEqual(oa.editorial_sign("τὸ add. Bywater"), "add")
+        self.assertEqual(oa.editorial_sign("καὶ secl. Christ"), "secl")
+        self.assertEqual(oa.editorial_sign("ἡ damnavit Schwegler"), "secl")
+        self.assertIsNone(oa.editorial_sign("ἢ om. Ab Asc."))
+        # a place, not the word: Y is added after X, which is in the text
+        self.assertIsNone(oa.editorial_sign("post οἰκοδομητόν add. ἔσται E"))
+
+
+class AnsweredRanges(unittest.TestCase):
+    """A range in the reader's answer, `τὰ … τὰ]', read as one; bis and ter
+    as the occurrences they name; a range's end read whole; and a line's
+    notes out of its order reported."""
+
+    def run_with(self, lines, tlg_rows, notes, answers=()):
+        d = tempfile.mkdtemp()
+        html = os.path.join(d, "p.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(page(lines, list(notes)))
+        tsv = os.path.join(d, "t.tsv")
+        with open(tsv, "w", encoding="utf-8") as f:
+            for k, text in tlg_rows:
+                f.write("%s\t%s\n" % (k, text))
+        corr = os.path.join(d, "c.json")
+        with open(corr, "w", encoding="utf-8") as f:
+            json.dump(list(answers), f, ensure_ascii=False)
+        out = os.path.join(d, "s.eld")
+        import contextlib, io
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), \
+                contextlib.redirect_stderr(said):
+            oa.main([html, "--corpus", "tlg", "--author", "0086", "--work",
+                     "025", "--tlg", tsv, "--tlg-editor", "Smith",
+                     "--corrections", corr, "--out", out])
+        with open(out, encoding="utf-8") as f:
+            return f.read(), said.getvalue()
+
+    def entry(self, store, cite):
+        m = re.search(r'\(:cite "%s".*?\)\s*(?=\(:cite|\)\s*:)' % re.escape(cite),
+                      store, re.S)
+        return m.group() if m else ""
+
+    def test_a_range_in_the_answer(self):
+        # 1005a10: `τὸ … τὸ E' names no word; the answer τὰ … τὰ is a range
+        line = "χωριστόν, ὥσπερ ἴσως οὐκ ἔστιν ἀλλὰ τὰ μὲν πρὸς ἓν τὰ"
+        store, _ = self.run_with(
+            [("1005a0010-", line)], [("1005a.10", line)],
+            [("1005a0010-", "10 τὸ … τὸ %s" % W)],
+            [{"cite": "1005a.10", "note": "10 τὸ … τὸ W", "lemma": "τὰ … τὰ]"}])
+        e = self.entry(store, "1005a.10")
+        self.assertIn(':tlg-end-cite "1005a.10"', e)
+        self.assertIn(':tlg-end-occurrence 2', e)
+
+    def test_bis_runs_to_the_second(self):
+        # 987a9: `παρʼ ὧν bis Ab', the line has παρὰ τῶν twice
+        line = "ταύτην παρὰ τῶν μὲν μίαν παρὰ τῶν δὲ δύο. μέχρι μὲν"
+        store, _ = self.run_with(
+            [("0987a0009-", line)], [("987a.9", line)],
+            [("0987a0009-", "9 παρʼ ὧν bis %s" % W)],
+            [{"cite": "987a.9", "note": "9 παρʼ ὧν bis W",
+              "lemma": "παρὰ τῶν]"}])
+        e = self.entry(store, "987a.9")
+        self.assertIn(':tlg-end-words "τῶν"', e)
+        self.assertIn(':tlg-end-occurrence 2', e)
+
+    def test_bis_of_a_word_the_line_has_once(self):
+        # a witness writing it twice: nothing to run to
+        line = "ἄρτιον. ἔτι τὰ μὲν ἔχει τὸ ὑποκείμενον ὡρισμένον, τὰ δ'"
+        store, _ = self.run_with(
+            [("1055b0025-", line)], [("1055b.25", line)],
+            [("1055b0025-", "25 ὡρισμένον bis %s" % W)])
+        self.assertIn(':tlg-end-cite nil', self.entry(store, "1055b.25"))
+
+    def test_the_end_read_whole(self):
+        # `ὃ … τίνι εἷς': the range ends at εἷς, not at τίνι
+        line = "ὃ μὲν οὖν ἐκ τίνι εἷς ἐστιν"
+        store, _ = self.run_with(
+            [("1044a0003-", line)], [("1044a.3", line)],
+            [("1044a0003-", "3 ὃ … τίνι εἷς %s: om. %s" % (W, T))])
+        self.assertIn(':tlg-end-words "εἷς"', self.entry(store, "1044a.3"))
+
+    def test_out_of_order_reported(self):
+        # 989a5: an answer on τῶν, then Ross's note on ἠξίωσε τῶν before it
+        line = "μάτων· οὐθεὶς γοῦν ἠξίωσε τῶν ἓν λεγόντων γῆν εἶναι"
+        _, said = self.run_with(
+            [("0989a0005-", line)], [("989a.5", line)],
+            [("0989a0005-", "5 γὰρ %s" % W),
+             ("0989a0005-", "ἠξίωσε τῶν %s: τῶν %s" % (W, T))],
+            [{"cite": "989a.5", "note": "5 γὰρ W", "lemma": "λεγόντων]"}])
+        self.assertIn("out of the line's order", said)
+        self.assertIn("989a.5", said)
+
+
 class Readings(unittest.TestCase):
     """Ross's readings without a lemma, which were asked about as another
     work's notes: 269 of them in the Metaphysics."""
