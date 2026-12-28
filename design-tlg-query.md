@@ -241,3 +241,49 @@ have more. `pgrep` applies the first pattern to the whole of each file and the
 remaining patterns only to the passages found by the first, so the element
 with the fewest matches should come first. The builder places words before
 lemmata, and lemmata with fewer forms before those with more.
+
+## The search tab
+
+`classicist-search-tab.el` provides a form for the same query, laid out as the
+TLG's proximity search, in an Emacs tab of its own. The tab has three windows.
+The form is at the top, the results are below it, and on the left a panel
+lists the forms the results contain, with their counts.
+
+The form has one row per element. A row is a word (`W`), a lemma (`L`) or, in
+Diorisis, a grammatical category without a lemma (`G`), and every row after
+the first is joined by *and* or *not*. For each such row the form gives its
+position relative to the first element (either side of it, after it or before
+it) and the maximum distance in words; an empty distance means anywhere in the
+passage. A word can be required to be a whole word. The forms of a lemma are
+all of its forms, those that match a morphological analysis, or forms chosen
+by hand in the base's form-selection buffer.
+
+A row of buttons at the top selects the corpus, one of the TLG, the PHI, the
+documentary papyri, the classical and Christian inscriptions, the Coptic
+texts, the miscellaneous PHI texts and Diorisis. The kinds of row follow the
+corpus. A lemma requires a word list, which the base has for Greek and Latin
+only, so the inscriptions, the Coptic texts and the miscellaneous texts take
+words alone, and a category alone requires Diorisis. The rows are kept when
+the new corpus is in the same language, and each language keeps a query of
+its own, so a Greek query is still in place after a search of the PHI.
+
+For the Diogenes corpora the form builds a query of `classicist-query` in a
+buffer that is not displayed, and runs it. Whole words, positions, marking and
+the choice of authors are therefore those described above. The authors can be
+chosen before the search through the base's corpus transient, or the question
+can be left until the search. For Diorisis the form builds the elements of
+`diorisis--run`. Diorisis places each element relative to the one before it,
+whereas the TLG's search places each relative to the first; with two elements
+the two are the same, and "before" is expressed by exchanging them. *Not* has
+Diorisis' meaning there (a word that is something other than the given one),
+and the form does not offer it for Diorisis.
+
+The results of a search are shown in the tab's results window, through an
+entry in `display-buffer-alist` that applies only to Diogenes' and Diorisis'
+results buffers. When the search ends, the forms panel counts the marked words
+of each element. Clearing a form's tick and pressing *Search again* repeats
+the search without that form, so the condition is part of the search. Several
+searches can be open in separate tabs, each named after its query.
+
+Searches saved from the tab are kept with the other saved searches, with the
+form's rows, and open in a tab from either opener.

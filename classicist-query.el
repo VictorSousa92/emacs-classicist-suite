@@ -121,6 +121,7 @@
 (declare-function diogenes--do-wordlist-search "diogenes-search"
                   (options word-list &optional authors-plist))
 (declare-function diogenes--search-whole-p "diogenes-search" (type))
+(declare-function classicist-search-tab-open-spec "classicist-search-tab" (spec))
 (declare-function diogenes--search-select-authors "diogenes-search"
                   (type &optional simple callback))
 
@@ -1212,6 +1213,31 @@ caller can go on to watch it."
                (lambda (&rest _) script)))
       (diogenes--do-search (list :type corpus :pattern-list descriptions)
                            authors))))
+(defvar-local classicist-query--source nil
+  "In a results buffer, the query buffer whose search made it.
+So that whatever shows a query -- the search tab among them -- can find
+the results that belong to it.")
+
+(defvar classicist-query-finished-functions nil
+  "Functions called with a results buffer when its search has finished.
+After the words are marked, so that a function counting the marked words
+counts them all.")
+
+(defun classicist-query--attach-finish ()
+  "Run `classicist-query-finished-functions\\=' when this buffer\\='s search ends.
+For a search whose words Diogenes marks itself, the index search, which
+has no marking of ours to wait for."
+  (let ((process (get-buffer-process (current-buffer))))
+    (when process
+      (let ((sentinel (process-sentinel process)))
+        (set-process-sentinel
+         process
+         (lambda (proc event)
+           (when sentinel (funcall sentinel proc event))
+           (when (buffer-live-p (process-buffer proc))
+             (run-hook-with-args 'classicist-query-finished-functions
+                                 (process-buffer proc)))))))))
+
 (defun classicist-query-run ()
   "Search for this query.
 
@@ -1250,7 +1276,10 @@ buffer\\'s."
       (classicist-query--with-authors
        corpus
        (lambda (authors)
-         (diogenes--do-wordlist-search (list :type corpus) single authors))))
+         (diogenes--do-wordlist-search (list :type corpus) single authors)
+         (when (derived-mode-p 'diogenes-search-mode)
+           (setq-local classicist-query--source query)
+           (classicist-query--attach-finish)))))
      (t
       (classicist-query--with-authors
        corpus
@@ -1262,6 +1291,7 @@ buffer\\'s."
                           (classicist-query--run-in-perl authors)
                           (current-buffer))))
            (with-current-buffer results
+             (setq-local classicist-query--source query)
              (classicist-query--attach-marks marks)))))))))
 
 ;;;; Marking the words
@@ -1428,6 +1458,7 @@ Both are (FIRST . LAST); the distance is in words, 1 for the next."
 
 (defun classicist-query--passage-match (words spec)
   "The spans of WORDS that satisfy SPEC, or nil if Emacs finds none.
+Each is (INDEX . SPAN), INDEX the element\\='s place in SPEC.
 
 AN OCCURRENCE OF THE FIRST ELEMENT FROM WHICH ALL THE OTHERS STAND, the
 first such in the passage, and for each other element its occurrence placed
@@ -1441,7 +1472,7 @@ here."
          (result nil))
     (while (and anchors (not result))
       (let* ((anchor (pop anchors))
-             (spans (list anchor))
+             (spans (list (cons (seq-position spec first) anchor)))
              (ok t))
         (dolist (c others)
           (when ok
@@ -1454,11 +1485,12 @@ here."
                             words (plist-get c :sequences)))))
               (if (not placed)
                   (setq ok nil)
-                (push (car (seq-sort-by
-                            (lambda (span)
-                              (min (abs (- (car span) (cdr anchor)))
-                                   (abs (- (car anchor) (cdr span)))))
-                            #'< placed))
+                (push (cons (seq-position spec c)
+                            (car (seq-sort-by
+                                  (lambda (span)
+                                    (min (abs (- (car span) (cdr anchor)))
+                                         (abs (- (car anchor) (cdr span)))))
+                                  #'< placed)))
                       spans)))))
         (when ok (setq result spans))))
     result))
@@ -1475,15 +1507,20 @@ element is marked, so that no passage is left with nothing marked."
          (lang (plist-get (car spec) :lang))
          (words (classicist-query--passage-words start end lang))
          (spans (or (classicist-query--passage-match words spec)
-                    (mapcan (lambda (c)
-                              (classicist-query--occurrences
-                               words (plist-get c :sequences)))
-                            spec))))
-    (dolist (span spans)
-      (cl-loop for i from (car span) to (cdr span)
+                    (cl-loop for c in spec
+                             for index from 0
+                             append (mapcar (lambda (span) (cons index span))
+                                            (classicist-query--occurrences
+                                             words (plist-get c :sequences)))))))
+    ;; EACH WORD KNOWS ITS ELEMENT, `classicist-query-element\\=' being its
+    ;; place among the elements that must appear: the search tab counts the
+    ;; forms of each element from these.
+    (dolist (pair spans)
+      (cl-loop for i from (car (cdr pair)) to (cdr (cdr pair))
                do (add-text-properties
                    (nth 2 (aref words i)) (nth 3 (aref words i))
-                   '(match t face match font-lock-face match))))))
+                   (list 'match t 'face 'match 'font-lock-face 'match
+                         'classicist-query-element (car pair)))))))
 
 (defun classicist-query--body-closed-p (end)
   "Whether the passage body ending at END has arrived whole.
@@ -1540,7 +1577,15 @@ the last when the search finishes, after the base\\='s sentinel."
            (when sentinel (funcall sentinel proc event))
            (when (buffer-live-p (process-buffer proc))
              (with-current-buffer (process-buffer proc)
-               (classicist-query--mark-bodies from spec t)))))))))
+               (classicist-query--mark-bodies from spec t))
+             (run-hook-with-args 'classicist-query-finished-functions
+                                 (process-buffer proc)))))))))
+(defvar classicist-query--chosen-authors nil
+  "Authors chosen before the search, for `classicist-query--with-authors\\='.
+Nil asks, as always; `whole\\=' is the whole corpus; anything else is a
+corpus as the base\\='s route returns it.  Bound by the search tab, whose
+form chooses the authors before the search is run.")
+
 (defun classicist-query--with-authors (corpus then)
   "Call THEN with a sub-corpus of CORPUS, or nil for the whole of it.
 
@@ -1560,6 +1605,8 @@ gives it, so there the question is still asked here first."
               (funcall then (when chosen
                               (list :author-nums (plist-get chosen :authors))))))
     (cond
+     ((eq classicist-query--chosen-authors 'whole) (funcall then nil))
+     (classicist-query--chosen-authors (then* classicist-query--chosen-authors))
      ((fboundp 'diogenes--search-whole-p)
       (diogenes--search-select-authors corpus nil #'then*))
      ((y-or-n-p (format "Search the whole %s? " (upcase corpus)))
@@ -1652,13 +1699,23 @@ before a reader wonders why the hits are fewer."
 ONLY THE ONES THAT ARE THIS CORPUS\='S are offered: a spec with no `:corpus\='
 is Diorisis\=' and belongs to `diorisis-open-search\='."
   (interactive)
-  (if spec
-      (classicist-query--from-spec spec)
+  (cond
+   ;; A SEARCH SAVED FROM A SEARCH TAB carries its form as `:rows\\=', and
+   ;; opens in a tab, where those mean something.
+   ((and spec (plist-get spec :rows) (fboundp 'classicist-search-tab-open-spec))
+    (classicist-search-tab-open-spec spec))
+   (spec
+    (classicist-query--from-spec spec))
+   (t
     (unless (fboundp 'diorisis--saved-searches)
       (user-error "The Diorisis feature holds the saved searches"))
     (let* ((mine (seq-filter
                   (lambda (one)
-                    (plist-get (plist-get one :spec) :corpus))
+                    ;; A CORPUS THIS BUILDER ASKS: the search tab saves its
+                    ;; Diorisis searches with `:corpus "diorisis"\\=', which
+                    ;; are not for it.
+                    (member (plist-get (plist-get one :spec) :corpus)
+                            (mapcar #'cdr classicist-query-corpora)))
                   (diorisis--saved-searches)))
            (labels (mapcar (lambda (one)
                              (cons (format "%-24s %s   %s"
@@ -1669,11 +1726,11 @@ is Diorisis\=' and belongs to `diorisis-open-search\='."
                            mine)))
       (unless labels
         (user-error "No queries saved in %s" diorisis-saved-directory))
-      (classicist-query--from-spec
+      (classicist-query-open
        (plist-get (cdr (assoc (completing-read "Open which query? "
                                                labels nil t)
                               labels))
-                  :spec)))))
+                  :spec))))))
 
 (defun classicist-query--from-spec (spec)
   "Put SPEC into a query buffer."
