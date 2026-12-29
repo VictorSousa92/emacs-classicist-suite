@@ -986,6 +986,22 @@
       <option value="all">ignoring all diacritics</option>
     </select>
   </div>
+  <div class="row" data-feature="texts">
+    <input type="checkbox" id="c-tabauto" checked>
+    <label for="c-tabauto">A lemma's field offers its completions as you type
+      <em><code>classicist-search-tab-auto-complete</code> &mdash; through
+      Corfu or Company where one is installed, Emacs's own list otherwise.
+      Untick to open them only with the <code>&hellip;</code> button.</em></label>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>The concordance: characters of context on each side, and the width
+      of its citations
+      <em><code>classicist-search-concordance-context</code> and
+      <code>classicist-search-concordance-margin</code>. <code>C-c C-v</code>
+      in any search's results shows them one line to a hit.</em></span>
+    <input id="c-conccontext" placeholder="40">
+    <input id="c-concmargin" placeholder="30">
+  </div>
 
   <h2>Looking a word up from anywhere</h2>
   <p class="note">A Greek or Latin word turns up in notes, in a LaTeX file, in
@@ -2513,7 +2529,8 @@ document.addEventListener('input', render);
 // THE CLICK IN A RESULT, which nothing else re-renders the configuration on.
 document.addEventListener('input', e => {
   if (['c-srchclick', 'c-tabcorpus', 'c-tabcontext', 'c-taborder',
-       'c-tabmatch', 'c-tabdiacritics'].includes(e.target.id)) renderConfig();
+       'c-tabmatch', 'c-tabdiacritics', 'c-conccontext',
+       'c-concmargin', 'c-tabauto'].includes(e.target.id)) renderConfig();
 });
 
 // ---------- the rules, in the order the package applies them ----------
@@ -4700,6 +4717,13 @@ function configText() {
       const v = el(id) && el(id).value;
       if (v && v !== dflt)
         tab.push(`(setq ${name} ${kind === 'string' ? JSON.stringify(v) : "'" + v})`);
+    });
+    if (el('c-tabauto') && !el('c-tabauto').checked)
+      tab.push('(setq classicist-search-tab-auto-complete nil)');
+    [['c-conccontext', 'classicist-search-concordance-context', '40'],
+     ['c-concmargin', 'classicist-search-concordance-margin', '30']].forEach(([id, name, dflt]) => {
+      const v = el(id) && el(id).value.trim();
+      if (v && /^[0-9]+$/.test(v) && v !== dflt) tab.push(`(setq ${name} ${v})`);
     });
     if (tab.length) {
       block.push('');

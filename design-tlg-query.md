@@ -403,7 +403,38 @@ the corpus by completion. Inside a pane, the fields, chips and ticks are
 reached and pressed with `TAB`, `S-TAB` and `RET`, as in any widget buffer.
 The corpus, the context, the order of results and the matching and
 diacritics of a new word start from options of their own
-(`classicist-search-tab-default-corpus` and its neighbours).
+(`classicist-search-tab-default-corpus` and its neighbours). A lemma's field
+offers its completions as one types (`classicist-search-tab-auto-complete`),
+through Corfu or Company where one is installed and through Emacs's own list
+of completions otherwise. The form completes with its own function alone, so
+that no other package's suggestions appear in a word's field. The Greek of the
+lemmata, converted from beta code for the 63,718 entries of the word list, is
+kept in a file beside the lemma index (`greek-lemmata-unicode.txt` in
+`diogenes-complete-cache-directory`), marked with the size and time of the
+word list it was made from, and read back in later sessions without any
+conversion. It is written only when the conversion is available and produces
+Greek, so that beta code is never kept as an answer. Opening a search tab
+prepares the list in idle time. Under Corfu the Greek follows the beta code,
+so that the popup begins at the field, and a click on a candidate chooses it.
+
+### The concordance
+
+`C-c C-v` in the results of any search shows them as a concordance, one line
+to a hit, and the same key returns to the passages. Each line gives the
+citation in a margin, the context before the matched words aligned to their
+left, the matched words, and the context after them. Line breaks are joined
+and words divided at the end of a line are restored. The location is written
+as it is cited, the values of the header's location line in order with a full
+stop between two numbers, so that a Stephanus reference reads 237c1 and a
+Bekker reference 25a20. The concordance reads the `match` property, which both
+the suite's marking and the base's own search set, and so serves any search.
+In a search tab it occupies the results window and is kept up to date as
+passages arrive; passages hidden by the forms panel or the authors pane are
+left out. `s` changes the order of the lines, between corpus order and the
+alphabetical order of the word after the hit, the word before it, or the form
+found. `RET` or a click on a citation opens the passage, and a click on a word
+looks it up. The widths of the context and of the margin are
+`classicist-search-concordance-context` and `classicist-search-concordance-margin`.
 
 ### The tab as a unit
 
@@ -444,12 +475,16 @@ bottom of the frame at its full width, through a buffer-local
 `transient-display-buffer-action`, so that it covers none of the tab's
 windows. Diogenes' warnings, which Perl writes to a buffer that is not
 displayed, are counted for each search, and the header line of the results
-gives their number with a link to them.
+gives their number with a link to them. Only the lines written since the
+search began are counted, and lines that carry no information are left out
+(`classicist-search-tab-warnings-ignore`): among them is a line that
+`Diogenes::Indexed` prints for debugging on every search through the TLG's
+index, the address of an internal list.
 
 In the results of any search, a click on a header opens the passage and a
 click on a word of the text looks the word up, in the language of the corpus
-searched (`classicist-search-word-lookup`). Headers are highlighted under the
-pointer for this reason.
+searched (`classicist-search-word-lookup`). When the pointer is over a header, the
+text of all the lines of its title is underlined, and nothing between them.
 
 The tab is reached from the `diogenes` menu as `st`, at the head of its search
 group, or with `M-x classicist-search-tab`.

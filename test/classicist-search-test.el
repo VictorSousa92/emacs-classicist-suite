@@ -209,7 +209,7 @@ ELEMENTS are query elements, the first being the one the others stand from."
                  (widget-field-start field))))))
 
 (ert-deftest classicist-search-test-title-link ()
-  "A result's title is a link from its first character to its last line's end.
+  "A result's title is a link on each line's text, and on nothing between.
 SKIPPED WHERE THE LOOKUP CANNOT LOAD in batch, which needs the base."
   (skip-unless (ignore-errors (require 'classicist-lookup) t))
   (with-temp-buffer
@@ -221,20 +221,135 @@ SKIPPED WHERE THE LOOKUP CANNOT LOAD in batch, which needs the base."
     (let ((classicist-search-header-links t))
       (classicist-search--header-links (point-min) (point-max)))
     (goto-char (point-min))
-    (let ((first (search-forward "Plato" nil t))
-          (last (progn (search-forward "line 1") (point))))
-      (should (get-text-property (- first 5) 'mouse-face))
-      (should (get-text-property (1- last) 'mouse-face))
-      ;; NOT THE BLANK LINE BEFORE, NOR THE PASSAGE'S INDENTATION AFTER.
-      (should-not (get-text-property (point-min) 'mouse-face))
-      (should-not (get-text-property (1+ last) 'mouse-face))
-      (should-not (get-text-property (- (point-max) 3) 'mouse-face)))))
+    (let* ((first (- (search-forward "Plato") 5))
+           (last (progn (search-forward "line 1") (point))))
+      (should (get-text-property first 'classicist-search-title))
+      (should (get-text-property (1- last) 'classicist-search-title))
+      ;; NOT THE NEWLINE BETWEEN ITS LINES, where a hover would run to the
+      ;; window's edge and over the next line's number; nor the blank line
+      ;; before, nor the passage after.
+      (should-not (get-text-property (save-excursion (goto-char first)
+                                                     (line-end-position))
+                                     'classicist-search-title))
+      (should-not (get-text-property (point-min) 'classicist-search-title))
+      (should-not (get-text-property last 'classicist-search-title))
+      (should-not (get-text-property (- (point-max) 3) 'classicist-search-title))
+      ;; AND THE TITLE IS ITS TWO LINES, which a hover underlines together.
+      (should (= (length (classicist-search--title-segments first)) 2)))))
+
+(ert-deftest classicist-search-test-warnings ()
+  "Only this search's warnings are counted, and only those that say something."
+  (let ((buffer (get-buffer-create "*diogenes-warnings*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (erase-buffer)
+            (insert "an old warning\n"))
+          (let ((start (classicist-search-tab--warnings-size)))
+            (with-current-buffer buffer
+              (goto-char (point-max))
+              (insert ">>ARRAY(0x5604050fa378)\n\n"
+                      "Process diogenes-search stderr finished\n"
+                      "TOUTWN is not in the word-list!\n"))
+            (should (= (classicist-search-tab--warnings-since start) 1))))
+      (kill-buffer buffer))))
 
 (ert-deftest classicist-search-test-results-direction ()
   "The results are looked for where the layout puts them."
   (dolist (case '((below . below) (above . above) (beside . right)))
     (let ((classicist-search-tab-results-position (car case)))
       (should (eq (classicist-search-tab--results-direction) (cdr case))))))
+
+(ert-deftest classicist-search-test-complete-where ()
+  "Completions are offered in a lemma's field once something is typed in it."
+  (with-temp-buffer
+    (let ((lemma (widget-create 'editable-field :size 12 :format "%v"
+                                :classicist-kind 'lemma "αυ")))
+      (insert "\n")
+      (let ((word (widget-create 'editable-field :size 12 :format "%v"
+                                 :classicist-kind 'word "τουτ")))
+        (widget-setup)
+        (goto-char (widget-field-start lemma))
+        (should-not (classicist-search-tab--in-lemma-p))
+        (forward-char 2)
+        (should (classicist-search-tab--in-lemma-p))
+        ;; NOTHING IN A WORD'S FIELD.
+        (goto-char (+ (widget-field-start word) 2))
+        (should-not (classicist-search-tab--in-lemma-p))))))
+
+(ert-deftest classicist-search-test-greek-kept ()
+  "The Greek of the lemmata is kept in a file and read back without converting.
+SKIPPED WHERE THE COMPLETION CANNOT LOAD in batch."
+  (skip-unless (ignore-errors (require 'diogenes-complete) t))
+  (let* ((dir (make-temp-file "classicist-cache" t))
+         (list-file (expand-file-name "greek-lemmata.txt" dir))
+         (diogenes-complete-cache-directory dir)
+         (calls 0)
+         (fresh (lambda ()
+                  (setq diogenes-complete--greek (make-hash-table :test #'equal)
+                        diogenes-complete--greek-read nil
+                        diogenes-complete--greek-new nil))))
+    (unwind-protect
+        (progn
+          (with-temp-file list-file (insert "lo/gos\t1\n"))
+          (cl-letf (((symbol-function 'diogenes-complete--lemmata-file)
+                     (lambda (_lang) list-file))
+                    ((symbol-function 'diogenes--beta-to-utf8)
+                     (lambda (beta) (setq calls (1+ calls))
+                       (if (equal beta "lo/gos") "λόγος" (concat "G:" beta)))))
+            ;; A FIRST SESSION: converted, and kept.
+            (funcall fresh)
+            (should (equal (diogenes-complete--greek-of "a)/nqrwpos") "G:a)/nqrwpos"))
+            (diogenes-complete--greek-save)
+            ;; A SECOND: read from the file, nothing converted.
+            (funcall fresh)
+            (setq calls 0)
+            (should (equal (diogenes-complete--greek-of "a)/nqrwpos") "G:a)/nqrwpos"))
+            (should (= calls 0)))
+          ;; AND NOTHING WRITTEN where the conversion gives back beta code.
+          (delete-file (diogenes-complete--greek-file))
+          (cl-letf (((symbol-function 'diogenes-complete--lemmata-file)
+                     (lambda (_lang) list-file))
+                    ((symbol-function 'diogenes--beta-to-utf8) #'identity))
+            (funcall fresh)
+            (diogenes-complete--greek-of "a)/nqrwpos")
+            (diogenes-complete--greek-save)
+            (should-not (file-exists-p (diogenes-complete--greek-file)))))
+      (delete-directory dir t)
+      (funcall fresh))))
+
+;;;; The concordance
+
+(ert-deftest classicist-search-test-concordance-location ()
+  "A header's location line, written as it is cited."
+  (should (equal (classicist-search-concordance--location
+                  "Stephanus page 237, section c, line 1")
+                 "237c1"))
+  (should (equal (classicist-search-concordance--location
+                  "Bekker page 25a, line 20")
+                 "25a20"))
+  (should (equal (classicist-search-concordance--location
+                  "book 1, chapter 2, section 3")
+                 "1.2.3")))
+
+(ert-deftest classicist-search-test-concordance-line ()
+  "A passage as a line of the concordance: citation, before, the hit, after."
+  (should (equal (classicist-search-concordance--flat "πλεῖ-\nστά ἐστι")
+                 "πλεῖστά ἐστι"))
+  (with-temp-buffer
+    (insert (propertize "\nPlato Phil., Sophista\nStephanus page 237, section c, line 1\n\n"
+                        'header t)
+            "ἆρ' ἕτερον " (propertize "εἶναι" 'match t) " "
+            (propertize "τούτων" 'match t)
+            " λεκτέον,\nἐν ᾧ τὰ πλεῖ-\nστά ἐστι\n\n______________________________\n")
+    (should (equal (cdr (classicist-search-concordance--record (point-min) (point-max)))
+                   '("Plato, Sophista 237c1" "ἆρ' ἕτερον" "εἶναι τούτων"
+                     "λεκτέον, ἐν ᾧ τὰ πλεῖστά ἐστι"))))
+  ;; NOTHING MARKED, NO LINE.
+  (with-temp-buffer
+    (insert (propertize "\nPlato Phil., Sophista\nline 1\n\n" 'header t)
+            "ἕτερον\n\n___\n")
+    (should (null (classicist-search-concordance--record (point-min) (point-max))))))
 
 ;;;; What goes to Perl
 

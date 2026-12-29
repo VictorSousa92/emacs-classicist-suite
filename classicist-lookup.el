@@ -1973,15 +1973,16 @@ together, and an extended underline ran on to the window\\='s edge."
   :group 'classicist-lookup)
 
 (defun classicist-search--header-links (start end)
-  "Show the titles between START and END as links: a tooltip, and on hover
+  "Make the titles between START and END links: each line's text, and on hover
 the whole title underlined in the colour of a link.
 
-THE TITLE AND NOT THE WHOLE HEADER.  The base\\='s `header\\=' property runs
-from the blank line before a title to the start of the passage\\='s first
-line, and a highlight that followed it filled all of that.  The link goes
-from the title\\='s first character to the end of its last line, so that its
-lines underline together and the blank lines and the passage do not; and
-with no background, the newlines inside it show nothing.
+THE TEXT OF EACH LINE, AND NOT A REGION.  A `mouse-face' joins a title's lines
+only by covering the newlines between them, and Emacs draws a hover over a
+newline to the window's edge and over the next line's number, whatever the
+face says.  So each line's text, from its first character to its end, is
+marked as part of its title (`classicist-search-title', the title's start),
+and the hover is drawn by `classicist-search--title-echo': overlays under the
+text of every line of the title, and nothing between them.
 
 For `jit-lock-register\\=', so that it is done when the text is shown and
 whatever order the base\\='s filter set the `header\\=' property in."
@@ -2003,12 +2004,83 @@ whatever order the base\\='s filter set the `header\\=' property in."
                          (goto-char stop)
                          (skip-chars-backward " \t\n" first)
                          (point))))
-            (remove-list-of-text-properties pos stop '(mouse-face help-echo))
-            (when (< first last)
-              (add-text-properties first last
-                                   '(mouse-face classicist-search-header-hover
-                                     help-echo "mouse-1: open this passage")))
+            (remove-list-of-text-properties
+             pos stop '(mouse-face help-echo pointer classicist-search-title))
+            (save-excursion
+              (goto-char first)
+              (while (< (point) last)
+                (let ((from (progn (skip-chars-forward " \t" last) (point)))
+                      (to (min last (line-end-position))))
+                  (when (< from to)
+                    (add-text-properties
+                     from to (list 'classicist-search-title first
+                                   'help-echo #'classicist-search--title-echo
+                                   'pointer 'hand)))
+                  (forward-line 1))))
             (setq pos stop)))))))
+
+(defvar-local classicist-search--hover nil
+  "The title underlined under the pointer: (TITLE TIMER . OVERLAYS).")
+
+(defun classicist-search--title-segments (title)
+  "The stretches of text that make the title starting at TITLE, one a line."
+  (let ((pos title)
+        (limit (or (next-single-property-change title 'header) (point-max)))
+        (segments nil))
+    (while (and pos (< pos limit))
+      (let ((end (or (next-single-property-change pos 'classicist-search-title
+                                                  nil limit)
+                     limit)))
+        (push (cons pos end) segments)
+        (setq pos (text-property-any end limit 'classicist-search-title title))))
+    (nreverse segments)))
+
+(defun classicist-search--title-echo (window _object pos)
+  "Underline the title under the pointer at POS in WINDOW; say what a click does.
+For the `help-echo\\=' of a title, which Emacs calls as the pointer moves over
+it; a timer takes the underline away once the pointer has left."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (let ((title (get-text-property pos 'classicist-search-title)))
+        (when (and title (not (eq (car classicist-search--hover) title)))
+          (classicist-search--hover-off)
+          (let ((buffer (current-buffer))
+                (overlays (mapcar (lambda (segment)
+                                    (let ((o (make-overlay (car segment)
+                                                           (cdr segment))))
+                                      (overlay-put o 'face
+                                                   'classicist-search-header-hover)
+                                      o))
+                                  (classicist-search--title-segments title))))
+            (setq classicist-search--hover
+                  (cons title
+                        (cons (run-with-timer
+                               0.2 0.2 #'classicist-search--hover-check
+                               buffer window)
+                              overlays))))))))
+  "mouse-1: open this passage")
+
+(defun classicist-search--hover-check (buffer window)
+  "Take the underline off BUFFER\\='s title once the pointer is not over it."
+  (if (not (buffer-live-p buffer))
+      (cancel-function-timers #'classicist-search--hover-check)
+    (with-current-buffer buffer
+      (let* ((mouse (mouse-pixel-position))
+             (posn (and (frame-live-p (car mouse)) (cadr mouse) (cddr mouse)
+                        (posn-at-x-y (cadr mouse) (cddr mouse) (car mouse))))
+             (pos (and posn (eq (posn-window posn) window) (posn-point posn))))
+        (unless (and pos
+                     (eq (get-text-property pos 'classicist-search-title)
+                         (car classicist-search--hover)))
+          (classicist-search--hover-off))))))
+
+(defun classicist-search--hover-off ()
+  "Take the underline off the title in this buffer, and stop watching."
+  (when classicist-search--hover
+    (when (timerp (cadr classicist-search--hover))
+      (cancel-timer (cadr classicist-search--hover)))
+    (mapc #'delete-overlay (cddr classicist-search--hover))
+    (setq classicist-search--hover nil)))
 
 (defun classicist-search--setup-links ()
   "Make a results buffer\\='s headers look like the links they are, and its
@@ -2055,7 +2127,10 @@ Called after the base\='s search file loads, and again after changing any of
       ;; `text-mode-map' and has its own idea about a double click.
       (unless (and classicist-search-double-click
                    (not classicist-search-word-lookup))
-        (keymap-set map "<double-mouse-1>" #'ignore))))
+        (keymap-set map "<double-mouse-1>" #'ignore))
+      ;; THE CONCORDANCE OF ANY SEARCH, and back from it with the same key.
+      (when (fboundp 'classicist-search-concordance)
+        (keymap-set map "C-c C-v" #'classicist-search-concordance))))
   ;; THE HEADERS AS LINKS, in every results buffer from now on.
   (add-hook 'diogenes-search-mode-hook #'classicist-search--setup-links))
 

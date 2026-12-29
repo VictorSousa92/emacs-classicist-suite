@@ -356,8 +356,12 @@ to end with."
                           'face 'shadow))
   (setq-local transient-display-buffer-action
               classicist-search-tab--transient-action)
-  (add-hook 'completion-at-point-functions
-            #'classicist-search-tab--lemma-capf nil t)
+  ;; THE TAB'S OWN COMPLETION ALONE, without the global ones after it: with
+  ;; completions offered as one types, a word's field would otherwise get
+  ;; other packages' suggestions.
+  (setq-local completion-at-point-functions
+              (list #'classicist-search-tab--lemma-capf))
+  (classicist-search-tab--setup-auto-complete)
   (add-hook 'after-change-functions
             #'classicist-search-tab--placeholders-after-change t t)
   (add-hook 'post-command-hook #'classicist-search-tab--click-to-text nil t)
@@ -1506,10 +1510,114 @@ For `post-command-hook\\=', in the form and the authors pane."
 (declare-function diogenes-complete--candidate-beta "diogenes-complete"
                   (candidate))
 
+(defcustom classicist-search-tab-auto-complete t
+  "Whether a lemma\\='s field offers its completions as one types.
+
+WHATEVER COMPLETES IN THE READER\\='S EMACS: with Corfu, as in Doom, its popup
+switched on in the form; with Company, its own; with neither, Emacs\\='s list,
+called after a pause in typing.  Only a lemma\\='s field offers anything, so
+nothing opens in a word\\='s.  The `…\\=' button beside the field still opens the
+completions at once."
+  :type 'boolean
+  :group 'classicist-search-tab)
+
+(defvar corfu-auto)
+(defvar corfu-auto-prefix)
+(defvar corfu-auto-delay)
+(defvar corfu-left-margin-width)
+(defvar corfu--mouse-ignore-map)
+(defvar corfu--scroll)
+(declare-function corfu--goto "corfu" (index))
+(declare-function corfu-insert "corfu" ())
+
+(defun classicist-search-tab--corfu-click (event)
+  "Choose the candidate clicked in Corfu\\='s popup, completing in a search form.
+
+CORFU IGNORES THE MOUSE in its popup, binding every click to nothing; a
+reader who clicks an option expects it chosen.  For a completion in a search
+form the clicked line is chosen, the selected window being the form\\='s, which
+a click in the popup does not change; anywhere else the click is ignored, as
+Corfu has it."
+  (interactive "e")
+  (let* ((posn (event-start event))
+         (window (posn-window posn)))
+    (when (and (windowp window)
+               (boundp 'corfu--scroll)
+               (fboundp 'corfu--goto)
+               (with-current-buffer (window-buffer (selected-window))
+                 (derived-mode-p 'classicist-search-form-mode)))
+      (let ((line (with-current-buffer (window-buffer window)
+                    (1- (line-number-at-pos (posn-point posn))))))
+        (corfu--goto (+ corfu--scroll line))
+        (corfu-insert)))))
+
+(with-eval-after-load 'corfu
+  (when (boundp 'corfu--mouse-ignore-map)
+    (keymap-set corfu--mouse-ignore-map "<mouse-1>"
+                #'classicist-search-tab--corfu-click)))
+(defvar company-idle-delay)
+(defvar company-minimum-prefix-length)
+(defvar company-backends)
+(declare-function corfu-mode "corfu" (&optional arg))
+(declare-function company-mode "company" (&optional arg))
+
+(defun classicist-search-tab--setup-auto-complete ()
+  "Offer a lemma\\='s completions as one types, in this form."
+  (when classicist-search-tab-auto-complete
+    (cond ((fboundp 'corfu-mode)
+           (setq-local corfu-auto t
+                       corfu-auto-prefix 1
+                       corfu-auto-delay 0.25
+                       ;; AT THE FIELD'S EDGE, with no margin before the
+                       ;; candidates.
+                       corfu-left-margin-width 0)
+           (corfu-mode 1))
+          ((fboundp 'company-mode)
+           (setq-local company-idle-delay 0.25
+                       company-minimum-prefix-length 1
+                       company-backends '(company-capf))
+           (company-mode 1))
+          (t
+           (add-hook 'after-change-functions
+                     #'classicist-search-tab--complete-soon nil t)))))
+
+(defun classicist-search-tab--in-lemma-p ()
+  "Whether point is in a lemma\\='s field, after something typed in it."
+  (let ((field (widget-field-at (point))))
+    (and field
+         (eq (widget-get field :classicist-kind) 'lemma)
+         (> (point) (widget-field-start field)))))
+
+(defvar-local classicist-search-tab--complete-timer nil
+  "The timer that offers a lemma\\='s completions once typing pauses.")
+
+(defun classicist-search-tab--complete-soon (&rest _)
+  "After a letter typed in a lemma\\='s field, offer its completions once typing
+pauses.  For `after-change-functions\\=', where neither Corfu nor Company is
+there to do it; only a typed letter or a deletion, and not the form drawing
+itself."
+  (when (and (memq this-command '(self-insert-command delete-backward-char
+                                  backward-delete-char-untabify))
+             (classicist-search-tab--in-lemma-p))
+    (when (timerp classicist-search-tab--complete-timer)
+      (cancel-timer classicist-search-tab--complete-timer))
+    (let ((buffer (current-buffer)))
+      (setq classicist-search-tab--complete-timer
+            (run-with-idle-timer
+             0.5 nil
+             (lambda ()
+               (when (and (buffer-live-p buffer) (eq (current-buffer) buffer)
+                          (classicist-search-tab--in-lemma-p))
+                 (completion-at-point))))))))
+
 (defun classicist-search-tab--lemma-capf ()
   "Complete the lemma in the field at point, on the word list.
 For `completion-at-point-functions\\=', and nil outside a lemma\\='s field."
   (let ((field (widget-field-at (point))))
+    ;; LOADED HERE IF NOT YET: the list was otherwise first loaded by the `…'
+    ;; button, and typing before it found nothing to complete.
+    (unless (fboundp 'diogenes-complete--built)
+      (require 'diogenes-complete nil t))
     (when (and field
                (eq (widget-get field :classicist-kind) 'lemma)
                (fboundp 'diogenes-complete--built))
@@ -1537,13 +1645,34 @@ For `completion-at-point-functions\\=', and nil outside a lemma\\='s field."
                           (cycle-sort-function . identity)
                           ,@(when affix
                               `((affixation-function
-                                 . ,#'diogenes-complete--affix))))
+                                 . ,(if (bound-and-true-p corfu-mode)
+                                        #'classicist-search-tab--affix-after
+                                      #'diogenes-complete--affix)))))
                       (complete-with-action action candidates
                                             string predicate)))
                   :exclusive 'no
                   :exit-function
                   (lambda (string _status)
                     (classicist-search-tab--settle-lemma start string lang)))))))))
+
+(declare-function diogenes-complete--greek-of "diogenes-complete" (beta))
+(declare-function diogenes-complete--candidate-beta "diogenes-complete" (candidate))
+
+(defun classicist-search-tab--affix-after (candidates)
+  "CANDIDATES with their Greek after them, for a popup at the field.
+
+AFTER AND NOT BEFORE, IN AN IN-BUFFER POPUP.  Corfu lines the candidates\\=' own
+text up with what was typed, and a prefix hangs to the left of it, so the
+Greek in front put the popup off the field\\='s edge.  In the minibuffer it
+stays in front, where it is read first."
+  (mapcar (lambda (candidate)
+            (let* ((beta (diogenes-complete--candidate-beta candidate))
+                   (greek (or (and (fboundp 'diogenes-complete--greek-of)
+                                   (diogenes-complete--greek-of beta))
+                              "")))
+              (list candidate "" (propertize (concat "   " greek)
+                                             'face 'completions-annotations))))
+          candidates))
 
 (defun classicist-search-tab--settle-lemma (start string lang)
   "Write the lemma STRING, completed from START to point, as it is read.
@@ -2068,8 +2197,8 @@ has finished, and draws the results\\=' header line."
         (classicist-search-tab--put :counts counts)
         (classicist-search-tab--put :passages passages)
         (classicist-search-tab--put
-         :warnings (max 0 (- (classicist-search-tab--warnings-size)
-                             (or (classicist-search-tab--get :warn-start) 0))))
+         :warnings (classicist-search-tab--warnings-since
+                    (or (classicist-search-tab--get :warn-start) 1)))
         (when final (classicist-search-tab--put :searching nil)))
       (when (and start to (< start to))
         (classicist-search-tab--filter form results start to))
@@ -2159,7 +2288,10 @@ Between FROM and TO, or in the whole buffer."
                                               o 'classicist-search-tab-hidden))
                                  (overlays-in (point-min) (point-max))))))
             (with-current-buffer form
-              (classicist-search-tab--put :hidden hidden))))))))
+              (classicist-search-tab--put :hidden hidden))))))
+    ;; THE CONCORDANCE FOLLOWS: new passages as they arrive, and drawn again
+    ;; whole where the whole was filtered, what is hidden having changed.
+    (classicist-search-concordance--update form (not from))))
 
 (defun classicist-search-tab--progress (state)
   "How a running search stands, from STATE: how long, and how far it has got.
@@ -2341,6 +2473,307 @@ While the search runs as well, `so far' saying that it is not done."
          (chosen (completing-read "Corpus: " choices nil t)))
     (classicist-search-tab-switch (cdr (assoc chosen choices)))))
 
+;;;; The concordance
+
+;; ONE LINE PER HIT, the matched words aligned down the page: the citation in
+;; the margin, the context before them right-aligned, the context after them,
+;; line breaks joined and words broken across lines made whole.  A buffer of
+;; its own, made from a results buffer and kept up as passages arrive; in a
+;; search tab it takes the results window, and `C-c C-v' goes between them.
+;; What the panel or the authors pane hides, it leaves out.  It reads the
+;; `match' property, which the suite's marking and the base's own search both
+;; set, so it serves any search's results.
+
+(defcustom classicist-search-concordance-context 40
+  "How many characters of context the concordance shows on each side of a hit."
+  :type 'integer
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-concordance-margin 30
+  "How many columns the citations of the concordance take."
+  :type 'integer
+  :group 'classicist-search-tab)
+
+(defface classicist-search-concordance-cite '((t :inherit shadow))
+  "The citation of a line of the concordance."
+  :group 'classicist-search-tab)
+
+(defvar-local classicist-search-concordance--source nil
+  "The results buffer this concordance is made from.")
+(put 'classicist-search-concordance--source 'permanent-local t)
+
+(defvar-local classicist-search-concordance--records nil
+  "The concordance\\='s hits in corpus order: (MARKER CITE LEFT HIT RIGHT).")
+
+(defvar-local classicist-search-concordance--read-to nil
+  "How far into the source the concordance has read, as a marker.")
+
+(defvar-local classicist-search-concordance--order 'corpus
+  "The order of the lines: `corpus', or by the word `after', the word
+`before', or the `hit' itself.")
+
+(defconst classicist-search-concordance--orders
+  '((corpus . "in corpus order") (after . "by the word after")
+    (before . "by the word before") (hit . "by the form found"))
+  "The orders of the concordance, and how its header line says each.")
+
+(defun classicist-search-concordance--flat (text)
+  "TEXT on one line: words broken across lines whole, line breaks spaces."
+  (let ((case-fold-search nil))
+    (string-trim
+     (replace-regexp-in-string
+      "[ \t]*\n[ \t]*" " "
+      (replace-regexp-in-string "-[ \t]*\n[ \t]*" "" text)))))
+
+(defun classicist-search-concordance--location (line)
+  "The place a header\\='s location LINE names, written as it is cited.
+`Stephanus page 237, section c, line 1\\=' is 237c1, `Bekker page 25a, line
+20\\=' 25a20, and `book 1, chapter 2, section 3\\=' 1.2.3: the values in
+order, with a full stop between two numbers."
+  (let ((result ""))
+    (dolist (part (split-string line "," t "[ \t]+"))
+      (let ((value (car (last (split-string part "[ \t]+" t)))))
+        (when value
+          (setq result
+                (concat result
+                        (if (and (string-match-p "[0-9]\\'" result)
+                                 (string-match-p "\\`[0-9]" value))
+                            "." "")
+                        value)))))
+    result))
+
+(defun classicist-search-concordance--record (start end)
+  "The hit of the passage from START to END, as (MARKER CITE LEFT HIT RIGHT).
+Nil where nothing in it is marked.  The hit runs from the first marked word
+of the body to the last."
+  (let* ((body (or (next-single-property-change start 'header nil end) end))
+         (first (text-property-not-all body end 'match nil)))
+    (when first
+      (let ((last first) (pos first))
+        (while (setq pos (text-property-not-all pos end 'match nil))
+          (setq pos (or (next-single-property-change pos 'match nil end) end)
+                last pos))
+        (let* ((work (classicist-search-tab--entry-work start))
+               (header (split-string (buffer-substring-no-properties start body)
+                                     "\n" t "[ \t]+"))
+               (place (classicist-search-concordance--location
+                       (or (car (last header)) "")))
+               (author (car (split-string (or (nth 1 work) "") " " t)))
+               (cite (string-trim (format "%s, %s %s" (or author "")
+                                          (or (nth 2 work) "") place)))
+               (right (replace-regexp-in-string
+                       "[ \t\n]*_+[ \t\n]*\\'" ""
+                       (buffer-substring-no-properties last end))))
+          (list (copy-marker start) cite
+                (classicist-search-concordance--flat
+                 (buffer-substring-no-properties body first))
+                (classicist-search-concordance--flat
+                 (buffer-substring-no-properties first last))
+                (classicist-search-concordance--flat right)))))))
+
+(defun classicist-search-concordance--hidden-p (marker)
+  "Whether the passage at MARKER is hidden in its results, by the panel or
+the authors pane."
+  (with-current-buffer (marker-buffer marker)
+    (seq-some (lambda (o) (overlay-get o 'classicist-search-tab-hidden))
+              (overlays-at marker))))
+
+(defun classicist-search-concordance--read (buffer)
+  "Add to concordance BUFFER the passages of its source that have arrived whole."
+  (with-current-buffer buffer
+    (let ((source classicist-search-concordance--source)
+          (new nil))
+      (when (buffer-live-p source)
+        (with-current-buffer source
+          (let* ((from (if (markerp classicist-search-concordance--read-to)
+                           (marker-position classicist-search-concordance--read-to)
+                         (point-min)))
+                 (read-to from))
+            (dolist (entry (classicist-search-tab--entries from (point-max)))
+              ;; ONLY A PASSAGE THAT HAS ARRIVED WHOLE: the last may still be
+              ;; coming in.
+              (when (classicist-query--body-closed-p (cdr entry))
+                (let ((record (classicist-search-concordance--record
+                               (car entry) (cdr entry))))
+                  (when record (push record new)))
+                (setq read-to (cdr entry))))
+            (with-current-buffer buffer
+              (setq classicist-search-concordance--read-to
+                    (copy-marker read-to source))))))
+      (setq classicist-search-concordance--records
+            (append classicist-search-concordance--records (nreverse new))))))
+
+(defun classicist-search-concordance--key (record)
+  "The sort key of RECORD in the concordance\\='s order, folded."
+  (let ((lang (if (equal (bound-and-true-p diogenes--search-language) "latin")
+                  "latin" "greek")))
+    (classicist-query--fold
+     (pcase classicist-search-concordance--order
+       ('after (or (car (split-string (nth 4 record) "[ \t]+" t)) ""))
+       ('before (or (car (last (split-string (nth 2 record) "[ \t]+" t))) ""))
+       ('hit (nth 3 record))
+       (_ ""))
+     lang)))
+
+(defun classicist-search-concordance--render (buffer)
+  "Draw concordance BUFFER from its records, in its order."
+  (with-current-buffer buffer
+    (let* ((inhibit-read-only t)
+           (line (line-number-at-pos))
+           (width classicist-search-concordance-context)
+           (shown (seq-remove (lambda (r) (classicist-search-concordance--hidden-p
+                                           (car r)))
+                              classicist-search-concordance--records))
+           (shown (if (eq classicist-search-concordance--order 'corpus)
+                      shown
+                    (seq-sort-by #'classicist-search-concordance--key
+                                 #'string< shown))))
+      (erase-buffer)
+      (dolist (record shown)
+        (pcase-let ((`(,marker ,cite ,left ,hit ,right) record))
+          (let ((start (point))
+                (left (if (> (length left) width)
+                          (substring left (- (length left) width)) left))
+                (right (if (> (length right) width) (substring right 0 width) right)))
+            (insert (propertize (truncate-string-to-width
+                                 cite classicist-search-concordance-margin nil ?\s "…")
+                                'face 'classicist-search-concordance-cite
+                                'mouse-face (if (facep 'classicist-search-header-hover)
+                                                'classicist-search-header-hover
+                                              'highlight)
+                                'help-echo "mouse-1 or RET: open this passage"
+                                'classicist-concordance-cite t)
+                    "  "
+                    (make-string (max 0 (- width (string-width left))) ?\s)
+                    left " "
+                    (propertize hit 'face 'match)
+                    " " right "\n")
+            (put-text-property start (point) 'classicist-concordance-entry marker))))
+      (setq header-line-format
+            (propertize
+             (format " Concordance · %d hit%s · %s   s order · RET open · C-c C-v passages"
+                     (length shown) (if (= (length shown) 1) "" "s")
+                     (alist-get classicist-search-concordance--order
+                                classicist-search-concordance--orders))
+             'face 'shadow))
+      (goto-char (point-min))
+      (forward-line (1- line)))))
+
+(defun classicist-search-concordance--update (form &optional whole)
+  "Bring FORM\\='s concordance up to date: new passages read, and drawn again
+WHOLE where what is hidden has changed."
+  (let ((buffer (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                           :concordance)))
+    (when (buffer-live-p buffer)
+      (let ((before (length (buffer-local-value
+                             'classicist-search-concordance--records buffer))))
+        (classicist-search-concordance--read buffer)
+        (when (or whole
+                  (/= before (length (buffer-local-value
+                                      'classicist-search-concordance--records
+                                      buffer))))
+          (classicist-search-concordance--render buffer))))))
+
+(defvar-keymap classicist-search-concordance-mode-map
+  :doc "The concordance of a search\\='s results."
+  :parent special-mode-map
+  "RET" #'classicist-search-concordance-open
+  "<mouse-1>" #'classicist-search-concordance-click
+  "s" #'classicist-search-concordance-order
+  "g" #'classicist-search-concordance-refresh
+  "C-c C-v" #'classicist-search-concordance-passages)
+
+(define-derived-mode classicist-search-concordance-mode special-mode "Concordance"
+  "The hits of a search, one to a line, the matched words aligned.
+\\{classicist-search-concordance-mode-map}"
+  (setq-local truncate-lines t)
+  (setq-local transient-display-buffer-action
+              classicist-search-tab--transient-action)
+  (classicist-search-tab-nav-mode 1))
+
+(defun classicist-search-concordance-open ()
+  "Open the passage of the line at point, as its title in the results would."
+  (interactive)
+  (let ((marker (get-text-property (point) 'classicist-concordance-entry)))
+    (unless (and marker (buffer-live-p (marker-buffer marker)))
+      (user-error "No passage on this line"))
+    (with-current-buffer (marker-buffer marker)
+      (goto-char marker)
+      (call-interactively (if (fboundp 'classicist-search-browse-passage)
+                              #'classicist-search-browse-passage
+                            #'diogenes-search-browse-passage)))))
+
+(defun classicist-search-concordance-click (event)
+  "Open the passage on a click on a citation; look a word up on a click on it."
+  (interactive "e")
+  (mouse-set-point event)
+  (cond ((get-text-property (point) 'classicist-concordance-cite)
+         (classicist-search-concordance-open))
+        ((and (thing-at-point 'word) (fboundp 'classicist-lookup-at-point))
+         (classicist-lookup-at-point))))
+
+(defun classicist-search-concordance-order ()
+  "Put the concordance in its next order."
+  (interactive)
+  (let* ((orders (mapcar #'car classicist-search-concordance--orders))
+         (next (or (cadr (memq classicist-search-concordance--order orders))
+                   (car orders))))
+    (setq classicist-search-concordance--order next)
+    (classicist-search-concordance--render (current-buffer))))
+
+(defun classicist-search-concordance-refresh ()
+  "Read the passages that have arrived since, and draw the concordance again."
+  (interactive)
+  (classicist-search-concordance--read (current-buffer))
+  (classicist-search-concordance--render (current-buffer)))
+
+(defun classicist-search-concordance-passages ()
+  "Show the passages the concordance was made from, in its window."
+  (interactive)
+  (let ((source classicist-search-concordance--source))
+    (unless (buffer-live-p source) (user-error "The results are gone"))
+    (set-window-buffer (selected-window) source)))
+
+;;;###autoload
+(defun classicist-search-concordance ()
+  "Show this search\\='s results as a concordance, one line to a hit.
+In a search tab, in the results window; `C-c C-v\\=' goes back."
+  (interactive)
+  (if (derived-mode-p 'classicist-search-concordance-mode)
+      (classicist-search-concordance-passages)
+    (classicist-search-concordance--show)))
+
+(defun classicist-search-concordance--show ()
+  "Make or bring up to date the concordance of the results in this buffer, and
+show it in their window."
+  (let* ((results (current-buffer))
+         (form (classicist-search-tab--owner results))
+         (state (and form (buffer-local-value 'classicist-search-tab--state form)))
+         (buffer (and state (plist-get state :concordance))))
+    (unless (and (buffer-live-p buffer)
+                 (eq (buffer-local-value 'classicist-search-concordance--source
+                                         buffer)
+                     results))
+      (setq buffer (generate-new-buffer
+                    (format "*Concordance: %s*"
+                            (string-trim (buffer-name results) "[ *]+" "[ *]+"))))
+      (with-current-buffer buffer
+        (classicist-search-concordance-mode)
+        (setq classicist-search-concordance--source results)
+        ;; THE LANGUAGE OF THE RESULTS, which a lookup from a line asks.
+        (when (local-variable-p 'diogenes--search-language results)
+          (setq-local diogenes--search-language
+                      (buffer-local-value 'diogenes--search-language results))))
+      (when form
+        (with-current-buffer form (classicist-search-tab--put :concordance buffer))))
+    (classicist-search-concordance--read buffer)
+    (classicist-search-concordance--render buffer)
+    (let ((window (get-buffer-window results)))
+      (if (window-live-p window)
+          (set-window-buffer window buffer)
+        (pop-to-buffer buffer)))
+    (when form (classicist-search-tab--dedicate form))))
+
 ;;;; The tab as a unit
 
 ;; THE TAB'S WINDOWS ARE ITS OWN.  What is opened from it -- a passage from a
@@ -2438,6 +2871,7 @@ them."
                 (list form (plist-get state :panel)
                       (plist-get state :authors-pane)
                       (plist-get state :results)
+                      (plist-get state :concordance)
                       (plist-get state :placeholder)))))
 
 (defun classicist-search-tab--owner (buffer)
@@ -2669,11 +3103,41 @@ or workspace selected."
   "Diogenes\\=' warnings buffer, by either of the names it has had, or nil."
   (or (get-buffer "*diogenes-warnings*") (get-buffer " *diogenes-warnings*")))
 
+(defcustom classicist-search-tab-warnings-ignore
+  '("\\`>>ARRAY(0x[0-9a-f]+)\\'"
+    "\\`Process diogenes-[a-z-]+ stderr finished\\'"
+    "\\`[ \t]*\\'")
+  "Lines of Diogenes\\=' warnings that say nothing, as regexps, left out of the
+count in a search\\='s header line.
+
+The first is a debugging line Diogenes::Indexed prints on every search that
+goes by the TLG\\='s index (`print STDERR \">>\", $self->{seen_author_list}\\=' in
+do_word_search): the address of a list, and nothing wrong.  The second Emacs
+writes when the process that reads the warnings ends."
+  :type '(repeat regexp)
+  :group 'classicist-search-tab)
+
 (defun classicist-search-tab--warnings-size ()
-  "How many lines Diogenes\\=' warnings buffer holds now."
+  "Where Diogenes\\=' warnings buffer ends now, so that a search\\='s own can be
+told from what was there before it."
   (let ((buffer (classicist-search-tab--warnings-buffer)))
-    (if buffer (with-current-buffer buffer (count-lines (point-min) (point-max)))
-      0)))
+    (if buffer (with-current-buffer buffer (point-max)) 1)))
+
+(defun classicist-search-tab--warnings-since (start)
+  "How many lines Diogenes has written to its warnings since START that say
+something: not those `classicist-search-tab-warnings-ignore\\=' names."
+  (let ((buffer (classicist-search-tab--warnings-buffer)))
+    (if (not buffer)
+        0
+      (with-current-buffer buffer
+        (let ((case-fold-search nil))
+          (seq-count
+           (lambda (line)
+             (not (seq-some (lambda (re) (string-match-p re line))
+                            classicist-search-tab-warnings-ignore)))
+           (split-string (buffer-substring-no-properties
+                          (min (max start (point-min)) (point-max)) (point-max))
+                         "\n")))))))
 
 (defun classicist-search-tab-show-warnings ()
   "Show Diogenes\\=' warnings, at the end, where this search\\='s are."
@@ -2937,8 +3401,20 @@ middle (`classicist-search-tab-results-share\\=')."
     (classicist-search-tab--dedicate form)
     (select-window form-window)))
 
+(defun classicist-search-tab--prepare-lemmata ()
+  "Make the Greek lemmata ready for completion, while nothing else is happening.
+From the file the completion keeps them in, after the first session; so the
+first letter typed in a lemma\\='s field finds the list already there."
+  (run-with-idle-timer
+   0.5 nil
+   (lambda ()
+     (when (and (require 'diogenes-complete nil t)
+                (fboundp 'diogenes-complete--built))
+       (ignore-errors (diogenes-complete--built "greek"))))))
+
 (defun classicist-search-tab--new-buffers ()
   "A form, a forms panel and an empty results buffer, for a new tab."
+  (classicist-search-tab--prepare-lemmata)
   (let ((form (generate-new-buffer "*Search*"))
         (panel (generate-new-buffer "*Search forms*"))
         (results (generate-new-buffer "*Search results*")))
@@ -3133,7 +3609,8 @@ search here."
 (with-eval-after-load 'evil
   (evil-set-initial-state 'classicist-search-form-mode 'emacs)
   (evil-set-initial-state 'classicist-search-panel-mode 'emacs)
-  (evil-set-initial-state 'classicist-search-authors-mode 'emacs))
+  (evil-set-initial-state 'classicist-search-authors-mode 'emacs)
+  (evil-set-initial-state 'classicist-search-concordance-mode 'emacs))
 
 (provide 'classicist-search-tab)
 ;;; classicist-search-tab.el ends here
