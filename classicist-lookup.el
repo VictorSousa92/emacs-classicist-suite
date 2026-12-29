@@ -1964,8 +1964,25 @@ text to read, and a reader who wants the word looked up has
          (thing-at-point 'word))
     (classicist-lookup-at-point))))
 
+(defface classicist-search-header-hover
+  '((t :inherit link :underline t :extend nil))
+  "A result\\='s title under the pointer: underlined, in the colour of a link.
+NOT EXTENDED past the end of a line, which a theme\\='s `link\\=' face may be:
+the title\\='s lines are one link, newlines and all, so that they underline
+together, and an extended underline ran on to the window\\='s edge."
+  :group 'classicist-lookup)
+
 (defun classicist-search--header-links (start end)
-  "Show the headers between START and END as links: highlight and a tooltip.
+  "Show the titles between START and END as links: a tooltip, and on hover
+the whole title underlined in the colour of a link.
+
+THE TITLE AND NOT THE WHOLE HEADER.  The base\\='s `header\\=' property runs
+from the blank line before a title to the start of the passage\\='s first
+line, and a highlight that followed it filled all of that.  The link goes
+from the title\\='s first character to the end of its last line, so that its
+lines underline together and the blank lines and the passage do not; and
+with no background, the newlines inside it show nothing.
+
 For `jit-lock-register\\=', so that it is done when the text is shown and
 whatever order the base\\='s filter set the `header\\=' property in."
   (when classicist-search-header-links
@@ -1973,11 +1990,24 @@ whatever order the base\\='s filter set the `header\\=' property in."
       (let ((pos start))
         (while (and (< pos end)
                     (setq pos (text-property-any pos end 'header t)))
-          (let ((stop (or (next-single-property-change pos 'header nil end)
-                          end)))
-            (add-text-properties pos stop
-                                 '(mouse-face highlight
-                                   help-echo "mouse-1: open this passage"))
+          (let* ((stop (or (next-single-property-change pos 'header nil end)
+                           end))
+                 (first (save-excursion
+                          (goto-char pos)
+                          (skip-chars-forward " \t\n" stop)
+                          (point)))
+                 ;; BACK OVER THE INDENTATION OF THE PASSAGE'S FIRST LINE,
+                 ;; which the property reaches into, and the blank line
+                 ;; before it: to the end of the title's last line.
+                 (last (save-excursion
+                         (goto-char stop)
+                         (skip-chars-backward " \t\n" first)
+                         (point))))
+            (remove-list-of-text-properties pos stop '(mouse-face help-echo))
+            (when (< first last)
+              (add-text-properties first last
+                                   '(mouse-face classicist-search-header-hover
+                                     help-echo "mouse-1: open this passage")))
             (setq pos stop)))))))
 
 (defun classicist-search--setup-links ()

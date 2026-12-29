@@ -580,6 +580,27 @@
   .legend .browser { background: #eaf1f6; }
   .legend .entry { background: #fbeeea; }
   .legend .dict { background: #f4f1e4; }
+  .legend .search { background: #eef4ee; }
+  /* THE SEARCH TAB, drawn as its own grid: the panes beside a middle column
+     of form and results, as `classicist-search-tab--lay-out' splits them. */
+  .tabstrip { display: flex; gap: 2px; align-items: flex-end; padding: 2px .4rem 0;
+              background: #3a3733; }
+  .tabstrip span { font: .6rem/1.6 ui-monospace, Menlo, monospace; color: #c9c3b8;
+                   padding: 0 .55rem; border-radius: 3px 3px 0 0; }
+  .tabstrip span.on { background: var(--paper); color: var(--ink); }
+  .tabstrip i { margin-left: auto; font: italic .58rem/1.6 ui-monospace, Menlo, monospace;
+                color: #9c968c; }
+  .searchgrid { display: flex; aspect-ratio: var(--screen, 1.778); min-height: 4rem; }
+  .searchgrid > .win, .searchgrid > .scol { border-top: 0; border-left: 1px solid var(--rule); }
+  .searchgrid > :first-child { border-left: 0; }
+  .scol { display: flex; flex-direction: column; min-width: 0; }
+  .scol.srow { flex-direction: row; }
+  .scol > .win + .win { border-top: 1px solid var(--rule); }
+  .scol.srow > .win + .win { border-top: 0; border-left: 1px solid var(--rule); }
+  .win.sform { background: #eef4ee; } .win.sform b { color: #4f7a4f; }
+  .win.sresults { background: #f6f4ee; } .win.sresults b { color: #7a6a3c; }
+  .win.spanel { background: #f1eef6; } .win.spanel b { color: #6b5a8e; }
+  .win.sauthors { background: #eef3f5; } .win.sauthors b { color: #3f6f7f; }
   code { font-family: ui-monospace, Menlo, monospace; font-size: .86em; }
   .warn { color: var(--accent); }
   .prop { margin: .6rem 0; }
@@ -903,6 +924,66 @@
       <option value="face">coloured, as a Diorisis hit is</option>
       <option value="arrows">left as arrows, as Diogenes sends them</option>
       <option value="both">both</option>
+    </select>
+  </div>
+
+  <h2 data-feature="texts">The search tab</h2>
+  <p class="note" data-feature="texts">What a new search starts with. Each
+     of these can be changed in the tab itself; where the tab lives and where
+     what it opens goes are window settings, on the <b>Presets</b> tab under
+     <b>Where things go</b>.</p>
+  <div class="field" data-feature="texts">
+    <span>The corpus a new search starts with
+      <em><code>classicist-search-tab-default-corpus</code></em></span>
+    <select id="c-tabcorpus">
+      <option value="tlg">the TLG</option>
+      <option value="phi">the PHI</option>
+      <option value="ddp">the documentary papyri</option>
+      <option value="ins">the classical inscriptions</option>
+      <option value="chr">the Christian inscriptions</option>
+      <option value="cop">the Coptic texts</option>
+      <option value="misc">the miscellaneous texts</option>
+      <option value="diorisis">Diorisis</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>What a query falls within
+      <em><code>classicist-search-tab-default-context</code></em></span>
+    <select id="c-tabcontext">
+      <option value="sentence">one sentence</option>
+      <option value="clause">one clause</option>
+      <option value="phrase">one phrase</option>
+      <option value="paragraph">one paragraph</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>The order of results in the TLG
+      <em><code>classicist-search-tab-default-order</code> &mdash; the TLG's
+      chronology is Diogenes' own default</em></span>
+    <select id="c-taborder">
+      <option value="date">by date</option>
+      <option value="number">by author number</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>Where in a word a typed word is found
+      <em><code>classicist-search-tab-default-match</code> &mdash; a whole word
+      lets a query of several elements go by the TLG's index, which is much
+      faster</em></span>
+    <select id="c-tabmatch">
+      <option value="whole">as a whole word</option>
+      <option value="start">at the start of a word</option>
+      <option value="end">at the end of a word</option>
+      <option value="anywhere">anywhere in a word</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>How a typed word's diacritics count
+      <em><code>classicist-search-tab-default-diacritics</code></em></span>
+    <select id="c-tabdiacritics">
+      <option value="typed">as typed</option>
+      <option value="accents">ignoring accents; breathings still count</option>
+      <option value="all">ignoring all diacritics</option>
     </select>
   </div>
 
@@ -1917,6 +1998,88 @@
   <div class="kinds" id="kinds"></div>
   <p class="note" id="mixednote"></p>
 
+  <h3>From a search tab</h3>
+  <p class="note">The search tab keeps its windows to itself: the form, the
+     results and the two panes stay as they are, and what is opened from it
+     &mdash; a passage from a result, a dictionary entry, a search from the
+     menu &mdash; goes elsewhere, where the settings above arrange it as they
+     arrange anything. Under Doom and Spacemacs, which organise work by
+     workspaces, the search and what it opens are workspaces too; in plain
+     Emacs, tabs. The defaults follow what is set above and what is
+     loaded.</p>
+  <div class="field">
+    <span>Where a search lives
+      <em><code>classicist-search-tab-container</code></em></span>
+    <select id="p-tabcontainer">
+      <option value="auto">a workspace where persp-mode or perspective.el runs, a tab otherwise</option>
+      <option value="tab">a tab-bar tab</option>
+      <option value="workspace">a workspace</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>Where what it opens goes
+      <em><code>classicist-search-tab-elsewhere</code> &mdash; by default a
+      frame of its own where new buffers get frames (above, or
+      <code>pop-up-frames</code>), a Reading workspace where the search is a
+      workspace, a Reading tab otherwise</em></span>
+    <select id="p-tabelsewhere">
+      <option value="auto">as the rest of this page suggests</option>
+      <option value="reading-tab">a Reading tab</option>
+      <option value="workspace">a Reading workspace</option>
+      <option value="frame">a frame of its own</option>
+      <option value="previous-tab">the tab used before</option>
+      <option value="nil">wherever the settings above put it, the search tab included</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>The name of that tab, workspace or frame
+      <em><code>classicist-search-tab-reading-name</code></em></span>
+    <input id="p-tabreading" placeholder="Reading">
+  </div>
+  <div class="field">
+    <span>How wide the authors pane is, in columns
+      <em><code>classicist-search-tab-authors-width</code></em></span>
+    <input id="p-tabwidth" placeholder="44">
+  </div>
+  <div class="field">
+    <span>Where the forms panel stands, and how wide it is
+      <em><code>classicist-search-tab-panel-side</code> and
+      <code>classicist-search-tab-panel-width</code>, in columns</em></span>
+    <select id="p-tabpanel">
+      <option value="left">on the left</option>
+      <option value="right">on the right</option>
+      <option value="nil">not shown</option>
+    </select>
+    <input id="p-tabpanelw" placeholder="26">
+  </div>
+  <div class="field">
+    <span>Where the authors pane stands
+      <em><code>classicist-search-tab-authors-side</code>; hidden, it opens on
+      the right when called for, with <code>C-c C-a</code></em></span>
+    <select id="p-tabauthors">
+      <option value="right">on the right</option>
+      <option value="left">on the left</option>
+      <option value="nil">not shown until called for</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>Where the results stand, and their share of the middle
+      <em><code>classicist-search-tab-results-position</code> and
+      <code>classicist-search-tab-results-share</code>, in per cent</em></span>
+    <select id="p-tabresults">
+      <option value="below">below the form</option>
+      <option value="above">above the form</option>
+      <option value="beside">beside the form</option>
+    </select>
+    <input id="p-tabshare" placeholder="55">
+  </div>
+  <p class="note">Every pane is reached from the keyboard: <code>C-c TAB</code>
+     goes round them in the order they stand, and <code>C-c C-f</code>,
+     <code>C-c C-r</code>, <code>C-c C-p</code> and <code>C-c C-a</code> go
+     to the form, the results, the forms panel and the authors pane. Press
+     <b>Open a search tab</b> under <b>What that does</b> to see the layout.</p>
+
+
   <h2>Analyses</h2>
   <div class="field">
     <span>Which window an analysis divides, when it is set to <em>split</em></span>
@@ -1997,50 +2160,6 @@
      <b>Configuration</b> tab: it depends on your window manager rather than on
      what you are reading, and setting it in both places would have a preset
      quietly overriding your init file.</p>
-
-  <h2>The search tab</h2>
-  <p class="note">The search tab keeps its windows to itself: the form, the
-     results and the two panes stay as they are, and what is opened from it
-     &mdash; a passage from a result, a dictionary entry, a search from the
-     menu &mdash; goes elsewhere, where the settings above arrange it as they
-     arrange anything. Under Doom and Spacemacs, which organise work by
-     workspaces, the search and what it opens are workspaces too; in plain
-     Emacs, tabs. The defaults follow what is set above and what is
-     loaded.</p>
-  <div class="field">
-    <span>Where a search lives
-      <em><code>classicist-search-tab-container</code></em></span>
-    <select id="p-tabcontainer">
-      <option value="auto">a workspace where persp-mode or perspective.el runs, a tab otherwise</option>
-      <option value="tab">a tab-bar tab</option>
-      <option value="workspace">a workspace</option>
-    </select>
-  </div>
-  <div class="field">
-    <span>Where what it opens goes
-      <em><code>classicist-search-tab-elsewhere</code> &mdash; by default a
-      frame of its own where new buffers get frames (above, or
-      <code>pop-up-frames</code>), a Reading workspace where the search is a
-      workspace, a Reading tab otherwise</em></span>
-    <select id="p-tabelsewhere">
-      <option value="auto">as the rest of this page suggests</option>
-      <option value="reading-tab">a Reading tab</option>
-      <option value="workspace">a Reading workspace</option>
-      <option value="frame">a frame of its own</option>
-      <option value="previous-tab">the tab used before</option>
-      <option value="nil">wherever the settings above put it, the search tab included</option>
-    </select>
-  </div>
-  <div class="field">
-    <span>The name of that tab, workspace or frame
-      <em><code>classicist-search-tab-reading-name</code></em></span>
-    <input id="p-tabreading" placeholder="Reading">
-  </div>
-  <div class="field">
-    <span>How wide the authors pane is, in columns
-      <em><code>classicist-search-tab-authors-width</code></em></span>
-    <input id="p-tabwidth" placeholder="44">
-  </div>
 
   <h2>Reading</h2>
   <div class="row">
@@ -2180,6 +2299,10 @@
       <button data-step="dict">Open the OLD<kbd>o</kbd></button>
       <button data-step="dict2">And the TLL<kbd>t</kbd></button>
       <button data-step="quit">Close the page<kbd>q</kbd></button>
+      <button data-step="stab">Open a search tab<kbd>st</kbd></button>
+      <button data-step="sresult">Open a result<kbd>a title</kbd></button>
+      <button data-step="sword">A word in a result<kbd>a word</kbd></button>
+      <button data-step="sback">Back to the search<kbd>C-c C-b</kbd></button>
       <button class="reset" data-step="reset">Start again</button>
     </div>
     <p class="said" id="said">Emacs has just started, with nothing in it but the
@@ -2188,6 +2311,7 @@
       <span class="key browser"></span>text
       <span class="key entry"></span>entry
       <span class="key dict"></span>dictionary page
+      <span class="key search"></span>search tab
     </p>
     </div>
     </div>
@@ -2388,7 +2512,8 @@ document.addEventListener('change', e => {
 document.addEventListener('input', render);
 // THE CLICK IN A RESULT, which nothing else re-renders the configuration on.
 document.addEventListener('input', e => {
-  if (e.target.id === 'c-srchclick') renderConfig();
+  if (['c-srchclick', 'c-tabcorpus', 'c-tabcontext', 'c-taborder',
+       'c-tabmatch', 'c-tabdiacritics'].includes(e.target.id)) renderConfig();
 });
 
 // ---------- the rules, in the order the package applies them ----------
@@ -2750,7 +2875,148 @@ function place(k, label, opts = {}) {
     'answer; with purpose loaded it would be purpose&rsquo;s.');
 }
 
+// ---------- the search tab ----------
+// A FRAME MAY HOLD TABS, or workspaces, each with its windows; `frame.wins' is
+// always the shown one's, so that every step above acts on what is on the
+// screen.  The search tab's windows are its own and are drawn as its grid.
+function switchTab(f, i) { f.tab = i; f.wins = f.tabs[i].wins; }
+// WHERE THE READER IS, the search or what it opened: with frames of their own
+// the search tab is never hidden, and the reader is in the other frame.
+let readingNow = false;
+function isSearchTab(f) { return !!(f.tabs && f.tabs[f.tab] && f.tabs[f.tab].search); }
+function searchFrame() { return scene.find(f => f.tabs && f.tabs.some(t => t.search)); }
+function searchActive() { return scene.some(isSearchTab); }
+function pick(id, dflt) { return (el(id) && el(id).value.trim()) || dflt; }
+function readingName() { return pick('p-tabreading', 'Reading'); }
+// WHERE A SEARCH LIVES, as `classicist-search-tab-container' decides: a
+// workspace where persp-mode runs, which Doom and Spacemacs load; a tab in
+// plain Emacs.
+function containerWord() {
+  const c = pick('p-tabcontainer', 'auto');
+  if (c !== 'auto') return c === 'workspace' ? 'workspace' : 'tab';
+  const d = document.querySelector('input[name="distro"]:checked');
+  return d && ['doom', 'spacemacs'].includes(d.value) ? 'workspace' : 'tab';
+}
+// AND WHERE WHAT IT OPENS GOES, as `classicist-search-tab-elsewhere' does.
+function elsewhereWhere() {
+  const e = pick('p-tabelsewhere', 'auto');
+  if (e !== 'auto') return e;
+  if (framesFor('browser')) return 'frame';
+  return containerWord() === 'workspace' ? 'workspace' : 'reading-tab';
+}
+function tabStrip(f) {
+  if (!f.tabs) return '';
+  return `<div class="tabstrip">${f.tabs.map((t, i) =>
+    `<span class="${i === f.tab ? 'on' : ''}">${t.name}</span>`).join('')}` +
+    `<i>${containerWord() === 'workspace' ? 'workspaces' : 'tabs'}</i></div>`;
+}
+// THE TAB AS ITS LAYOUT SAYS: a pane on each side asked for, in columns of a
+// frame two hundred wide; a second pane on the same side between the first
+// and the middle, as a second `split-window' on that side puts it.
+function searchGridHtml() {
+  const panel = pick('p-tabpanel', 'left'), authors = pick('p-tabauthors', 'right');
+  const pw = Number(pick('p-tabpanelw', '26')) || 26;
+  const aw = Number(pick('p-tabwidth', '44')) || 44;
+  const pos = pick('p-tabresults', 'below');
+  const share = Math.min(90, Math.max(10, Number(pick('p-tabshare', '55')) || 55)) / 100;
+  const mid = Math.max(40, 200 - (panel !== 'nil' ? pw : 0) - (authors !== 'nil' ? aw : 0));
+  const box = (cls, title, text, flex) =>
+    `<div class="win ${cls}" style="flex: ${flex} 1 0"><b>${title}</b>${text}</div>`;
+  const form = box('sform', 'form', 'L εἰμί · W τούτων', (1 - share).toFixed(3));
+  const res = box('sresults', 'results', 'Plato, Sophista 237c &hellip;', share.toFixed(3));
+  const middle = `<div class="scol${pos === 'beside' ? ' srow' : ''}" style="flex: ${mid} 1 0">` +
+                 (pos === 'above' ? res + form : form + res) + '</div>';
+  const left = [], right = [];
+  if (panel !== 'nil') (panel === 'left' ? left : right).push(box('spanel', 'forms', 'εἰμί &middot; ἦν 2', pw));
+  if (authors !== 'nil') (authors === 'left' ? left : right).push(box('sauthors', 'authors', '☑ Plato', aw));
+  return `<div class="searchgrid">${left.join('')}${middle}${right.reverse().join('')}</div>`;
+}
+// A STEP RUN ON SOME WINDOWS AS THOUGH THEY WERE THE SCREEN: the rules above,
+// applied inside a Reading tab or frame.  Frames a step makes join the scene.
+function inWins(wins, fn) {
+  const saved = scene, temp = { name: 'here', wins };
+  scene = [temp];
+  fn();
+  const made = scene.slice(1);
+  scene = saved.concat(made);
+  return temp.wins;
+}
+function toReading(k, label, what) {
+  const sf = searchFrame();
+  if (!sf) return say('Open a search tab first.');
+  const where = elsewhereWhere();
+  const word = containerWord();
+  if (where === 'nil') {
+    return say('Nothing is set for what a search tab opens, so the window layer ' +
+      'decides as it does anywhere &mdash; and to it the tab&rsquo;s own windows are as ' +
+      'good as any. The ' + (what === 'word' ? 'entry' : 'passage') + ' may take the ' +
+      'form&rsquo;s window, or the results&rsquo;.');
+  }
+  let target, how;
+  if (where === 'frame') {
+    let rf = scene.find(f => f.reading);
+    if (!rf) {
+      rf = newFrame(readingName());
+      rf.reading = true;
+      rf.wins.push({ kind: 'home', label: '' });
+    }
+    rf.wins = inWins(rf.wins, () => place(k, label));
+    rf.isFresh = true;
+    target = 'a frame of its own, ' + readingName() +
+      (framesFor('browser') ? ', since new buffers get frames' : '');
+  } else {
+    let ti;
+    if (where === 'previous-tab') ti = sf.tabs.findIndex(t => !t.search);
+    else {
+      ti = sf.tabs.findIndex(t => t.reading);
+      if (ti < 0) {
+        sf.tabs.push({ name: readingName(), reading: true,
+                       wins: [{ kind: 'home', label: '' }] });
+        ti = sf.tabs.length - 1;
+      }
+    }
+    switchTab(sf, ti);
+    sf.tabs[ti].wins = sf.wins = inWins(sf.wins, () => place(k, label));
+    target = where === 'previous-tab' ? 'the ' + word + ' used before'
+           : 'a ' + word + ' named ' + readingName();
+  }
+  how = el('said').innerHTML;
+  readingNow = true;
+  return say(`The ${what === 'word' ? 'entry' : 'passage'} goes to ${target}, and the ` +
+    `search ${word} stays as it was. Inside it the settings above apply: ${how}`);
+}
+
 const STEPS = {
+  stab: () => {
+    const f = scene[0] || newFrame('Emacs');
+    if (!f.tabs) f.tabs = [{ name: containerWord() === 'workspace' ? 'main' : 'Emacs',
+                             wins: f.wins }];
+    let t = f.tabs.findIndex(x => x.search);
+    if (t < 0) {
+      f.tabs.push({ name: 'εἰμί + τούτων', search: true, wins: [] });
+      t = f.tabs.length - 1;
+    }
+    switchTab(f, t);
+    fresh = null;
+    readingNow = false;
+    return say(`A search ${containerWord()} of its own, laid out as <b>From a search ` +
+      `tab</b> says. Its windows hold only its own buffers; <code>C-c TAB</code> goes ` +
+      `round them, and what is opened from it goes elsewhere. While it is shown, the ` +
+      `other steps wait: from here a text is opened from a result.`);
+  },
+  sresult: () => toReading('browser', 'Plato, Sophista 237c', 'result'),
+  sword: () => toReading('entry', 'τούτων &mdash; οὗτος, αὕτη, τοῦτο', 'word'),
+  sback: () => {
+    const f = searchFrame();
+    if (!f) return say('There is no search to go back to.');
+    switchTab(f, f.tabs.findIndex(t => t.search));
+    f.isFresh = true;
+    readingNow = false;
+    return say(elsewhereWhere() === 'frame'
+      ? 'The search&rsquo;s own frame is raised, at the result the passage came from: ' +
+        'it was never closed, only left.'
+      : `Back to the search ${containerWord()}, at the result the passage came from.`);
+  },
   browse: () => place('browser', 'Cicero, In Catilinam I'),
   lookup: () => place('entry', 'arte &mdash; ars, artis, f.'),
   again:  () => place('entry', 'siderum &mdash; sidus, eris, n.'),
@@ -2849,15 +3115,23 @@ document.querySelectorAll('.steps button').forEach(b =>
 // before a page is.
 function updateSteps() {
   const has = k => !!findWin(k);
+  // WHILE THE SEARCH TAB IS SHOWN, the reading steps wait: from it, a text
+  // comes from a result, and goes elsewhere.
+  const away = !searchActive();
+  const opened = !!searchFrame();
   const can = {
-    browse: true,
-    lookup: true,
-    again:  has('entry'),
-    chain:  has('entry'),
-    analyse: true,
-    dict:   has('entry'),
-    dict2:  has('dict'),
-    quit:   has('dict'),
+    browse: away,
+    lookup: away,
+    again:  away && has('entry'),
+    chain:  away && has('entry'),
+    analyse: away,
+    dict:   away && has('entry'),
+    dict2:  away && has('dict'),
+    quit:   away && has('dict'),
+    stab:   true,
+    sresult: opened,
+    sword:  opened,
+    sback:  opened && readingNow,
     reset:  true,
   };
   document.querySelectorAll('.steps button').forEach(b => {
@@ -2868,6 +3142,7 @@ function updateSteps() {
 function reset() {
   scene = [{ name: 'Emacs', wins: [{ kind: 'home', label: 'startup screen' }] }];
   fresh = null;
+  readingNow = false;
   say('Emacs has just started, with nothing in it but the startup screen. ' +
       'Press the buttons in order.');
 }
@@ -2949,6 +3224,11 @@ const PRESET_SIMPLE = {
   'classicist-search-tab-elsewhere': 'p-tabelsewhere',
   'classicist-search-tab-reading-name': 'p-tabreading',
   'classicist-search-tab-authors-width': 'p-tabwidth',
+  'classicist-search-tab-panel-side': 'p-tabpanel',
+  'classicist-search-tab-panel-width': 'p-tabpanelw',
+  'classicist-search-tab-authors-side': 'p-tabauthors',
+  'classicist-search-tab-results-position': 'p-tabresults',
+  'classicist-search-tab-results-share': 'p-tabshare',
   'classicist-split-direction': 'splitdir',
   'classicist-split-size': 'splitsize',
   'classicist-lookup-show-analysis': null,
@@ -2984,15 +3264,22 @@ function readPresetFile(text) {
   [['classicist-search-tab-container', 'p-tabcontainer', /'([a-z-]+)/],
    ['classicist-search-tab-elsewhere', 'p-tabelsewhere', /('([a-z-]+)|nil)/],
    ['classicist-search-tab-reading-name', 'p-tabreading', /"([^"]*)"/],
-   ['classicist-search-tab-authors-width', 'p-tabwidth', /([0-9]+)/]
+   ['classicist-search-tab-authors-width', 'p-tabwidth', /([0-9]+)/],
+   ['classicist-search-tab-panel-side', 'p-tabpanel', /('([a-z-]+)|nil)/],
+   ['classicist-search-tab-panel-width', 'p-tabpanelw', /([0-9]+)/],
+   ['classicist-search-tab-authors-side', 'p-tabauthors', /('([a-z-]+)|nil)/],
+   ['classicist-search-tab-results-position', 'p-tabresults', /'([a-z-]+)/],
+   ['classicist-search-tab-results-share', 'p-tabshare', /([0-9.]+)/]
   ].forEach(([name, id, value]) => {
     const line = text.match(new RegExp('\\(setq\\s+' + name + '\\s+([^)]*)\\)'));
     const box = el(id);
     if (!line || !box) return;
     const v = line[1].match(value);
     if (!v) return;
-    box.value = name === 'classicist-search-tab-elsewhere'
-      ? (v[2] || 'nil') : v[1];
+    box.value = /-(elsewhere|panel-side|authors-side)$/.test(name)
+      ? (v[2] || 'nil')
+      : name === 'classicist-search-tab-results-share'
+        ? String(Math.round(Number(v[1]) * 100)) : v[1];
     took.push(name);
   });
   // every other setq in the file, named whether or not it was taken
@@ -3131,7 +3418,8 @@ function render() {
   el('frames').innerHTML = scene.map(frame => `
     <div class="frame${frame.isFresh ? ' fresh' : ''}">
       <div class="bar">${frame.name}</div>
-      <div class="windows ${horizontal() ? 'rowdir' : 'col'}${flipped() ? ' flip' : ''}">
+      ${tabStrip(frame)}
+      ${isSearchTab(frame) ? searchGridHtml() : `<div class="windows ${horizontal() ? 'rowdir' : 'col'}${flipped() ? ' flip' : ''}">
         <div class="zones">
           <div class="zone above" data-dir="above">above</div>
           <div class="zone left" data-dir="left">left</div>
@@ -3153,7 +3441,7 @@ function render() {
                          w.kind === 'morphology' ? 'analysis' : 'dictionary'}</b>`}
                  ${w.label || ''}`}
           </div>`).join('')}
-      </div>
+      </div>`}
     </div>`).join('');
   const own = el('scanplace').value === 'own';
   el('scannote').innerHTML = own
@@ -3321,6 +3609,21 @@ function preset() {
   const tr = el('p-tabreading') && el('p-tabreading').value.trim();
   if (tr && tr !== 'Reading')
     tabBits.push(`(setq classicist-search-tab-reading-name ${esc(tr)})`);
+  // THE LAYOUT, each only where it differs from the tab's own default.
+  const pv = id => (el(id) && el(id).value.trim()) || '';
+  const sym = (name, value, dflt) => {
+    if (!value || value === dflt) return;
+    tabBits.push(value === 'nil' ? `(setq ${name} nil)` : `(setq ${name} '${value})`);
+  };
+  sym('classicist-search-tab-panel-side', pv('p-tabpanel'), 'left');
+  if (/^[0-9]+$/.test(pv('p-tabpanelw')) && pv('p-tabpanelw') !== '26')
+    tabBits.push(`(setq classicist-search-tab-panel-width ${pv('p-tabpanelw')})`);
+  sym('classicist-search-tab-authors-side', pv('p-tabauthors'), 'right');
+  sym('classicist-search-tab-results-position', pv('p-tabresults'), 'below');
+  if (/^[0-9]+$/.test(pv('p-tabshare')) && pv('p-tabshare') !== '55') {
+    const share = Math.min(90, Math.max(10, Number(pv('p-tabshare'))));
+    tabBits.push(`(setq classicist-search-tab-results-share ${(share / 100).toFixed(2)})`);
+  }
   const tw = el('p-tabwidth') && el('p-tabwidth').value.trim();
   if (/^[0-9]+$/.test(tw || '') && tw !== '44')
     tabBits.push(`(setq classicist-search-tab-authors-width ${tw})`);
@@ -4385,6 +4688,23 @@ function configText() {
       block.push('');
       block.push('  ;; The search results.');
       srch.forEach(line => block.push('  ' + line));
+    }
+    // THE SEARCH TAB'S DEFAULTS, each only where it differs from the tab's own.
+    const tab = [];
+    const tdef = [['c-tabcorpus', 'classicist-search-tab-default-corpus', 'tlg', 'string'],
+                  ['c-tabcontext', 'classicist-search-tab-default-context', 'sentence', 'string'],
+                  ['c-taborder', 'classicist-search-tab-default-order', 'date', 'symbol'],
+                  ['c-tabmatch', 'classicist-search-tab-default-match', 'whole', 'symbol'],
+                  ['c-tabdiacritics', 'classicist-search-tab-default-diacritics', 'typed', 'symbol']];
+    tdef.forEach(([id, name, dflt, kind]) => {
+      const v = el(id) && el(id).value;
+      if (v && v !== dflt)
+        tab.push(`(setq ${name} ${kind === 'string' ? JSON.stringify(v) : "'" + v})`);
+    });
+    if (tab.length) {
+      block.push('');
+      block.push('  ;; The search tab.');
+      tab.forEach(line => block.push('  ' + line));
     }
   }
 

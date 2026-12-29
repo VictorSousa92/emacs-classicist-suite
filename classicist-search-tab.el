@@ -90,6 +90,46 @@
                  (const :tag "A workspace" workspace))
   :group 'classicist-search-tab)
 
+(defcustom classicist-search-tab-default-corpus "tlg"
+  "The corpus a new search tab starts with."
+  :type '(choice (const :tag "The TLG" "tlg") (const :tag "The PHI" "phi")
+                 (const :tag "The documentary papyri" "ddp")
+                 (const :tag "The classical inscriptions" "ins")
+                 (const :tag "The Christian inscriptions" "chr")
+                 (const :tag "The Coptic texts" "cop")
+                 (const :tag "The miscellaneous texts" "misc")
+                 (const :tag "Diorisis" "diorisis"))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-default-context "sentence"
+  "What a new search\\='s query must fall within, as Diogenes names it."
+  :type '(choice (const "sentence") (const "clause") (const "phrase")
+                 (const "paragraph") (string :tag "So many lines, as \"3 lines\""))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-default-order 'date
+  "The order of a TLG search\\='s results: by the TLG\\='s chronology, or by
+author number."
+  :type '(choice (const :tag "By date" date) (const :tag "By author number" number))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-default-match 'whole
+  "Where in a word a newly typed word is found.
+A whole word, the start of a word, the end of one, or anywhere in a word, as
+Diogenes\\=' search box says it by a space before or after."
+  :type '(choice (const :tag "As a whole word" whole)
+                 (const :tag "At the start of a word" start)
+                 (const :tag "At the end of a word" end)
+                 (const :tag "Anywhere in a word" anywhere))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-default-diacritics 'typed
+  "How a newly typed word\\='s diacritics count."
+  :type '(choice (const :tag "As typed" typed)
+                 (const :tag "Ignoring accents, not breathings" accents)
+                 (const :tag "Ignoring all diacritics" all))
+  :group 'classicist-search-tab)
+
 (defvar transient-display-buffer-action)
 (defvar crm-separator)
 
@@ -193,9 +233,11 @@ folded).
 
 A WHOLE WORD BY DEFAULT, which is what a reader typing a word means, and
 which lets a query go by the index; a pattern inside words is one choice
-away."
+away.  The defaults are `classicist-search-tab-default-match\\=' and
+`classicist-search-tab-default-diacritics\\='."
   (list :kind (or kind 'word) :value "" :negate nil :relation 'near
-        :within nil :match 'whole :diacritics 'typed
+        :within nil :match classicist-search-tab-default-match
+        :diacritics classicist-search-tab-default-diacritics
         :morph nil :picked nil :exclude nil))
 
 (defconst classicist-search-tab--matches
@@ -288,6 +330,9 @@ alone wants every token analysed, which only Diorisis has."
   "C-c C-c" #'classicist-search-tab-run
   "C-c C-t" #'classicist-search-tab-run-new
   "C-c C-a" #'classicist-search-tab-authors
+  "C-c C-e" #'classicist-search-tab-add-term
+  "C-c C-d" #'classicist-search-tab-delete-row
+  "C-c C-v" #'classicist-search-tab-choose-corpus
   "C-c C-n" #'classicist-search-tab-new
   "C-c C-k" #'classicist-search-tab-clear
   "C-c C-s" #'classicist-search-tab-save
@@ -304,17 +349,19 @@ to end with."
   (setq-local truncate-lines t)
   (setq-local mode-line-format nil)
   (setq-local header-line-format
-              (propertize (concat " Search   C-c C-c search · C-c C-t in a new tab"
-                                  " · C-c C-a authors · C-c C-n new tab"
-                                  " · TAB next field"
-                                  " · C-c C-q close")
+              (propertize (concat " Search   C-c C-c search · C-c TAB next pane"
+                                  " · C-c C-e add term · C-c C-v corpus"
+                                  " · C-c C-a authors · C-c C-t in a new tab"
+                                  " · TAB next field · C-c C-q close")
                           'face 'shadow))
   (setq-local transient-display-buffer-action
               classicist-search-tab--transient-action)
   (add-hook 'completion-at-point-functions
             #'classicist-search-tab--lemma-capf nil t)
   (add-hook 'after-change-functions
-            #'classicist-search-tab--placeholders-after-change t t))
+            #'classicist-search-tab--placeholders-after-change t t)
+  (add-hook 'post-command-hook #'classicist-search-tab--click-to-text nil t)
+  (classicist-search-tab-nav-mode 1))
 
 (defun classicist-search-tab--button (label action &optional help face)
   "A chip showing LABEL, which calls ACTION with the click\\='s event.
@@ -390,7 +437,10 @@ height."
                            (classicist-search-tab--get :fields))))
       (goto-char (if field (widget-field-start (car field)) (point-min))))
     (let ((window (get-buffer-window (current-buffer))))
-      (when (and window (window-in-direction 'below window))
+      (when (and window
+                 (memq (classicist-search-tab--results-direction) '(below above))
+                 (window-in-direction (classicist-search-tab--results-direction)
+                                      window))
         (ignore-errors
           (fit-window-to-buffer window (max 10 (/ (frame-height) 2)) 8))))))
 
@@ -866,12 +916,49 @@ by a wrap prefix, so that the ticks stay in a column."
   (setq-local word-wrap t)
   (setq-local mode-line-format nil)
   (setq-local transient-display-buffer-action
-              classicist-search-tab--transient-action))
+              classicist-search-tab--transient-action)
+  (add-hook 'post-command-hook #'classicist-search-tab--click-to-text nil t)
+  (classicist-search-tab-nav-mode 1))
 
 (defcustom classicist-search-tab-authors-width 44
   "How many columns wide the authors pane on the right of a search tab is."
   :type 'integer
   :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-panel-side 'left
+  "Where the forms panel stands in a search tab: left, right, or nowhere."
+  :type '(choice (const :tag "On the left" left) (const :tag "On the right" right)
+                 (const :tag "Not shown" nil))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-panel-width 26
+  "How many columns wide the forms panel of a search tab is."
+  :type 'integer
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-authors-side 'right
+  "Where the authors pane stands in a search tab: right, left, or nowhere.
+Hidden, it opens on the right when called for (`C-c C-a\\=')."
+  :type '(choice (const :tag "On the right" right) (const :tag "On the left" left)
+                 (const :tag "Not shown until called for" nil))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-results-position 'below
+  "Where a search tab\\='s results stand from its form: below, above, or beside."
+  :type '(choice (const :tag "Below the form" below)
+                 (const :tag "Above the form" above)
+                 (const :tag "Beside the form, on its right" beside))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-results-share 0.55
+  "How much of the middle of a search tab the results take, from 0.1 to 0.9."
+  :type 'number
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--results-direction ()
+  "The direction, from the form\\='s window, in which the results stand."
+  (pcase classicist-search-tab-results-position
+    ('above 'above) ('beside 'right) (_ 'below)))
 
 (defconst classicist-search-tab--author-limit 150
   "How many authors the pane lists at once; a name narrows the rest.")
@@ -895,7 +982,7 @@ by a wrap prefix, so that the ticks stay in a column."
     (or (get-buffer-window buffer)
         (let ((window (split-window (frame-root-window)
                                     (- classicist-search-tab-authors-width)
-                                    'right)))
+                                    (or classicist-search-tab-authors-side 'right))))
           (set-window-buffer window buffer)
           (set-window-dedicated-p window 'classicist-search-tab)
           window))))
@@ -979,7 +1066,8 @@ by a wrap prefix, so that the ticks stay in a column."
   "The choosing view of FORM\\='s authors pane, from STATE; return the name field."
   (let* ((type (plist-get state :corpus))
          (pick (plist-get state :pick))
-         (filter (downcase (or (plist-get state :name-filter) "")))
+         ;; WITHOUT THE SPACES AROUND IT, however they got there.
+         (filter (downcase (string-trim (or (plist-get state :name-filter) ""))))
          (allowed (plist-get state :allowed))
          (filters (plist-get state :filters))
          (open (plist-get state :open))
@@ -1342,6 +1430,34 @@ SEARCH STANDS OUT, being the one action here that runs anything."
   (classicist-search-tab--button
    "New tab" (lambda (_) (classicist-search-tab-new)) "C-c C-n"))
 
+;;;; A click in a field
+
+;; A FIELD IS WIDER THAN ITS TEXT, padded with spaces to its size, and a click
+;; lands where it falls: in the padding, typing then put spaces before the
+;; word -- `     aristo' -- and a filter looked for them.  So a click in a
+;; field's empty part puts point at the end of its text, or at its start where
+;; it is empty.  Only a click: a space typed between the words of a phrase is
+;; where the reader typed it.
+
+(defun classicist-search-tab--field-text-end (field)
+  "Where FIELD\\='s text ends: before its padding, or at its start if empty."
+  (let ((start (widget-field-start field))
+        (end (widget-field-end field)))
+    (save-excursion
+      (goto-char end)
+      (skip-chars-backward " " start)
+      (point))))
+
+(defun classicist-search-tab--click-to-text ()
+  "After a click in a field\\='s padding, put point at the end of its text.
+For `post-command-hook\\=', in the form and the authors pane."
+  (when (mouse-event-p last-command-event)
+    (let ((field (widget-field-at (point))))
+      (when field
+        (let ((text-end (classicist-search-tab--field-text-end field)))
+          (when (> (point) text-end)
+            (goto-char text-end)))))))
+
 ;;;; Placeholders
 
 ;; AN EMPTY FIELD SAYS WHAT IT IS FOR, faintly, until something is typed in
@@ -1461,7 +1577,8 @@ left is kept, and the new language\\='s own query, if it had one, comes back."
       (let ((kept (alist-get new by-lang nil nil #'equal)))
         (classicist-search-tab--put
          :rows (or (car kept) (list (classicist-search-tab--row))))
-        (classicist-search-tab--put :context (or (cadr kept) "sentence")))
+        (classicist-search-tab--put :context (or (cadr kept)
+                                                 classicist-search-tab-default-context)))
       (classicist-search-tab--put :by-lang by-lang))
     ;; THE AUTHORS ARE A CORPUS'S, and another corpus has other authors: the
     ;; choice and the pane's ticks and filters go with it.
@@ -1655,7 +1772,8 @@ and a count belonging to an earlier number does nothing."
             (classicist-query--chronology
              (with-current-buffer (buffer-local-value 'classicist-search-tab--form
                                                       query)
-               (or (classicist-search-tab--get :order) 'date))))
+               (or (classicist-search-tab--get :order)
+                   classicist-search-tab-default-order))))
         (classicist-query-run)))))
 
 (defun classicist-search-tab--run-diorisis (rows)
@@ -1796,13 +1914,15 @@ opened for the results alone is closed."
                (window (or (and (buffer-live-p old) (get-buffer-window old))
                            (let ((form-window (get-buffer-window form)))
                              (and form-window
-                                  (window-in-direction 'below form-window))))))
+                                  (window-in-direction (classicist-search-tab--results-direction)
+                                                form-window))))))
           (when (window-live-p window)
             (set-window-buffer window results)))
         (classicist-search-tab--put :results results)
         (with-current-buffer results
           (setq-local transient-display-buffer-action
-                      classicist-search-tab--transient-action))
+                      classicist-search-tab--transient-action)
+          (classicist-search-tab-nav-mode 1))
         (classicist-search-tab--dedicate form)
         (classicist-search-tab--watch form results)))))
 
@@ -2102,6 +2222,125 @@ While the search runs as well, `so far' saying that it is not done."
                                       map))
                          ""))))))))
 
+;;;; Moving about the tab by keys
+
+;; EVERY PANE BY ITS KEY, AND THE NEXT ONE BY ONE KEY, in each of the tab's
+;; buffers alike: `C-c TAB' and `C-c <backtab>' go round the panes in the order
+;; they stand on the screen, whatever the layout, and `C-c C-f', `C-c C-r',
+;; `C-c C-p' and `C-c C-a' go straight to the form, the results, the forms
+;; panel and the authors pane.  Inside a pane, TAB, S-TAB and RET move
+;; between and press its fields, chips and ticks, as in any widget buffer.
+
+(defvar-keymap classicist-search-tab-nav-mode-map
+  :doc "In every buffer of a search tab: the keys that go between its panes."
+  "C-c TAB" #'classicist-search-tab-next-pane
+  "C-c <backtab>" #'classicist-search-tab-previous-pane
+  "C-c C-f" #'classicist-search-tab-go-form
+  "C-c C-r" #'classicist-search-tab-go-results
+  "C-c C-p" #'classicist-search-tab-go-panel
+  "C-c C-a" #'classicist-search-tab-authors)
+
+(define-minor-mode classicist-search-tab-nav-mode
+  "In a buffer of a search tab: keys to go between the tab\\='s panes.
+\\{classicist-search-tab-nav-mode-map}"
+  :lighter nil)
+
+(defun classicist-search-tab--this-form ()
+  "The form of the search tab this buffer belongs to, or the one on screen."
+  (or (and (derived-mode-p 'classicist-search-form-mode) (current-buffer))
+      (classicist-search-tab--owner (current-buffer))
+      (classicist-search-tab--visible-form)
+      (user-error "Not in a search tab")))
+
+(defun classicist-search-tab--pane-windows (form)
+  "The windows of FORM\\='s tab in the selected frame, left to right, top to bottom."
+  (let ((own (classicist-search-tab--own-buffers form)))
+    (sort (seq-filter (lambda (w) (memq (window-buffer w) own))
+                      (window-list nil 'no-minibuf))
+          (lambda (a b)
+            (let ((ea (window-edges a)) (eb (window-edges b)))
+              (or (< (car ea) (car eb))
+                  (and (= (car ea) (car eb)) (< (cadr ea) (cadr eb)))))))))
+
+(defun classicist-search-tab-next-pane (&optional n)
+  "Go to the next pane of this search tab; with N, so many on."
+  (interactive "p")
+  (let* ((windows (classicist-search-tab--pane-windows
+                   (classicist-search-tab--this-form)))
+         (here (or (seq-position windows (selected-window)) -1)))
+    (when windows
+      (select-window (nth (mod (+ here (or n 1)) (length windows)) windows)))))
+
+(defun classicist-search-tab-previous-pane (&optional n)
+  "Go to the previous pane of this search tab; with N, so many back."
+  (interactive "p")
+  (classicist-search-tab-next-pane (- (or n 1))))
+
+(defun classicist-search-tab--go (buffer what)
+  "Select the window showing BUFFER, or say that WHAT is not on screen."
+  (let ((window (and (buffer-live-p buffer) (get-buffer-window buffer))))
+    (if (window-live-p window)
+        (select-window window)
+      (user-error "The %s is not on the screen" what))))
+
+(defun classicist-search-tab-go-form ()
+  "Go to this search tab\\='s form."
+  (interactive)
+  (classicist-search-tab--go (classicist-search-tab--this-form) "form"))
+
+(defun classicist-search-tab-go-results ()
+  "Go to this search tab\\='s results."
+  (interactive)
+  (let ((form (classicist-search-tab--this-form)))
+    (classicist-search-tab--go
+     (plist-get (buffer-local-value 'classicist-search-tab--state form) :results)
+     "results window")))
+
+(defun classicist-search-tab-go-panel ()
+  "Go to this search tab\\='s forms panel."
+  (interactive)
+  (let ((form (classicist-search-tab--this-form)))
+    (classicist-search-tab--go
+     (plist-get (buffer-local-value 'classicist-search-tab--state form) :panel)
+     "forms panel (see `classicist-search-tab-panel-side')")))
+
+(defun classicist-search-tab--row-at-point ()
+  "The index of the row point is on, by the fields of that row\\='s lines."
+  (let ((line (line-number-at-pos)))
+    (or (seq-some (lambda (f)
+                    (and (= (line-number-at-pos (widget-field-start (car f))) line)
+                         (nth 1 f)))
+                  (classicist-search-tab--get :fields))
+        (user-error "Not on a row"))))
+
+(defun classicist-search-tab-add-term ()
+  "Add a row to this form, and go to its field."
+  (interactive)
+  (classicist-search-tab--sync)
+  (classicist-search-tab--put
+   :rows (append (classicist-search-tab--get :rows)
+                 (list (classicist-search-tab--row))))
+  (classicist-search-tab--render (1- (length (classicist-search-tab--get :rows)))))
+
+(defun classicist-search-tab-delete-row ()
+  "Delete the row point is on."
+  (interactive)
+  (classicist-search-tab--sync)
+  (let ((index (classicist-search-tab--row-at-point))
+        (rows (classicist-search-tab--get :rows)))
+    (classicist-search-tab--put
+     :rows (or (append (seq-take rows index) (seq-drop rows (1+ index)))
+               (list (classicist-search-tab--row))))
+    (classicist-search-tab--render (max 0 (1- index)))))
+
+(defun classicist-search-tab-choose-corpus ()
+  "Search another corpus from this form, chosen by name."
+  (interactive)
+  (let* ((choices (mapcar (lambda (c) (cons (cdr c) (car c)))
+                          classicist-search-tab--corpora))
+         (chosen (completing-read "Corpus: " choices nil t)))
+    (classicist-search-tab-switch (cdr (assoc chosen choices)))))
+
 ;;;; The tab as a unit
 
 ;; THE TAB'S WINDOWS ARE ITS OWN.  What is opened from it -- a passage from a
@@ -2223,7 +2462,8 @@ window, where a strong dedication would refuse it."
                             :results)))
     (or (and (buffer-live-p results) (get-buffer-window results))
         (let ((form-window (get-buffer-window form)))
-          (and form-window (window-in-direction 'below form-window))))))
+          (and form-window (window-in-direction (classicist-search-tab--results-direction)
+                                                form-window))))))
 
 (defun classicist-search-tab--frames-p ()
   "Whether new buffers get frames of their own, as the reader has it set."
@@ -2397,12 +2637,22 @@ The header line begins with a link that does the same."
                     (list link (or header-line-format "")))))))
 
 (defun classicist-search-tab-back ()
-  "Go back to the search tab this buffer was opened from, at its result."
+  "Go back to the search tab this buffer was opened from, at its result.
+
+TO THE SEARCH WHERE IT IS ON SCREEN, in whatever frame: with frames of their
+own, the search stands in the frame it was left in, and showing it again in
+this one made a second copy of it.  Only where it is in no window is its tab
+or workspace selected."
   (interactive)
   (pcase-let ((`(,form ,results ,position) classicist-search-tab--origin))
     (unless (buffer-live-p form)
       (user-error "The search this came from is gone"))
-    (classicist-search-tab--show-form form)
+    (let ((window (get-buffer-window form t)))
+      (if (window-live-p window)
+          (progn
+            (select-frame-set-input-focus (window-frame window))
+            (select-window window))
+        (classicist-search-tab--show-form form)))
     (when (and (buffer-live-p results) position)
       (let ((window (get-buffer-window results)))
         (when (window-live-p window)
@@ -2446,7 +2696,8 @@ No mode line, as in the form: its header line says what is counted."
   (setq-local truncate-lines t)
   (setq-local mode-line-format nil)
   (setq-local transient-display-buffer-action
-              classicist-search-tab--transient-action))
+              classicist-search-tab--transient-action)
+  (classicist-search-tab-nav-mode 1))
 
 (defun classicist-search-tab--refresh-panel (form)
   "Draw FORM\\='s forms panel from the counts so far.
@@ -2653,24 +2904,36 @@ would otherwise be one."
 
 (defun classicist-search-tab--lay-out (form panel results)
   "Show FORM, PANEL and RESULTS in the selected tab, as the search tab does.
-The forms panel on the left, the form over the results in the middle, and
-the authors pane on the right."
+
+AS THE OPTIONS SAY: the forms panel on `classicist-search-tab-panel-side\\=',
+the authors pane on `classicist-search-tab-authors-side\\=', either of them
+not at all, and the results below the form, above it or beside it
+\(`classicist-search-tab-results-position\\=') with their share of the
+middle (`classicist-search-tab-results-share\\=')."
   (delete-other-windows)
   (switch-to-buffer form)
   (let* ((form-window (selected-window))
-         (panel-window (split-window form-window -26 'left))
-         (authors-window (split-window form-window
-                                       (- classicist-search-tab-authors-width)
-                                       'right))
-         (results-window (split-window
-                          form-window
-                          (- (round (* 0.55 (window-total-height form-window))))
-                          'below)))
-    (set-window-buffer panel-window panel)
-    (set-window-buffer authors-window
-                       (classicist-search-tab--authors-buffer form))
+         (panel-window
+          (and classicist-search-tab-panel-side
+               (split-window form-window (- classicist-search-tab-panel-width)
+                             classicist-search-tab-panel-side)))
+         (authors-window
+          (and classicist-search-tab-authors-side
+               (split-window form-window (- classicist-search-tab-authors-width)
+                             classicist-search-tab-authors-side)))
+         (direction (classicist-search-tab--results-direction))
+         (share (min 0.9 (max 0.1 classicist-search-tab-results-share)))
+         (results-window
+          (split-window form-window
+                        (- (round (* share (if (eq direction 'right)
+                                               (window-total-width form-window)
+                                             (window-total-height form-window)))))
+                        direction)))
+    (when panel-window (set-window-buffer panel-window panel))
+    (when authors-window
+      (set-window-buffer authors-window (classicist-search-tab--authors-buffer form)))
     (set-window-buffer results-window results)
-    (classicist-search-tab--render-authors form)
+    (when authors-window (classicist-search-tab--render-authors form))
     (classicist-search-tab--dedicate form)
     (select-window form-window)))
 
@@ -2681,6 +2944,7 @@ the authors pane on the right."
         (results (generate-new-buffer "*Search results*")))
     (with-current-buffer results
       (special-mode)
+      (classicist-search-tab-nav-mode 1)
       (let ((inhibit-read-only t))
         (insert (propertize "The results appear here.\n" 'face 'shadow))))
     (with-current-buffer panel
@@ -2691,9 +2955,11 @@ the authors pane on the right."
                             'face 'shadow))))
     (with-current-buffer form
       (setq classicist-search-tab--state
-            (list :corpus "tlg"
+            (list :corpus classicist-search-tab-default-corpus
                   :rows (list (classicist-search-tab--row))
-                  :context "sentence" :count 'words
+                  :context classicist-search-tab-default-context
+                  :order classicist-search-tab-default-order
+                  :count 'words
                   :panel panel :results results :placeholder results))
       (classicist-search-tab--render))
     (push form classicist-search-tab--forms)

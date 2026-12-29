@@ -381,6 +381,30 @@ Clearing the tick of an author or a work hides its passages without a new
 search, and adding authors returns to the first view and searches again with
 the enlarged choice.
 
+### Layout and keys
+
+The arrangement of the tab is set by five options. The forms panel stands on
+the left, on the right or nowhere (`classicist-search-tab-panel-side`, with
+`classicist-search-tab-panel-width`), and the authors pane on the right, on the
+left or nowhere until it is called for (`classicist-search-tab-authors-side`,
+with `classicist-search-tab-authors-width`). The results stand below the form,
+above it or beside it (`classicist-search-tab-results-position`), with a share
+of the middle column (`classicist-search-tab-results-share`). Every function
+that looks for the results window asks the same option, so the tab behaves in
+the same way in any arrangement. The presets builder draws the tab as these
+options lay it out.
+
+Every pane is reached from the keyboard, from each of the tab's buffers.
+`C-c TAB` and `C-c <backtab>` go round the panes in the order in which they
+stand on the screen, and `C-c C-f`, `C-c C-r`, `C-c C-p` and `C-c C-a` go to the
+form, the results, the forms panel and the authors pane. In the form,
+`C-c C-e` adds a term, `C-c C-d` deletes the row at point and `C-c C-v` chooses
+the corpus by completion. Inside a pane, the fields, chips and ticks are
+reached and pressed with `TAB`, `S-TAB` and `RET`, as in any widget buffer.
+The corpus, the context, the order of results and the matching and
+diacritics of a new word start from options of their own
+(`classicist-search-tab-default-corpus` and its neighbours).
+
 ### The tab as a unit
 
 The windows of a search tab hold only the tab's own buffers, which are the

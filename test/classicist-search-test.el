@@ -195,6 +195,47 @@ ELEMENTS are query elements, the first being the one the others stand from."
     (should (string-match-p "1 min 1[45] s" said))
     (should (string-match-p "at Plato Phil\\., Sophista" said))))
 
+(ert-deftest classicist-search-test-click-in-padding ()
+  "A click in a field's padding goes to the end of its text, or its start."
+  (with-temp-buffer
+    (let ((field (widget-create 'editable-field :size 12 :format "%v" "aristo")))
+      (widget-setup)
+      (should (= (classicist-search-tab--field-text-end field)
+                 (+ (widget-field-start field) 6)))))
+  (with-temp-buffer
+    (let ((field (widget-create 'editable-field :size 12 :format "%v" "")))
+      (widget-setup)
+      (should (= (classicist-search-tab--field-text-end field)
+                 (widget-field-start field))))))
+
+(ert-deftest classicist-search-test-title-link ()
+  "A result's title is a link from its first character to its last line's end.
+SKIPPED WHERE THE LOOKUP CANNOT LOAD in batch, which needs the base."
+  (skip-unless (ignore-errors (require 'classicist-lookup) t))
+  (with-temp-buffer
+    ;; AS THE BASE LAYS A RESULT OUT: the header property from the blank line
+    ;; before the title to the indentation of the passage's first line.
+    (insert (propertize "\nPlato Phil., Sophista\nStephanus page 237, section c, line 1\n\n      "
+                        'header t)
+            "ἕτερον ὂν τούτων")
+    (let ((classicist-search-header-links t))
+      (classicist-search--header-links (point-min) (point-max)))
+    (goto-char (point-min))
+    (let ((first (search-forward "Plato" nil t))
+          (last (progn (search-forward "line 1") (point))))
+      (should (get-text-property (- first 5) 'mouse-face))
+      (should (get-text-property (1- last) 'mouse-face))
+      ;; NOT THE BLANK LINE BEFORE, NOR THE PASSAGE'S INDENTATION AFTER.
+      (should-not (get-text-property (point-min) 'mouse-face))
+      (should-not (get-text-property (1+ last) 'mouse-face))
+      (should-not (get-text-property (- (point-max) 3) 'mouse-face)))))
+
+(ert-deftest classicist-search-test-results-direction ()
+  "The results are looked for where the layout puts them."
+  (dolist (case '((below . below) (above . above) (beside . right)))
+    (let ((classicist-search-tab-results-position (car case)))
+      (should (eq (classicist-search-tab--results-direction) (cdr case))))))
+
 ;;;; What goes to Perl
 
 (ert-deftest classicist-search-test-perl-string ()
