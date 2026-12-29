@@ -1588,10 +1588,14 @@
      <code>C-c C-c</code> and a double click alike.</p>
   <div class="field">
     <span>What a plain click does
-      <em><code>classicist-search-mouse-keys</code> and
-      <code>classicist-search-header-links</code></em></span>
+      <em><code>classicist-search-mouse-keys</code>,
+      <code>classicist-search-header-links</code> and
+      <code>classicist-search-word-lookup</code>. The first answer is the
+      default: a citation is a place and a word is a word, so one click means
+      what the line is.</em></span>
     <select id="c-srchclick">
-      <option value="header">opens the passage, when the click is on a citation</option>
+      <option value="both">opens the passage from a citation, and looks a word up in the text</option>
+      <option value="header">opens the passage from a citation, and nothing in the text</option>
       <option value="lookup">looks the word up, wherever it is</option>
       <option value="">nothing &mdash; places point, as elsewhere in Emacs</option>
     </select>
@@ -1602,7 +1606,10 @@
       <em><code>classicist-search-double-click</code> &mdash; the base binds
       it. Untick if you would rather one gesture meant one thing: a single
       click opening a passage and a double click doing it again is an
-      ambiguity that depends on how fast you click.</em></label>
+      ambiguity that depends on how fast you click. Where a click looks a
+      word up, as by default, a double click does nothing whatever this
+      says, so that a quick click on a word does not also open its
+      passage.</em></label>
   </div>
 
   <h3>Anywhere else</h3>
@@ -1991,6 +1998,50 @@
      what you are reading, and setting it in both places would have a preset
      quietly overriding your init file.</p>
 
+  <h2>The search tab</h2>
+  <p class="note">The search tab keeps its windows to itself: the form, the
+     results and the two panes stay as they are, and what is opened from it
+     &mdash; a passage from a result, a dictionary entry, a search from the
+     menu &mdash; goes elsewhere, where the settings above arrange it as they
+     arrange anything. Under Doom and Spacemacs, which organise work by
+     workspaces, the search and what it opens are workspaces too; in plain
+     Emacs, tabs. The defaults follow what is set above and what is
+     loaded.</p>
+  <div class="field">
+    <span>Where a search lives
+      <em><code>classicist-search-tab-container</code></em></span>
+    <select id="p-tabcontainer">
+      <option value="auto">a workspace where persp-mode or perspective.el runs, a tab otherwise</option>
+      <option value="tab">a tab-bar tab</option>
+      <option value="workspace">a workspace</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>Where what it opens goes
+      <em><code>classicist-search-tab-elsewhere</code> &mdash; by default a
+      frame of its own where new buffers get frames (above, or
+      <code>pop-up-frames</code>), a Reading workspace where the search is a
+      workspace, a Reading tab otherwise</em></span>
+    <select id="p-tabelsewhere">
+      <option value="auto">as the rest of this page suggests</option>
+      <option value="reading-tab">a Reading tab</option>
+      <option value="workspace">a Reading workspace</option>
+      <option value="frame">a frame of its own</option>
+      <option value="previous-tab">the tab used before</option>
+      <option value="nil">wherever the settings above put it, the search tab included</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>The name of that tab, workspace or frame
+      <em><code>classicist-search-tab-reading-name</code></em></span>
+    <input id="p-tabreading" placeholder="Reading">
+  </div>
+  <div class="field">
+    <span>How wide the authors pane is, in columns
+      <em><code>classicist-search-tab-authors-width</code></em></span>
+    <input id="p-tabwidth" placeholder="44">
+  </div>
+
   <h2>Reading</h2>
   <div class="row">
     <input type="checkbox" id="allentries" checked>
@@ -2335,6 +2386,10 @@ document.addEventListener('change', e => {
   if (['direction', 'from', 'scanplace'].includes(e.target.id)) replay();
 });
 document.addEventListener('input', render);
+// THE CLICK IN A RESULT, which nothing else re-renders the configuration on.
+document.addEventListener('input', e => {
+  if (e.target.id === 'c-srchclick') renderConfig();
+});
 
 // ---------- the rules, in the order the package applies them ----------
 const uniform = () => {
@@ -2890,6 +2945,10 @@ document.addEventListener('click', e => {
 // it NAMES, because a preset may set anything the package defines and half of
 // one silently dropped is worse than a list of what was left.
 const PRESET_SIMPLE = {
+  'classicist-search-tab-container': 'p-tabcontainer',
+  'classicist-search-tab-elsewhere': 'p-tabelsewhere',
+  'classicist-search-tab-reading-name': 'p-tabreading',
+  'classicist-search-tab-authors-width': 'p-tabwidth',
   'classicist-split-direction': 'splitdir',
   'classicist-split-size': 'splitsize',
   'classicist-lookup-show-analysis': null,
@@ -2921,6 +2980,21 @@ function readPresetFile(text) {
       else left.push('classicist-window-behaviour, in a form this cannot read');
     }
   }
+  // THE SEARCH TAB'S FOUR, read back into their controls.
+  [['classicist-search-tab-container', 'p-tabcontainer', /'([a-z-]+)/],
+   ['classicist-search-tab-elsewhere', 'p-tabelsewhere', /('([a-z-]+)|nil)/],
+   ['classicist-search-tab-reading-name', 'p-tabreading', /"([^"]*)"/],
+   ['classicist-search-tab-authors-width', 'p-tabwidth', /([0-9]+)/]
+  ].forEach(([name, id, value]) => {
+    const line = text.match(new RegExp('\\(setq\\s+' + name + '\\s+([^)]*)\\)'));
+    const box = el(id);
+    if (!line || !box) return;
+    const v = line[1].match(value);
+    if (!v) return;
+    box.value = name === 'classicist-search-tab-elsewhere'
+      ? (v[2] || 'nil') : v[1];
+    took.push(name);
+  });
   // every other setq in the file, named whether or not it was taken
   const seen = new Set();
   let m;
@@ -3235,6 +3309,22 @@ function preset() {
   if (el('popupframes').checked) frameBits.push("(setq pop-up-frames 'graphic-only)");
 
   if (frameBits.length) { out.push(''); out.push(';; Frames.'); out.push(...frameBits); }
+  // THE SEARCH TAB: where it lives and where what it opens goes, each only
+  // where it differs from the default, which follows the rest of the preset.
+  const tabBits = [];
+  const tc = el('p-tabcontainer') && el('p-tabcontainer').value;
+  if (tc && tc !== 'auto') tabBits.push(`(setq classicist-search-tab-container '${tc})`);
+  const te = el('p-tabelsewhere') && el('p-tabelsewhere').value;
+  if (te === 'nil') tabBits.push('(setq classicist-search-tab-elsewhere nil)');
+  else if (te && te !== 'auto')
+    tabBits.push(`(setq classicist-search-tab-elsewhere '${te})`);
+  const tr = el('p-tabreading') && el('p-tabreading').value.trim();
+  if (tr && tr !== 'Reading')
+    tabBits.push(`(setq classicist-search-tab-reading-name ${esc(tr)})`);
+  const tw = el('p-tabwidth') && el('p-tabwidth').value.trim();
+  if (/^[0-9]+$/.test(tw || '') && tw !== '44')
+    tabBits.push(`(setq classicist-search-tab-authors-width ${tw})`);
+  if (tabBits.length) { out.push(''); out.push(';; The search tab.'); out.push(...tabBits); }
   out.push('');
   out.push(';; Reading.');
   out.push(`(setq classicist-lookup-show-all-entries ${el('allentries').checked ? 't' : 'nil'})`);
@@ -4267,14 +4357,20 @@ function configText() {
     // options in the package and one decision for a reader: a click opens the
     // passage from a citation, or looks a word up wherever it is, or does
     // nothing.  The builder asks it once and writes both.
-    const click = el('c-srchclick') ? el('c-srchclick').value : 'header';
+    // FOUR ANSWERS NOW: the default opens the passage from a citation and
+    // looks a word up in the text, and so writes nothing; the others say
+    // what they leave out.
+    const click = el('c-srchclick') ? el('c-srchclick').value : 'both';
     if (click === 'lookup') {
       srch.push('(setq classicist-search-mouse-keys\n'
                 + '      \'(("<mouse-1>" . classicist-lookup-at-point)))');
       srch.push('(setq classicist-search-header-links nil)');
+    } else if (click === 'header') {
+      srch.push('(setq classicist-search-word-lookup nil)');
     } else if (click === '') {
       srch.push('(setq classicist-search-mouse-keys nil)');
       srch.push('(setq classicist-search-header-links nil)');
+      srch.push('(setq classicist-search-word-lookup nil)');
     }
     if (el('c-srchdouble') && !el('c-srchdouble').checked)
       srch.push("(setq classicist-search-double-click nil)");

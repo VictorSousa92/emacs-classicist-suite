@@ -603,6 +603,10 @@ Idempotent: defining a transient prefix again simply replaces it."
       ;; diorisis.el and tei-browser.el land in this group, so asking
       ;; for `texts' hid the corpora that want no Diogenes data.
       :if (lambda () (or (classicist-feature-p 'texts) (classicist-feature-p 'diorisis) (classicist-feature-p 'treebank)))
+      ;; THE SEARCH TAB FIRST, as it searches every corpus below and Diorisis
+      ;; too: a form with a row of corpora, in a tab of its own.
+      ("st" "Search in a tab (every corpus)" classicist-search-tab
+       :if (lambda () (or (classicist-feature-p 'texts) (classicist-feature-p 'diorisis))))
       ("sg" "Search the Greek TLG"
        (lambda () (interactive) (transient-setup 'diogenes--search--select-mode nil nil
   					  :scope (list :type "tlg")))

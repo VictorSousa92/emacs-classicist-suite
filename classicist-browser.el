@@ -591,6 +591,8 @@ word."
 	      (insert (apply #'propertize "-"
 			     prop-a)))))))))
 
+(declare-function classicist--language-at-point "classicist-lookup" (&optional pos))
+
 (defun classicist-browser-lookup ()
   "Lookup word at point, joined with its other half where the text divided it.
 `C-c C-c\=' in the browser is this command and not the ordinary lookup, so the
@@ -621,7 +623,18 @@ presses on a passage -- calling `thing-at-point\=' as before, and looking up
     ;; diogenes-parse-and-lookup-coptic' and a backtrace, where a message
     ;; would have done.  `classicist--browser-language' is set from the corpus,
     ;; and nothing promises it is one of two.
-    (funcall (pcase classicist--browser-language
+    ;;
+    ;; AND NOT ONLY IN THE BROWSER.  This read `classicist--browser-language'
+    ;; alone, which only the suite's browser sets -- so run in a search's
+    ;; results, where a click or `C-c C-c' can bring it, it answered `No
+    ;; lookup for language unknown' about a Greek word in a TLG result.
+    ;; Where the browser says nothing, the language is asked as every other
+    ;; lookup asks it (`classicist--language-at-point'): the word's script,
+    ;; its text property, and the buffer's language, a results buffer's
+    ;; among them.
+    (funcall (pcase (or classicist--browser-language
+                        (and (fboundp 'classicist--language-at-point)
+                             (classicist--language-at-point)))
                ("greek" #'classicist-parse-and-lookup-greek)
                ("latin" #'classicist-parse-and-lookup-latin)
                (lang (user-error "No lookup for language %s"

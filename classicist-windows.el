@@ -937,6 +937,18 @@ intervening commits does not break.  Callers should be plain
   `(progn ,@body))
 
 
+(defvar classicist-display-redirect-functions nil
+  "Functions that may send a buffer somewhere other than the layer would.
+
+Each is called with BUFFER and KIND in the window and buffer the display was
+asked from, and returns a `display-buffer\\=' action, or nil to leave the
+buffer to everything below.  The first non-nil answer is used, BEFORE the
+reader\\='s own actions and `classicist-window-behaviour\\=': a redirect is not
+a preference about layout but a statement that this place is not for the
+buffer.  The search tab is one: its windows are a unit, and a passage opened
+from it goes to a Reading tab or a frame of its own, where the layer\\='s usual
+answers apply again.")
+
 (cl-defun classicist-display-buffer (buffer &key kind same-window action
                                           fallback no-select)
   "Show BUFFER and return the window it is in.
@@ -1019,6 +1031,8 @@ miss and was missed here."
          (classicist--display-log-branch nil)
          (classicist--display-log-detail nil)
          (chosen (or action (classicist--display-action kind)))
+         (redirect (run-hook-with-args-until-success
+                    'classicist-display-redirect-functions buffer kind))
          ;; The window `display-buffer' RETURNS, not one found afterwards by
          ;; searching.  An earlier version re-derived it with
          ;; `(get-buffer-window buffer t)', which looks on every frame and
@@ -1028,6 +1042,14 @@ miss and was missed here."
          ;; "`recenter'ing a window that does not display current-buffer".
          (window
           (cond
+       ;; A PLACE THAT IS NOT FOR THIS BUFFER, said by whoever owns it:
+       ;; first, so that not even SAME-WINDOW puts a passage in a window
+       ;; that belongs to a search tab.
+       (redirect
+        (setq classicist--display-log-branch "redirected"
+              classicist--display-log-detail (list :action redirect))
+        (let ((display-buffer-overriding-action redirect))
+          (classicist--with-our-answer (display-buffer buffer))))
        ;; Intent, not layout: both of these are what the reader asked for by
        ;; pressing the key they pressed, and both go through
        ;; `display-buffer-overriding-action' so that they hold under

@@ -563,6 +563,19 @@ Anything else as it is."
         (diogenes--beta-to-utf8 word)
       word)))
 
+(defun classicist-query--as-beta (word)
+  "WORD in beta code, as the TLG\\='s word index is keyed.
+
+THE INDEX SEARCH WANTS BETA CODE AND NOTHING ELSE.  Its program upper-cases
+each word and keeps only `A-Z\\=' before looking it up, so a form in Greek
+letters became an empty string, and a lemma alone -- the one query that goes
+by the index -- searched for nothing at all, for as long as one let it.  The
+forms come from `diogenes--get-all-forms\\=', which may give them in Greek;
+the pattern search spells them with `unicode_pattern\\=' and takes either."
+  (if (and (string-match-p "\\cg" word) (fboundp 'diogenes--utf8-to-beta))
+      (diogenes--utf8-to-beta word)
+    word))
+
 (defun classicist-query--shown (lemma)
   "LEMMA as the buffer shows it: in Greek letters for a Greek corpus.
 The word list gives it in beta code, `ei)mi/\\=', which no reader wants to read
@@ -1083,6 +1096,95 @@ sub cq_patterns {
     return (\\@patterns, $reject);
 }
 
+# THE INDEX ROUTE, for the TLG: one pattern for each element that must appear,
+# in the query's order, as Diogenes::Indexed builds one for each of its word
+# sets.  The first element and an element with no place keep a pattern of
+# their own; a placed element gets its pair with the first instead, which
+# says that it is there and where.  So the list stays one pattern a set, and
+# `min_matches', which Diogenes also uses to skip the works where the sets
+# cannot all occur, stays right.
+sub cq_index_patterns {
+    my ($q, $lang, @elements) = @_;
+    my %c = cq_classes($lang);
+    # SPELT AS A SEARCH SPELLS, NOT AS THE INDEX DOES.  For an object of
+    # Diogenes::Indexed, unicode_pattern returns the word-list key -- bare
+    # capitals, for looking a word up -- and not a pattern for the text; a copy
+    # of the object blessed as a Diogenes::Search takes the branch the pattern
+    # search takes, strict where there are accents and loose where there are
+    # none.
+    my $speller = bless { %$q }, 'Diogenes::Search';
+    my $spell = sub {
+        my $p = $speller->Diogenes::UnicodeInput::unicode_pattern($_[0]);
+        (defined $p && length $p) ? $p : undef;
+    };
+    my @positive = grep { not $_->{negate} } @elements;
+    my @negative = grep { $_->{negate} } @elements;
+    my ($first) = grep { $_->{first} } @positive;
+    $first ||= $positive[0];
+    my %pat = map { ($_ + 0) => cq_element($spell, \\%c, $_) } @elements;
+    my @patterns = map {
+        ($_ == $first or not cq_placed($_))
+            ? $pat{$_ + 0}
+            : cq_pair(\\%c, $pat{$first + 0}, $pat{$_ + 0}, $_)
+    } @positive;
+    my @rejects = map { cq_placed($_)
+                            ? cq_pair(\\%c, $pat{$first + 0}, $pat{$_ + 0}, $_)
+                            : $pat{$_ + 0} } @negative;
+    my $reject = @rejects ? '(?:' . join('|', @rejects) . ')' : '';
+    return (\\@patterns, $reject);
+}
+
+# The word sets of the index: for each element that must appear, the entries
+# of the TLG's word list it stands for, as the base's own index search finds
+# them -- each form upper-cased, looked up by its bare letters, and kept if
+# the word list has it exactly.
+sub cq_index_sets {
+    my ($q, @elements) = @_;
+    my (%seen, @sets);
+    for my $e (grep { not $_->{negate} } @elements) {
+        my @keys;
+        for my $form (@{ $e->{index} }) {
+            (my $uc = $form) =~ tr/a-z/A-Z/;
+            unless ($seen{$uc}) {
+                $q->{input_raw} = 1;
+                my ($ref, @wlist) = $q->read_index($uc =~ s/[^ A-Z]//gr);
+                $seen{$_}++ for @wlist;
+                $seen{$uc}++;
+            }
+            if ($e->{loose}) {
+                # TYPED WITHOUT DIACRITICS: every entry of the word list with
+                # the same letters, as the loose pattern matches any
+                # accentuation and either breathing.
+                (my $bare = $uc) =~ s/[^A-Z]//g;
+                push @keys, grep { (my $b = $_) =~ s/[^A-Z]//g; $b eq $bare }
+                            keys %{ $q->{word_list} };
+            }
+            else {
+                push @keys, $uc if exists $q->{word_list}{$uc};
+            }
+        }
+        push @sets, \\@keys;
+    }
+    return @sets;
+}
+
+# Lend Diogenes::Indexed our patterns: after it has built its own, one a
+# set, put ours in their place, and our rejection in its.  If a set found
+# nothing in the texts chosen, its pattern is missing and the lists do not
+# line up; then no work has every set, and nothing is searched anyway.
+sub cq_index_lend {
+    my ($patterns, $reject) = @_;
+    no warnings 'redefine';
+    my $orig = \\&Diogenes::Indexed::make_big_regexp;
+    *Diogenes::Indexed::make_big_regexp = sub {
+        my $self = shift;
+        $orig->($self, @_);
+        $self->{pattern_list} = [ @$patterns ]
+            if @{ $self->{pattern_list} } == @$patterns;
+        $self->{reject_pattern} = $reject;
+    };
+}
+
 # Put them on the search object, after it has been made, so that nothing
 # converts them again; every pattern must match.
 sub cq_apply {
@@ -1134,15 +1236,32 @@ and `trail\\=' and taken off the word itself."
          (relation (plist-get element :relation))
          (within (plist-get element :within)))
     (ignore lang)
-    (format (concat "{ forms => %s, whole => %d, lead => %d, trail => %d,"
-                    " negate => %d, first => %d, relation => %s, within => %s }")
+    (format (concat "{ forms => %s, index => %s, loose => %d, whole => %d,"
+                    " lead => %d, trail => %d, negate => %d, first => %d,"
+                    " relation => %s, within => %s }")
             (classicist-query--perl-strings
              (if lemma strings (list (string-trim raw))))
+            ;; FOR THE INDEX, the same forms in beta code, as its word list is
+            ;; keyed (`classicist-query--index-route-p\\=').
+            (classicist-query--perl-strings
+             (mapcar #'classicist-query--as-beta
+                     (if lemma strings (list (string-trim raw)))))
+            ;; TYPED WITHOUT DIACRITICS: in the index, every accentuation.
+            (if (and (not lemma)
+                     (eq (classicist-query--looseness
+                          (classicist-query--fold (string-trim raw) lang) lang)
+                         t))
+                1 0)
             (if lemma 1 0) (if lead 1 0) (if trail 1 0)
             (if (plist-get element :negate) 1 0) (if first 1 0)
             (if relation (classicist-query--perl-string (symbol-name relation))
               "undef")
             (if within (number-to-string within) "undef"))))
+
+(defvar classicist-query--chronology nil
+  "The order of a TLG search\\='s results: nil, Diogenes\\=' own default;
+`date\\=', by the TLG\\='s chronology; `number\\=', by author number.
+Bound by the search tab, whose form says which.")
 
 (defun classicist-query--perl-script (authors)
   "A Perl program that runs this query, for `diogenes--do-search\\=' to start.
@@ -1164,7 +1283,10 @@ AUTHORS are the arguments of `select_authors\\=', or nil for the whole corpus."
                         :input-pure 1
                         :pattern-list (list "x")
                         :min-matches 1
-                        :chunk-size "inf")))
+                        :chunk-size "inf"
+                        ;; THE ORDER OF RESULTS, where the tab says.
+                        :tlg-use-chronology
+                        (if (eq classicist-query--chronology 'number) 0 1))))
     (string-join
      (delq nil
            (list (format "use v%s;" (if (boundp 'diogenes-perl-min-version)
@@ -1194,6 +1316,97 @@ AUTHORS are the arguments of `select_authors\\=', or nil for the whole corpus."
                  "$q->do_search;"))
      "\n")))
 
+(defun classicist-query--order-options ()
+  "Diogenes\\=' option for the order of results, as a plist, or nil."
+  (when (and classicist-query--chronology
+             (equal classicist-query--corpus "tlg"))
+    (list :tlg-use-chronology
+          (if (eq classicist-query--chronology 'date) 1 0))))
+
+(defun classicist-query--index-route-p ()
+  "Whether this query can go by the TLG\\='s word index.
+
+THE INDEX SEARCH OF SEVERAL WORD SETS, which is Diogenes\\' own and is fast:
+it reads from the index which works hold which words, skips every work in
+which the sets cannot all occur, reads only the works that are left, and
+scans only for the set with the fewest occurrences there.  The pattern
+search reads the whole of the corpus chosen with every pattern.
+
+ONLY THE TLG, which alone has the index, and only where every element that
+must appear is a lemma or a whole word: the index finds words, not the
+fragments a typed pattern may match.  A lemma alone goes by the index already,
+by the base\\'s own search."
+  (let ((positive (seq-remove (lambda (e) (plist-get e :negate))
+                              classicist-query--elements)))
+    (and (equal classicist-query--corpus "tlg")
+         (cdr positive)
+         (seq-every-p
+          (lambda (e)
+            (or (plist-get e :forms)
+                (let ((value (or (plist-get e :value) ""))
+                      (lang (classicist-query--language)))
+                  (and (string-match-p "\\`[ \t]" value)
+                       (string-match-p "[ \t]\\'" value)
+                       ;; NOT BREATHINGS ALONE: the word list can be asked for
+                       ;; a word exactly, or for every accentuation of its
+                       ;; letters, and not for the breathings without the
+                       ;; accents.
+                       (not (eq (classicist-query--looseness
+                                 (classicist-query--fold
+                                  (string-trim
+                                   (car (classicist-query--element-strings e)))
+                                  lang)
+                                 lang)
+                                'accents))))))
+          positive))))
+
+(defun classicist-query--index-script (authors)
+  "A Perl program that runs this query by the word index, for AUTHORS.
+
+DIOGENES::INDEXED, given one word set an element -- the word list\\'s entries
+for its forms -- and lent the patterns of `cq_index_patterns\\=': the first
+element\\'s own, and for each placed element its pair with the first, in
+place of the pattern Diogenes makes for the set.  The rejection is lent the
+same way.  Highlighting off, the words being marked in Emacs."
+  (let* ((lang (classicist-query--language))
+         (first (seq-find (lambda (e) (not (plist-get e :negate)))
+                          classicist-query--elements))
+         (options (append (list :type "tlg"
+                                :context (classicist-query--engine-context)
+                                :chunk-size "inf")
+                          (classicist-query--order-options))))
+    (string-join
+     (delq nil
+           (list (format "use v%s;" (if (boundp 'diogenes-perl-min-version)
+                                        (format "%.2f" diogenes-perl-min-version)
+                                      "5.10"))
+                 "use strict;"
+                 "use warnings;"
+                 "use Diogenes::Search;"
+                 "use Diogenes::Indexed;"
+                 "use utf8;"
+                 (format "my $q = Diogenes::Indexed->new(%s);"
+                         (diogenes--list->perl options))
+                 (when authors
+                   (format "$q->select_authors(%s);"
+                           (diogenes--list->perl authors)))
+                 classicist-query--perl-helpers
+                 (format "my @elements = (%s);"
+                         (mapconcat (lambda (e)
+                                      (classicist-query--perl-element
+                                       e (eq e first) lang))
+                                    classicist-query--elements
+                                    ",\n  "))
+                 "my @sets = cq_index_sets($q, @elements);"
+                 "if (grep { not @$_ } @sets) { print qq{\nAn element has no form in the TLG\'s word list, in the texts chosen.\n}; exit 0 }"
+                 (format "my ($patterns, $reject) = cq_index_patterns($q, %s, @elements);"
+                         (classicist-query--perl-string (or lang "")))
+                 "cq_index_lend($patterns, $reject);"
+                 "$q->{highlight} = 0;"
+                 "$q->{min_matches} = scalar @sets;"
+                 "$q->do_search(@sets);"))
+     "\n")))
+
 (defun classicist-query--run-in-perl (authors)
   "Run this query by `classicist-query--perl-script\\=', for AUTHORS.
 
@@ -1204,7 +1417,9 @@ calling `diogenes--search-script\\=', which is lent this one for the call.
 
 LEAVES THE RESULTS BUFFER CURRENT, as `diogenes--do-search\\=' does, so that a
 caller can go on to watch it."
-  (let ((script (classicist-query--perl-script authors))
+  (let ((script (if (classicist-query--index-route-p)
+                    (classicist-query--index-script authors)
+                  (classicist-query--perl-script authors)))
         (descriptions (mapcar #'classicist-query-element-describe
                               (seq-remove (lambda (e) (plist-get e :negate))
                                           classicist-query--elements)))
@@ -1276,7 +1491,10 @@ buffer\\'s."
       (classicist-query--with-authors
        corpus
        (lambda (authors)
-         (diogenes--do-wordlist-search (list :type corpus) single authors)
+         (diogenes--do-wordlist-search (list :type corpus)
+                                       (mapcar #'classicist-query--as-beta
+                                               single)
+                                       authors)
          (when (derived-mode-p 'diogenes-search-mode)
            (setq-local classicist-query--source query)
            (classicist-query--attach-finish)))))
@@ -1302,28 +1520,64 @@ buffer\\'s."
 ;; lemma\='s forms as whole words and a typed word as Diogenes reads it.
 ;; Display only: the passages are Diogenes\=', and none is taken out.
 
+(defvar classicist-query--fold-cache (make-hash-table :test #'equal :size 8192)
+  "Words already folded or stripped, keyed by what was asked and the word.
+
+THE SAME WORDS COME BACK ALL THE TIME -- the article, καί, δέ, the forms of
+the lemma searched for -- and folding one decomposes and recomposes it, which
+in Emacs Lisp is slow.  Every word of every passage is folded to be marked
+and again to be counted, so remembering the answer makes the marking of a
+long search several times faster.  Emptied when it grows past a hundred
+thousand entries, so that it cannot take memory without bound.")
+
+(defun classicist-query--cached (kind word lang compute)
+  "WORD as COMPUTE makes it for KIND and LANG, remembered after the first time.
+
+WITHOUT CASE FOLDING, for every rewriting of a word goes through here.
+`replace-regexp-in-string\\=' matches as `case-fold-search\\=' says, which is t
+by default, and in Unicode\\='s case folding the iota subscript, U+0345, is the
+same letter as ι: so taking the diacritics off a word took its iotas too --
+`ἐστί\\=' without accents came out as `ἐστ\\=', and `καί\\=' without diacritics as
+`κα\\='.  The tests in `test/classicist-search-test.el\\=' found it."
+  (let ((key (concat kind "\0" (or lang "") "\0" word))
+        (case-fold-search nil))
+    (or (gethash key classicist-query--fold-cache)
+        (progn
+          (when (> (hash-table-count classicist-query--fold-cache) 100000)
+            (clrhash classicist-query--fold-cache))
+          (puthash key (funcall compute) classicist-query--fold-cache)))))
+
 (defun classicist-query--fold (word lang)
   "WORD as the check compares it, for a corpus in LANG.
 
 GREEK AS DIOGENES\\=' STRICT PATTERN COMPARES IT: accents and breathings
 count -- εἰ is not εἶ -- but a grave is an acute and a diaeresis is
 nothing, and the final sigma is a sigma.  LATIN without case, and with i
-for j and u for v, which the editions do not agree on."
-  (let ((w (downcase word)))
-    (if (equal lang "latin")
-        (replace-regexp-in-string "v" "u" (replace-regexp-in-string "j" "i" w))
-      (let* ((d (ucs-normalize-NFD-string w))
-             (d (replace-regexp-in-string "\u0308" "" d))
-             (d (replace-regexp-in-string "\u0300" "\u0301" d))
-             (d (ucs-normalize-NFC-string d))
-             (d (replace-regexp-in-string "ς" "σ" d)))
-        (replace-regexp-in-string "[’᾽ʼ′]" "'" d)))))
+for j and u for v, which the editions do not agree on.
+
+REMEMBERED, in `classicist-query--fold-cache\\='."
+  (classicist-query--cached
+   "fold" word lang
+   (lambda ()
+     (let ((w (downcase word)))
+       (if (equal lang "latin")
+           (replace-regexp-in-string "v" "u" (replace-regexp-in-string "j" "i" w))
+         (let* ((d (ucs-normalize-NFD-string w))
+                (d (replace-regexp-in-string "\u0308" "" d))
+                (d (replace-regexp-in-string "\u0300" "\u0301" d))
+                (d (ucs-normalize-NFC-string d))
+                (d (replace-regexp-in-string "ς" "σ" d)))
+           (replace-regexp-in-string "[’᾽ʼ′]" "'" d)))))))
 
 (defun classicist-query--strip (folded)
-  "FOLDED with every accent and breathing taken off, as a loose pattern reads."
-  (ucs-normalize-NFC-string
-   (replace-regexp-in-string "[\u0300-\u036f]" ""
-                             (ucs-normalize-NFD-string folded))))
+  "FOLDED with every accent and breathing taken off, as a loose pattern reads.
+Remembered, as `classicist-query--fold\\=' is."
+  (classicist-query--cached
+   "strip" folded nil
+   (lambda ()
+     (ucs-normalize-NFC-string
+      (replace-regexp-in-string "[\u0300-\u036f]" ""
+                                (ucs-normalize-NFD-string folded))))))
 
 (defun classicist-query--passage-words (start end lang)
   "The words between START and END, as a vector of (KEY LOOSE BEG END).
@@ -1351,14 +1605,16 @@ its BEG the first part\\='s and its END the second\\='s."
   "ELEMENT as the check matches it: a list of sequences of word matchers.
 
 A matcher is (HOW KEY LOOSE): HOW one of `equal\\=', `prefix\\=', `suffix\\=' or
-`substring\\=', KEY the folded string, LOOSE whether accents are ignored.
+`substring\\=', KEY the folded string, LOOSE how loosely diacritics compare
+\(`classicist-query--looseness\\=').
 
 A LEMMA\\='S FORMS ARE WHOLE WORDS, accents counting.  A TYPED WORD IS READ AS
 DIOGENES READS IT, so that the check keeps what Diogenes was asked for: it
 may be found inside a word, unless a space before it marks a word\\='s start
-or a space after it a word\\='s end; typed without accents or breathings it is
-matched in any accentuation.  A phrase\\='s inner words are whole, its first
-may end a word and its last begin one."
+or a space after it a word\\='s end; typed without accents it is matched in
+any accentuation, and without breathings either, with either breathing.  A
+phrase\\='s inner words are whole, its first may end a word and its last
+begin one."
   (if (plist-get element :forms)
       (mapcar (lambda (form)
                 (list (list 'equal (classicist-query--fold form lang) nil)))
@@ -1374,8 +1630,7 @@ may end a word and its last begin one."
         for i from 0
         collect
         (let* ((key (classicist-query--fold part lang))
-               (loose (and (not (equal lang "latin"))
-                           (equal key (classicist-query--strip key))))
+               (loose (classicist-query--looseness key lang))
                (how (cond
                      ((= n 1) (cond ((and leading trailing) 'equal)
                                     (leading 'prefix)
@@ -1404,16 +1659,47 @@ stands from the first, `:first\\=' on the first, and `:lang\\='."
                       :lang lang)))
             (seq-remove (lambda (e) (plist-get e :negate))
                         classicist-query--elements))))
+(defun classicist-query--unaccent (folded)
+  "FOLDED without its accents, its breathings kept, as Diogenes\\=' loose
+pattern reads a word typed with breathings but no accent.
+Remembered, as `classicist-query--fold\\=' is."
+  (classicist-query--cached
+   "unaccent" folded nil
+   (lambda ()
+     (ucs-normalize-NFC-string
+      (replace-regexp-in-string "[\u0300\u0301\u0342\u0345\u0308]" ""
+                                (ucs-normalize-NFD-string folded))))))
+
 (defun classicist-query--word-matches-p (matcher word)
-  "Whether MATCHER, (HOW KEY LOOSE), matches WORD, (KEY LOOSE BEG END)."
+  "Whether MATCHER, (HOW KEY LOOSE), matches WORD, (KEY LOOSE BEG END).
+LOOSE is nil, every diacritic counting; `accents\\=', the breathings counting
+and the accents not; or t, none counting."
   (pcase-let ((`(,how ,key ,loose) matcher))
-    (let ((w (if loose (nth 1 word) (car word)))
-          (k (if loose (classicist-query--strip key) key)))
+    (let ((w (pcase loose
+               ('accents (classicist-query--unaccent (car word)))
+               ('nil (car word))
+               (_ (nth 1 word))))
+          (k (pcase loose
+               ('accents (classicist-query--unaccent key))
+               ('nil key)
+               (_ (classicist-query--strip key)))))
       (pcase how
         ('equal (equal k w))
         ('prefix (string-prefix-p k w))
         ('suffix (string-suffix-p k w))
         (_ (and (string-search k w) t))))))
+
+(defun classicist-query--looseness (key lang)
+  "How loosely Diogenes matches a word typed as KEY, folded, in LANG.
+
+AS `unicode_pattern\\=' DECIDES: strictly where there is an accent, an iota
+subscript or a capital; loosely but with its breathings where there are
+breathings and nothing else; and with no diacritic counting where there are
+none.  So nil, `accents\\=' or t, as `classicist-query--word-matches-p\\=' reads it."
+  (cond ((equal lang "latin") nil)
+        ((equal key (classicist-query--strip key)) t)
+        ((equal key (classicist-query--unaccent key)) 'accents)
+        (t nil)))
 
 (defun classicist-query--occurrences (words sequences)
   "Where any of SEQUENCES occurs in WORDS, as a list of (FIRST . LAST).

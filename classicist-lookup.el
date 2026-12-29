@@ -1901,6 +1901,45 @@ how fast you click."
   :type 'boolean
   :group 'classicist-lookup)
 
+(defvar diogenes--search-corpus)
+(declare-function diogenes--search-get-citation "diogenes-search" (pos))
+(declare-function classicist--browse-work "classicist-browser" (options passage))
+
+(defun classicist-search-browse-passage (pos)
+  "Open the passage of the result at POS in the suite\='s browser.
+
+THE BASE\='S COMMAND OPENED THE BASE\='S BROWSER.  `diogenes-search-browse-passage\='
+hands the corpus and the citation to `diogenes--browse-work\=', which shows the
+passage in a buffer that knows nothing of the suite: no dictionaries, and the
+suite\='s lookup keys, still bound there, asking it for a language it was never
+given -- `No lookup for language unknown\='.  This does what that command does,
+with the same two pieces, and opens the passage in `classicist--browse-work\='
+instead, which sets the language from the corpus and places the window as the
+suite places a passage.  Every way of opening a result comes here: RET, the
+double click and `C-c C-c\=' by a remap in `classicist-search-install-keys\=',
+a click on a header by `classicist-search-click\='."
+  (interactive "d")
+  (require 'classicist-browser nil t)
+  (if (and (fboundp 'classicist--browse-work)
+           (fboundp 'diogenes--search-get-citation))
+      (classicist--browse-work (list :type diogenes--search-corpus)
+                               (diogenes--search-get-citation pos))
+    (diogenes-search-browse-passage pos)))
+
+(defcustom classicist-search-word-lookup t
+  "Whether a click on a word in a search\\='s results looks it up.
+
+A RESULT HAS TWO KINDS OF LINE, and a click means what the line is: on the
+header -- the author, the work, the citation, which name a place -- it opens
+the passage; on the text, it looks the word up, Greek or Latin, in the
+language of the corpus searched.  A double click then does nothing, so that a
+quick click on a word does not also open its passage.
+
+Nil gives the older behaviour back: a click in the text only moves point, and
+the double click opens the passage, as the base binds it."
+  :type 'boolean
+  :group 'classicist-lookup)
+
 (defun classicist-search-click ()
   "Open the passage if the click was on a header; otherwise do nothing.
 
@@ -1912,10 +1951,51 @@ Does nothing rather than guessing when the click is in the body: the body is
 text to read, and a reader who wants the word looked up has
 `C-mouse-1\='."
   (interactive)
-  (when (and classicist-search-header-links
-             (get-text-property (point) 'header)
-             (fboundp 'diogenes-search-browse-passage))
-    (call-interactively 'diogenes-search-browse-passage)))
+  (cond
+   ((and classicist-search-header-links
+         (get-text-property (point) 'header)
+         (fboundp 'diogenes-search-browse-passage))
+    (call-interactively #'classicist-search-browse-passage))
+   ;; A WORD IN THE TEXT, looked up as `C-c C-c' would: the language comes
+   ;; from the word's script and the corpus searched
+   ;; (`classicist--language-at-point').
+   ((and classicist-search-word-lookup
+         (not (get-text-property (point) 'header))
+         (thing-at-point 'word))
+    (classicist-lookup-at-point))))
+
+(defun classicist-search--header-links (start end)
+  "Show the headers between START and END as links: highlight and a tooltip.
+For `jit-lock-register\\=', so that it is done when the text is shown and
+whatever order the base\\='s filter set the `header\\=' property in."
+  (when classicist-search-header-links
+    (with-silent-modifications
+      (let ((pos start))
+        (while (and (< pos end)
+                    (setq pos (text-property-any pos end 'header t)))
+          (let ((stop (or (next-single-property-change pos 'header nil end)
+                          end)))
+            (add-text-properties pos stop
+                                 '(mouse-face highlight
+                                   help-echo "mouse-1: open this passage"))
+            (setq pos stop)))))))
+
+(defun classicist-search--setup-links ()
+  "Make a results buffer\\='s headers look like the links they are, and its
+clicks do what they say.
+
+THE KEYS AGAIN, IN EVERY RESULTS BUFFER as it opens.  They were installed
+once, when the base\\='s search file loaded; whatever bound the map before or
+after that -- an older version of this file still loaded in a long session,
+or another package -- stood until the next restart.  Installing them here
+makes the version loaded the one that binds them."
+  (classicist-search-install-keys)
+  (jit-lock-register #'classicist-search--header-links))
+
+;; THE HOOK FROM HERE, when this file loads, and not only from the
+;; installation: so that a results buffer opened in a session where the keys
+;; were installed by an older version still gets this one's.
+(add-hook 'diogenes-search-mode-hook #'classicist-search--setup-links)
 
 ;;;###autoload
 (defun classicist-search-install-keys ()
@@ -1927,6 +2007,10 @@ Called after the base\='s search file loads, and again after changing any of
   (when (and (boundp 'diogenes-search-mode-map)
              (keymapp (symbol-value 'diogenes-search-mode-map)))
     (let ((map (symbol-value 'diogenes-search-mode-map)))
+      ;; THE SUITE'S BROWSER, for every key and gesture the base binds to its
+      ;; own: see `classicist-search-browse-passage'.
+      (keymap-set map "<remap> <diogenes-search-browse-passage>"
+                  #'classicist-search-browse-passage)
       (dolist (cell classicist-search-keys)
         (when (and (car cell) (cdr cell))
           (keymap-set map (car cell) (cdr cell))))
@@ -1939,8 +2023,11 @@ Called after the base\='s search file loads, and again after changing any of
       ;; `ignore' rather than nil: nil in a keymap is `undefined' and Emacs
       ;; would then look the gesture up in the parent map, which is
       ;; `text-mode-map' and has its own idea about a double click.
-      (unless classicist-search-double-click
-        (keymap-set map "<double-mouse-1>" #'ignore)))))
+      (unless (and classicist-search-double-click
+                   (not classicist-search-word-lookup))
+        (keymap-set map "<double-mouse-1>" #'ignore))))
+  ;; THE HEADERS AS LINKS, in every results buffer from now on.
+  (add-hook 'diogenes-search-mode-hook #'classicist-search--setup-links))
 
 (defun classicist-perseus-action (char)
   "Callback for the links in Diogenes Lookup and Analysis Mode."

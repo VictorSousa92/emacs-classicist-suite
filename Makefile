@@ -17,7 +17,7 @@ EMACSL    = -L . -L $(DIOGENES)
 ELS = $(wildcard *.el)
 BASELINE = per-file-baseline.txt
 
-.PHONY: all check compile declare baseline balance duplicates builder sql pairing fixture forms apparatus oseo clean help
+.PHONY: all check compile declare baseline balance duplicates builder sql pairing fixture forms apparatus oseo ert perl clean help
 
 all: check
 
@@ -25,6 +25,8 @@ help:
 	@echo "make check      compile, declare, duplicates, builder"
 	@echo "make duplicates anything defined in more than one file"
 	@echo "make builder    the names the preset builder emits"
+	@echo "make ert        the query and the search tab, without Diogenes"
+	@echo "make perl       the query's Perl, read out of classicist-query.el"
 	@echo "make apparatus  the apparatus's grammars and matching, under ERT"
 	@echo "make oseo       the saved-page converter, on a page written for it"
 	@echo "make compile    per-file warnings, against $(BASELINE)"
@@ -88,12 +90,27 @@ apparatus:
 oseo:
 	@$(PYTHON) tools/test-oseo-apparatus.py
 
+## THE QUERY AND THE SEARCH TAB, WITHOUT DIOGENES.  What they decide on
+## their own: how a word is folded and matched, which words of a passage are
+## marked, how a result's header is read, how authors become a corpus, what a
+## word's settings send.  The passages are Plato's, as Diogenes printed them.
+ert:
+	@$(EMACS) -Q --batch $(EMACSL) -L test -l ert \
+	   -l test/classicist-search-test.el -f ert-run-tests-batch-and-exit
+
+## THE QUERY'S PERL, READ OUT OF THE ELISP.  classicist-query.el carries the
+## Perl that builds a query's patterns as a string, which no compiler sees;
+## this decodes it and runs it through an imitation of Diogenes' search loop
+## on raw text written as the TLG writes it, by both of its routes.
+perl:
+	@$(PYTHON) tools/check-query-perl.py
+
 ## The fixture on its own, to point diorisis-database at while working on the
 ## display.
 fixture:
 	@$(PYTHON) tools/make-diorisis-fixture.py /tmp/diorisis-fixture.db
 
-check: autoloads compile declare duplicates builder sql pairing apparatus oseo
+check: autoloads compile declare duplicates builder sql pairing apparatus oseo ert perl
 
 ## THE RATCHET, AND NOT A ZERO.  tei-browser fails on a single warning
 ## because that file is at zero and can stay there.  This package is at 59

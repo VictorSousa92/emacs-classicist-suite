@@ -234,6 +234,46 @@ sentences. The stand-in cannot spell a form divided at the end of a line,
 which in the search itself is spelt by Diogenes. This version has not yet
 been run on the TLG.
 
+## The index route
+
+`Diogenes::Indexed` accepts several word sets, one for each element, together
+with `min_matches`. `parse_wcnts` reads from the TLG's word index which works
+contain which words, with their counts, and `do_word_search` then skips every
+work in which the sets cannot all occur. In a work that remains it reads only
+that work's blocks and scans only for the set with the fewest occurrences
+there; each hit goes to the same `extract_hits` as in the pattern search, so
+the passage is cut out and every pattern of the list must match inside it.
+The pattern search, by comparison, reads the whole of the chosen corpus with
+the first pattern, which for a lemma is an alternation of several hundred
+non-literal patterns that Perl cannot optimise.
+
+The builder therefore searches the TLG by the index when at least two
+elements must appear and each of them is a lemma or a whole word, the index
+containing words and not the fragments a typed pattern may match. Each
+element's word set is the list of word-list entries for its forms, found as
+the base's own index search finds them. `Diogenes::Indexed` builds one
+pattern for each set in `make_big_regexp`; the program wraps that method and
+replaces the pattern of each placed element by its pair with the first
+element, and the rejection pattern by the builder's own. There is still one
+pattern for each set, so `min_matches`, which also decides which works are
+skipped, stays correct. A lemma alone keeps the base's index search, and
+every other query, including all queries on the other corpora, keeps the
+pattern search.
+
+The patterns of the elements and pairs are spelt with a copy of the search
+object blessed as `Diogenes::Search`. For an object of `Diogenes::Indexed`,
+`unicode_pattern` returns the key under which a word is looked up in the word
+list (its letters in capitals) and not a pattern for the text, and the first
+version of the route, which spelt the patterns with the index object, would
+have matched almost nothing. A word typed without diacritics is given, as its
+word set, every entry of the word list with the same letters.
+
+The route was tested with a substitute for `Diogenes::Indexed` that fills the
+word list, builds one pattern per set and spells as the module does for each
+kind of object. On the passages of the earlier tests it returned the same
+passages as the pattern search for every query, and the first version
+returned none. It has not yet been run on the TLG.
+
 ## Size of the alternation
 
 Not yet measured. εἰμί has 413 forms in the word list, and a frequent verb may
@@ -254,9 +294,20 @@ Diorisis, a grammatical category without a lemma (`G`), and every row after
 the first is joined by *and* or *not*. For each such row the form gives its
 position relative to the first element (either side of it, after it or before
 it) and the maximum distance in words; an empty distance means anywhere in the
-passage. A word can be required to be a whole word. The forms of a lemma are
+passage. A typed word has two separate settings. The first says where in a
+word it may be found: as a whole word (the default), at the start of a
+word, at the end of a word, or anywhere in a word. These are Diogenes' own
+four cases, which its search box expresses by a space before or after the
+word. The second says how its diacritics count: as typed, ignoring accents
+while breathings still count, or ignoring all diacritics. Diogenes compares
+a word strictly when it has an accent, an iota subscript or a capital,
+loosely but with its breathings when it has breathings and nothing else, and
+in any accentuation when it has none, so the last two settings send the word
+without the marks concerned. The forms of a lemma are
 all of its forms, those that match a morphological analysis, or forms chosen
-by hand in the base's form-selection buffer.
+by hand in the base's form-selection buffer. The lemma field completes on the
+word list as it is typed, in Greek or beta code and with or without
+diacritics, through the candidates of `diogenes-complete.el`.
 
 A row of buttons at the top selects the corpus, one of the TLG, the PHI, the
 documentary papyri, the classical and Christian inscriptions, the Coptic
@@ -278,12 +329,117 @@ the two are the same, and "before" is expressed by exchanging them. *Not* has
 Diorisis' meaning there (a word that is something other than the given one),
 and the form does not offer it for Diorisis.
 
-The results of a search are shown in the tab's results window, through an
-entry in `display-buffer-alist` that applies only to Diogenes' and Diorisis'
-results buffers. When the search ends, the forms panel counts the marked words
-of each element. Clearing a form's tick and pressing *Search again* repeats
-the search without that form, so the condition is part of the search. Several
-searches can be open in separate tabs, each named after its query.
+The results of a search are shown in the tab's results window. The tab saves
+its window layout when a search starts, and when a results buffer it has not
+seen before is displayed, it restores the layout and puts the results in that
+window, whichever window the search itself chose. An entry in
+`display-buffer-alist` was tried first and was overridden by other rules for
+the same buffers. The forms panel counts the marked words of each element
+while the passages arrive, at most once a second and only from the point the
+previous count reached, so that a search returning tens of thousands of
+passages does not recount them; it counts the remainder when the search
+ends. Each form is shown with its count and a bar scaled to the most frequent
+form of its element. The search always includes every form of a lemma.
+Clearing a form's tick hides, at once and without a new search, each passage
+in which every marked word of some element is an unticked form; ticking it
+again shows those passages. The panel and the header line of the results give
+the number of passages found and the number shown.
+
+While a search runs, the header line of the results gives the time since
+it started and the author and work of the latest passage received. Diogenes
+does not report which author it is reading, but its results arrive in its
+own order, by date or by author number, so the latest passage shows how far
+through the corpus the search has got. The line is refreshed once a second,
+including the intervals in which Diogenes reads without finding anything.
+
+A new search in a tab stops the previous one: its process is ended, its
+results buffer is removed, and the counting that belonged to it no longer
+updates the panel. *Search in new tab* runs the same query in a new tab and
+leaves the current one as it is. Several searches can be open in separate
+tabs, each named after its query.
 
 Searches saved from the tab are kept with the other saved searches, with the
 form's rows, and open in a tab from either opener.
+
+The settings line of the form also gives the order of the results in the TLG,
+by the TLG's chronology (Diogenes' default) or by author number, through the
+option `tlg_use_chronology`.
+
+The authors searched are shown in the form, each with its own control for
+removal, and are chosen in a pane on the right of the tab. Its first view
+lists the authors of the corpus, narrowed by a part of the name or number
+and, in the TLG, by the TLG's categories of date, genre, place and epithet,
+which the base's `diogenes--define-user-corpus` passes to Diogenes'
+`select_authors`. Each author can be opened to show its works, and authors
+and works are ticked separately. A tick changes the authors of the search
+at once, and the form shows the new choice. After a search, the form notes
+when the choice differs from the one the results on screen were searched
+with, so that it is clear that a new search applies it. A choice can be saved with, or loaded from,
+the base's saved corpora. The second view lists the authors and works found
+in the results, read from the headers of the passages, with their counts.
+Clearing the tick of an author or a work hides its passages without a new
+search, and adding authors returns to the first view and searches again with
+the enlarged choice.
+
+### The tab as a unit
+
+The windows of a search tab hold only the tab's own buffers, which are the
+form, the results, the forms panel and the authors pane. A buffer opened from the tab,
+such as a passage opened from a result, a dictionary entry or a search started
+from the menu, is shown elsewhere, and there the suite's window layer arranges
+it according to `classicist-window-behaviour` and the reader's own actions,
+as it arranges any buffer. Three mechanisms keep the tab intact.
+
+* The tab's windows are softly dedicated to their buffers, so that
+  `display-buffer` passes over them. The dedication is soft so that new
+  results can still be placed in the results window.
+* The window layer consults `classicist-display-redirect-functions` before
+  any other rule. While a search tab is on screen, the tab answers for every
+  buffer that is not its own, and the answer takes precedence over the
+  reader's actions, which describe layout and not a prohibition.
+* A buffer that is displayed by code that consults neither, and lands in one
+  of the tab's windows, is moved out again after the next redisplay, and the
+  window receives its buffer back. A window is recognised as the tab's by the
+  buffer it showed before, which needs no marking that a change of tab or
+  workspace could lose. Help, completions and similar short-lived buffers are
+  exempt.
+
+Where a buffer goes is set by `classicist-search-tab-elsewhere`. By default
+it is a frame of its own where new buffers are given frames (`pop-up-frames`,
+or `classicist-window-behaviour` set to `frames`), a workspace named
+"Reading" where the search itself is in a workspace, and a tab named
+"Reading" otherwise. The search itself lives in a tab-bar tab in plain Emacs
+and in a workspace where persp-mode or perspective.el is running, as under
+Doom and Spacemacs, because a tab-bar tab beside workspaces would cross their
+window configurations (`classicist-search-tab-container`). A buffer sent from
+the tab records the search it came from; `C-c C-b`, or the link at the start
+of its header line, returns to the search at that result.
+
+The transient menu, opened from any of the tab's buffers, is shown along the
+bottom of the frame at its full width, through a buffer-local
+`transient-display-buffer-action`, so that it covers none of the tab's
+windows. Diogenes' warnings, which Perl writes to a buffer that is not
+displayed, are counted for each search, and the header line of the results
+gives their number with a link to them.
+
+In the results of any search, a click on a header opens the passage and a
+click on a word of the text looks the word up, in the language of the corpus
+searched (`classicist-search-word-lookup`). Headers are highlighted under the
+pointer for this reason.
+
+The tab is reached from the `diogenes` menu as `st`, at the head of its search
+group, or with `M-x classicist-search-tab`.
+
+## Tests
+
+`make ert` runs tests of what the query and the search tab decide without
+Diogenes: the folding and matching of words, the words of a passage that the
+marking selects, the reading of a result's header, the conversion between a
+choice of authors and a corpus, and what a word's settings send to Diogenes.
+The passages used are Plato's, as Diogenes printed them in a search for a
+form of εἰμί directly before τούτων. `make perl` reads the Perl of
+`classicist-query--perl-helpers` out of `classicist-query.el`, decodes it as
+the Lisp reader does, and runs it through `test/test.pl` and
+`test/test-index.pl`, which imitate Diogenes' search loop on raw text written
+in the TLG's encoding, by the pattern route and the index route. Both are part
+of `make check`.
