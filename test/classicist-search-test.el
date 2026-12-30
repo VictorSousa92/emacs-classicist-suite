@@ -493,6 +493,21 @@ SKIPPED WHERE THE COMPLETION CANNOT LOAD in batch."
                              (classicist-search-tab--groups forms map '(tense)))
                      '(("pres" 5) ("aor" 3)))))))
 
+(ert-deftest classicist-search-test-panel-forms ()
+  "Every form searched, the counted first and the most frequent first, the
+rest at 0 by their Greek; a counted form not listed twice."
+  (let ((forms (classicist-search-tab--panel-forms
+                '(("λεγει" "λέγει" 3) ("λεγω" "λέγω" 12))
+                '(("λεγω" . "λέγω") ("ελεξε" . "ἔλεξε") ("λεγει" . "λέγει")
+                  ("αλεγω" . "ἀλέγω")))))
+    (should (equal (mapcar (lambda (f) (list (nth 1 f) (nth 2 f))) forms)
+                   '(("λέγω" 12) ("λέγει" 3) ("ἀλέγω" 0) ("ἔλεξε" 0)))))
+  ;; NOTHING COUNTED YET: every form, at 0.
+  (should (equal (mapcar (lambda (f) (nth 2 f))
+                         (classicist-search-tab--panel-forms
+                          nil '(("λεγω" . "λέγω") ("λεγει" . "λέγει"))))
+                 '(0 0))))
+
 (ert-deftest classicist-search-test-letters ()
   "A form's letters as the analyses file's index is keyed: no diacritics, lower case."
   (should (equal (classicist-search-tab--letters "le/gw") "legw"))

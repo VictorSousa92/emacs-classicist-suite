@@ -339,7 +339,13 @@ while the passages arrive, at most once a second and only from the point the
 previous count reached, so that a search returning tens of thousands of
 passages does not recount them; it counts the remainder when the search
 ends. Each form is shown with its count and a bar scaled to the most frequent
-form of its element. The search always includes every form of a lemma.
+form of its element. The search always includes every form of a lemma. For a
+lemma the panel lists, from the start of the search, every form the search
+looks for, that is all the lemma's forms or those that its morphology or a
+choice by hand leaves, each at 0; the forms that occur rise to the top as
+they are counted, the most frequent first, and the others remain below in the
+order of their Greek, without a bar. When the search ends, the forms still at
+0 are those that the corpus searched does not contain.
 Clearing a form's tick hides, at once and without a new search, each passage
 in which every marked word of some element is an unticked form; ticking it
 again shows those passages. The panel and the header line of the results give

@@ -2230,6 +2230,27 @@ and a count belonging to an earlier number does nothing."
          (context (or (classicist-search-tab--get :context) "sentence"))
          (query (classicist-search-tab--query-buffer)))
     (classicist-search-tab--put :positive positive)
+    ;; EVERY FORM SEARCHED, for the panel to show from the start at 0 and count
+    ;; up as the passages arrive: each lemma row's forms as its element has
+    ;; them -- picked, or narrowed by morphology -- with their Greek and their
+    ;; key, worked out once here and not at every redraw.
+    (classicist-search-tab--put
+     :searched-forms
+     (cl-loop for row in rows
+              for element in elements
+              unless (plist-get row :negate)
+              collect (when (memq (plist-get element :kind)
+                                  '(lemma lemma-pick lemma-morph))
+                        (mapcar (lambda (form)
+                                  (let ((shown (classicist-query--as-typed form lang)))
+                                    (cons (classicist-query--fold shown lang) shown)))
+                                (plist-get element :forms)))))
+    ;; THE LAST SEARCH'S COUNTS OUT FIRST: the watch clears them only once the
+    ;; new results have appeared, after this first drawing.
+    (classicist-search-tab--put :counts nil)
+    (classicist-search-tab--put :passages 0)
+    (classicist-search-tab--put :hidden 0)
+    (classicist-search-tab--refresh-panel (current-buffer))
     (with-current-buffer query
       (setq classicist-query--elements elements
             classicist-query--corpus corpus)
@@ -3991,6 +4012,23 @@ No mode line, as in the form: its header line says what is counted."
               classicist-search-tab--transient-action)
   (classicist-search-tab-nav-mode 1))
 
+(defun classicist-search-tab--panel-forms (counted searched)
+  "COUNTED, the panel\\='s (KEY SHOWN COUNT) so far, with every form of SEARCHED,
+\(KEY . SHOWN) pairs, not yet among them at 0.  The counted first, the most
+frequent first; then the rest, by their Greek -- at the end of a search,
+the forms the corpus does not have."
+  (let ((seen (make-hash-table :test #'equal))
+        (counted (sort (copy-sequence counted)
+                       (lambda (a b) (> (nth 2 a) (nth 2 b))))))
+    (dolist (entry counted) (puthash (car entry) t seen))
+    (append counted
+            (sort (delq nil (mapcar (lambda (pair)
+                                      (unless (gethash (car pair) seen)
+                                        (puthash (car pair) t seen)
+                                        (list (car pair) (cdr pair) 0)))
+                                    searched))
+                  (lambda (a b) (string< (nth 1 a) (nth 1 b)))))))
+
 (defun classicist-search-tab--refresh-panel (form)
   "Draw FORM\\='s forms panel from the counts so far.
 
@@ -4024,7 +4062,8 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                                             "")
                                           (if searching " so far" ""))
                                   'face 'shadow))
-          (if (null counts)
+          (if (and (null counts)
+                   (not (seq-some #'identity (plist-get state :searched-forms))))
               (widget-insert
                (propertize (if searching
                                "\n Counted as the passages arrive.\n"
@@ -4036,8 +4075,9 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
              for index in positive
              for element from 0
              for row = (nth index rows)
-             for forms = (sort (copy-sequence (alist-get element counts))
-                               (lambda (a b) (> (nth 2 a) (nth 2 b))))
+             for forms = (classicist-search-tab--panel-forms
+                          (alist-get element counts)
+                          (nth element (plist-get state :searched-forms)))
              for top = (if forms (max 1 (nth 2 (car forms))) 1)
              do
              (widget-insert (propertize (format " %s\n" (plist-get row :value))
@@ -4065,12 +4105,17 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                                                      row key lang)
                                                     "‡" ""))
                                         10 nil ?\s)))
-                            (if (member key (plist-get row :exclude))
+                            ;; GREY WHERE UNTICKED, OR NOT FOUND YET.
+                            (if (or (member key (plist-get row :exclude))
+                                    (= count 0))
                                 (propertize shown 'face 'shadow)
                               shown))
                           count
-                          (propertize (make-string (max 1 (round (* 6.0 count)
-                                                                 top))
+                          ;; NO BAR FOR A FORM NOT FOUND.
+                          (propertize (make-string (if (> count 0)
+                                                       (max 1 (round (* 6.0 count)
+                                                                     top))
+                                                     0)
                                                    ?▇)
                                       'face 'classicist-search-tab-bar)))
                  ;; ‡ AND WHOSE ELSE IT IS, on the line below.
@@ -4388,7 +4433,10 @@ filtering once."
                          (not (seq-every-p (lambda (k) (member k exclude)) keys)))
           (widget-insert
            (format " %s%5d %s\n" (truncate-string-to-width label 10 nil ?\s) count
-                   (propertize (make-string (max 1 (round (* 6.0 count) top)) ?▇)
+                   (propertize (make-string (if (> count 0)
+                                                (max 1 (round (* 6.0 count) top))
+                                              0)
+                                            ?▇)
                                'face 'classicist-search-tab-bar)))
           (dolist (member (seq-take (sort (copy-sequence members)
                                           (lambda (a b) (> (nth 2 a) (nth 2 b))))
