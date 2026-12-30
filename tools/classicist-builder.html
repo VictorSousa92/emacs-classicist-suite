@@ -922,12 +922,13 @@
     </select>
   </div>
 
-  <h2 data-feature="texts">The search tab</h2>
-  <p class="note" data-feature="texts">What a new search starts with. Each
+  <h2 data-feature="texts diorisis">The search tab</h2>
+  <p class="note" data-feature="texts diorisis">What a new search starts with, in
+     the corpora or in Diorisis. Each
      of these can be changed in the tab itself; where the tab lives and where
      what it opens goes are window settings, on the <b>Presets</b> tab under
-     <b>Where things go</b>.</p>
-  <div class="field" data-feature="texts">
+     <b>The search tab</b>.</p>
+  <div class="field" data-feature="texts diorisis">
     <span>The corpus a new search starts with
       <em><code>classicist-search-tab-default-corpus</code></em></span>
     <select id="c-tabcorpus">
@@ -941,7 +942,7 @@
       <option value="diorisis">Diorisis</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>What a query falls within
       <em><code>classicist-search-tab-default-context</code></em></span>
     <select id="c-tabcontext">
@@ -951,7 +952,7 @@
       <option value="paragraph">one paragraph</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>The order of results in the TLG
       <em><code>classicist-search-tab-default-order</code> &mdash; the TLG's
       chronology is Diogenes' own default</em></span>
@@ -960,7 +961,7 @@
       <option value="number">by author number</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>Where in a word a typed word is found
       <em><code>classicist-search-tab-default-match</code> &mdash; a whole word
       lets a query of several elements go by the TLG's index, which is much
@@ -972,7 +973,7 @@
       <option value="anywhere">anywhere in a word</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>How a typed word's diacritics count
       <em><code>classicist-search-tab-default-diacritics</code></em></span>
     <select id="c-tabdiacritics">
@@ -981,14 +982,14 @@
       <option value="all">ignoring all diacritics</option>
     </select>
   </div>
-  <div class="row" data-feature="texts">
+  <div class="row" data-feature="texts diorisis">
     <input type="checkbox" id="c-tabauto" checked>
     <label for="c-tabauto">A lemma's field offers its completions as you type
       <em><code>classicist-search-tab-auto-complete</code> &mdash; shown as
       the next setting says. Untick to open them only with the
       <code>&hellip;</code> button.</em></label>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>How a lemma's completions are shown
       <em><code>classicist-search-tab-completion-ui</code> &mdash; the form's
       own chooser puts the Greek under what you type and the beta code after
@@ -1000,7 +1001,7 @@
       <option value="list">Emacs's own list, in a window</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>The search tabs open, kept for the next session
       <em><code>classicist-search-tab-keep</code> and
       <code>classicist-search-tab-restore</code> &mdash; each with its query,
@@ -1014,7 +1015,7 @@
       <option value="off">not kept</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>How the forms panel groups a lemma's forms at first
       <em><code>classicist-search-tab-panel-group</code> &mdash; by form, or
       by their analyses, with each group's count; <code>g</code> in the panel
@@ -1032,14 +1033,14 @@
       <option value="gender">by gender</option>
     </select>
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>How many searches each tab remembers
       <em><code>classicist-search-tab-history-length</code> &mdash;
       <code>C-c C-h</code> in the form lists them; <code>M-p</code> and
       <code>M-n</code> step through them</em></span>
     <input id="c-tabhistory" placeholder="50">
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>Exporting to LaTeX: how the matched words and each passage are written
       <em><code>classicist-search-export-latex-hit</code> and
       <code>classicist-search-export-latex-entry</code>, as <code>format</code>
@@ -1049,7 +1050,7 @@
     <input id="c-exphit" placeholder="\emph{%s}">
     <input id="c-expentry" placeholder="\item[%s] %s">
   </div>
-  <div class="field" data-feature="texts">
+  <div class="field" data-feature="texts diorisis">
     <span>The concordance: characters of context on each side, and the width
       of its citations
       <em><code>classicist-search-concordance-context</code> and
@@ -2040,15 +2041,18 @@
   <div class="kinds" id="kinds"></div>
   <p class="note" id="mixednote"></p>
 
-  <h3>From a search tab</h3>
-  <p class="note">The search tab keeps its windows to itself: the form, the
-     results and the two panes stay as they are, and what is opened from it
-     &mdash; a passage from a result, a dictionary entry, a search from the
-     menu &mdash; goes elsewhere, where the settings above arrange it as they
-     arrange anything. Under Doom and Spacemacs, which organise work by
-     workspaces, the search and what it opens are workspaces too; in plain
-     Emacs, tabs. The defaults follow what is set above and what is
-     loaded.</p>
+  <h2>The search tab</h2>
+  <p class="note">A search of its own, with its form, its results, its forms
+     panel and its authors pane, opened with <code>st</code> in the menu. Its
+     windows stay as they are, and what is opened from it goes elsewhere,
+     where the settings above arrange it as they arrange anything. Change a
+     setting below and the search tab opens under <b>What that does</b>, laid
+     out as it says.</p>
+
+  <h3>Where it lives, and where what it opens goes</h3>
+  <p class="note">Under Doom and Spacemacs, which organise work by
+     workspaces, the search and what it opens are workspaces; in plain Emacs,
+     tabs. The defaults follow what is set above and what is loaded.</p>
   <div class="field">
     <span>Where a search lives
       <em><code>classicist-search-tab-container</code></em></span>
@@ -2078,11 +2082,8 @@
       <em><code>classicist-search-tab-reading-name</code></em></span>
     <input id="p-tabreading" placeholder="Reading">
   </div>
-  <div class="field">
-    <span>How wide the authors pane is, in columns
-      <em><code>classicist-search-tab-authors-width</code></em></span>
-    <input id="p-tabwidth" placeholder="44">
-  </div>
+
+  <h3>Its layout</h3>
   <div class="field">
     <span>Where the forms panel stands, and how wide it is
       <em><code>classicist-search-tab-panel-side</code> and
@@ -2103,6 +2104,11 @@
       <option value="left">on the left</option>
       <option value="nil">not shown until called for</option>
     </select>
+  </div>
+  <div class="field">
+    <span>How wide the authors pane is, in columns
+      <em><code>classicist-search-tab-authors-width</code></em></span>
+    <input id="p-tabwidth" placeholder="44">
   </div>
   <div class="field">
     <span>Where the results stand, and their share of the middle
@@ -3044,8 +3050,8 @@ const STEPS = {
     switchTab(f, t);
     fresh = null;
     readingNow = false;
-    return say(`A search ${containerWord()} of its own, laid out as <b>From a search ` +
-      `tab</b> says. Its windows hold only its own buffers; <code>C-c TAB</code> goes ` +
+    return say(`A search ${containerWord()} of its own, laid out as <b>The search ` +
+      `tab</b> on this page says. Its windows hold only its own buffers; <code>C-c TAB</code> goes ` +
       `round them, and what is opened from it goes elsewhere. While it is shown, the ` +
       `other steps wait: from here a text is opened from a result.`);
   },
@@ -3154,6 +3160,18 @@ document.querySelectorAll('.steps button').forEach(b =>
     else taken.push(b.dataset.step);
     render();
   }));
+
+// A LAYOUT CHANGE SHOWS ITSELF: where the search tab is not open in the
+// simulation, a change to one of its settings opens it, so that the change is
+// seen beside the setting and not only in the preset's text.
+document.addEventListener('input', e => {
+  if (!/^p-tab(panel|panelw|authors|width|results|share|container)$/.test(e.target.id)) return;
+  if (!searchFrame()) {
+    STEPS.stab();
+    taken.push('stab');
+  }
+  render();
+});
 
 // A step that cannot happen yet is dimmed rather than left to do nothing:
 // there is no word to look up before a text is open, and nothing to close
@@ -4717,6 +4735,10 @@ function configText() {
       block.push('  ;; The search results.');
       srch.forEach(line => block.push('  ' + line));
     }
+  }
+  // THE SEARCH TAB, which searches the corpora and Diorisis alike: its lines
+  // are written where either is awake, and not with the corpora's alone.
+  if (featureOn('texts') || featureOn('diorisis')) {
     // THE SEARCH TAB'S DEFAULTS, each only where it differs from the tab's own.
     const tab = [];
     const tdef = [['c-tabcorpus', 'classicist-search-tab-default-corpus', 'tlg', 'string'],
@@ -5867,8 +5889,12 @@ const FEATURE_LABEL = {
 const ALL_FEATURES = Object.keys(FEATURE_LABEL);
 
 function featureOn(f) {
-  const box = document.getElementById('f-' + f);
-  return !!(box && box.checked);
+  // A LIST OF FEATURES, any of them ticked: the search tab belongs to the
+  // corpora and to Diorisis alike, and says so as `texts diorisis'.
+  return String(f).split(/\s+/).some(one => {
+    const box = document.getElementById('f-' + one);
+    return !!(box && box.checked);
+  });
 }
 // A LAYER IS THE SAME ANSWER DIFFERENTLY DRESSED.  The block is assembled as
 // it is for any distro and re-wrapped here: the recipes become
