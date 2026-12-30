@@ -1901,6 +1901,46 @@ how fast you click."
   :type 'boolean
   :group 'classicist-lookup)
 
+(defvar diogenes--search-corpus)
+(declare-function diogenes--search-get-citation "diogenes-search" (pos))
+(declare-function classicist--browse-work "classicist-browser" (options passage))
+
+(defun classicist-search-browse-passage (pos)
+  "Open the passage of the result at POS in the suite\='s browser.
+
+THE BASE\='S COMMAND OPENED THE BASE\='S BROWSER.
+`diogenes-search-browse-passage\=' hands the corpus and the citation to
+`diogenes--browse-work\=', which shows the
+passage in a buffer that knows nothing of the suite: no dictionaries, and the
+suite\='s lookup keys, still bound there, asking it for a language it was never
+given -- `No lookup for language unknown\='.  This does what that command does,
+with the same two pieces, and opens the passage in `classicist--browse-work\='
+instead, which sets the language from the corpus and places the window as the
+suite places a passage.  Every way of opening a result comes here: RET, the
+double click and `C-c C-c\=' by a remap in `classicist-search-install-keys\=',
+a click on a header by `classicist-search-click\='."
+  (interactive "d")
+  (require 'classicist-browser nil t)
+  (if (and (fboundp 'classicist--browse-work)
+           (fboundp 'diogenes--search-get-citation))
+      (classicist--browse-work (list :type diogenes--search-corpus)
+                               (diogenes--search-get-citation pos))
+    (diogenes-search-browse-passage pos)))
+
+(defcustom classicist-search-word-lookup t
+  "Whether a click on a word in a search\\='s results looks it up.
+
+A RESULT HAS TWO KINDS OF LINE, and a click means what the line is: on the
+header -- the author, the work, the citation, which name a place -- it opens
+the passage; on the text, it looks the word up, Greek or Latin, in the
+language of the corpus searched.  A double click then does nothing, so that a
+quick click on a word does not also open its passage.
+
+Nil gives the older behaviour back: a click in the text only moves point, and
+the double click opens the passage, as the base binds it."
+  :type 'boolean
+  :group 'classicist-lookup)
+
 (defun classicist-search-click ()
   "Open the passage if the click was on a header; otherwise do nothing.
 
@@ -1912,10 +1952,153 @@ Does nothing rather than guessing when the click is in the body: the body is
 text to read, and a reader who wants the word looked up has
 `C-mouse-1\='."
   (interactive)
-  (when (and classicist-search-header-links
-             (get-text-property (point) 'header)
-             (fboundp 'diogenes-search-browse-passage))
-    (call-interactively 'diogenes-search-browse-passage)))
+  (cond
+   ((and classicist-search-header-links
+         (get-text-property (point) 'header)
+         (fboundp 'diogenes-search-browse-passage))
+    (call-interactively #'classicist-search-browse-passage))
+   ;; A WORD IN THE TEXT, looked up as `C-c C-c' would: the language comes
+   ;; from the word's script and the corpus searched
+   ;; (`classicist--language-at-point').
+   ((and classicist-search-word-lookup
+         (not (get-text-property (point) 'header))
+         (thing-at-point 'word))
+    (classicist-lookup-at-point))))
+
+(defface classicist-search-header-hover
+  '((t :inherit link :underline t :extend nil))
+  "A result\\='s title under the pointer: underlined, in the colour of a link.
+NOT EXTENDED past the end of a line, which a theme\\='s `link\\=' face may be:
+the title\\='s lines are one link, newlines and all, so that they underline
+together, and an extended underline ran on to the window\\='s edge."
+  :group 'classicist-lookup)
+
+(defun classicist-search--header-links (start end)
+  "Make the titles between START and END links: each line's text, and on hover
+the whole title underlined in the colour of a link.
+
+THE TEXT OF EACH LINE, AND NOT A REGION.  A `mouse-face' joins a title's lines
+only by covering the newlines between them, and Emacs draws a hover over a
+newline to the window's edge and over the next line's number, whatever the
+face says.  So each line's text, from its first character to its end, is
+marked as part of its title (`classicist-search-title', the title's start),
+and the hover is drawn by `classicist-search--title-echo': overlays under the
+text of every line of the title, and nothing between them.
+
+For `jit-lock-register\\=', so that it is done when the text is shown and
+whatever order the base\\='s filter set the `header\\=' property in."
+  (when classicist-search-header-links
+    (with-silent-modifications
+      (let ((pos start))
+        (while (and (< pos end)
+                    (setq pos (text-property-any pos end 'header t)))
+          (let* ((stop (or (next-single-property-change pos 'header nil end)
+                           end))
+                 (first (save-excursion
+                          (goto-char pos)
+                          (skip-chars-forward " \t\n" stop)
+                          (point)))
+                 ;; BACK OVER THE INDENTATION OF THE PASSAGE'S FIRST LINE,
+                 ;; which the property reaches into, and the blank line
+                 ;; before it: to the end of the title's last line.
+                 (last (save-excursion
+                         (goto-char stop)
+                         (skip-chars-backward " \t\n" first)
+                         (point))))
+            (remove-list-of-text-properties
+             pos stop '(mouse-face help-echo pointer classicist-search-title))
+            (save-excursion
+              (goto-char first)
+              (while (< (point) last)
+                (let ((from (progn (skip-chars-forward " \t" last) (point)))
+                      (to (min last (line-end-position))))
+                  (when (< from to)
+                    (add-text-properties
+                     from to (list 'classicist-search-title first
+                                   'help-echo #'classicist-search--title-echo
+                                   'pointer 'hand)))
+                  (forward-line 1))))
+            (setq pos stop)))))))
+
+(defvar-local classicist-search--hover nil
+  "The title underlined under the pointer: (TITLE TIMER . OVERLAYS).")
+
+(defun classicist-search--title-segments (title)
+  "The stretches of text that make the title starting at TITLE, one a line."
+  (let ((pos title)
+        (limit (or (next-single-property-change title 'header) (point-max)))
+        (segments nil))
+    (while (and pos (< pos limit))
+      (let ((end (or (next-single-property-change pos 'classicist-search-title
+                                                  nil limit)
+                     limit)))
+        (push (cons pos end) segments)
+        (setq pos (text-property-any end limit 'classicist-search-title title))))
+    (nreverse segments)))
+
+(defun classicist-search--title-echo (window _object pos)
+  "Underline the title under the pointer at POS in WINDOW; say what a click does.
+For the `help-echo\\=' of a title, which Emacs calls as the pointer moves over
+it; a timer takes the underline away once the pointer has left."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (let ((title (get-text-property pos 'classicist-search-title)))
+        (when (and title (not (eq (car classicist-search--hover) title)))
+          (classicist-search--hover-off)
+          (let ((buffer (current-buffer))
+                (overlays (mapcar (lambda (segment)
+                                    (let ((o (make-overlay (car segment)
+                                                           (cdr segment))))
+                                      (overlay-put o 'face
+                                                   'classicist-search-header-hover)
+                                      o))
+                                  (classicist-search--title-segments title))))
+            (setq classicist-search--hover
+                  (cons title
+                        (cons (run-with-timer
+                               0.2 0.2 #'classicist-search--hover-check
+                               buffer window)
+                              overlays))))))))
+  "mouse-1: open this passage")
+
+(defun classicist-search--hover-check (buffer window)
+  "Take the underline off BUFFER\\='s title once the pointer is not over it."
+  (if (not (buffer-live-p buffer))
+      (cancel-function-timers #'classicist-search--hover-check)
+    (with-current-buffer buffer
+      (let* ((mouse (mouse-pixel-position))
+             (posn (and (frame-live-p (car mouse)) (cadr mouse) (cddr mouse)
+                        (posn-at-x-y (cadr mouse) (cddr mouse) (car mouse))))
+             (pos (and posn (eq (posn-window posn) window) (posn-point posn))))
+        (unless (and pos
+                     (eq (get-text-property pos 'classicist-search-title)
+                         (car classicist-search--hover)))
+          (classicist-search--hover-off))))))
+
+(defun classicist-search--hover-off ()
+  "Take the underline off the title in this buffer, and stop watching."
+  (when classicist-search--hover
+    (when (timerp (cadr classicist-search--hover))
+      (cancel-timer (cadr classicist-search--hover)))
+    (mapc #'delete-overlay (cddr classicist-search--hover))
+    (setq classicist-search--hover nil)))
+
+(defun classicist-search--setup-links ()
+  "Make a results buffer\\='s headers look like the links they are, and its
+clicks do what they say.
+
+THE KEYS AGAIN, IN EVERY RESULTS BUFFER as it opens.  They were installed
+once, when the base\\='s search file loaded; whatever bound the map before or
+after that -- an older version of this file still loaded in a long session,
+or another package -- stood until the next restart.  Installing them here
+makes the version loaded the one that binds them."
+  (classicist-search-install-keys)
+  (jit-lock-register #'classicist-search--header-links))
+
+;; THE HOOK FROM HERE, when this file loads, and not only from the
+;; installation: so that a results buffer opened in a session where the keys
+;; were installed by an older version still gets this one's.
+(add-hook 'diogenes-search-mode-hook #'classicist-search--setup-links)
 
 ;;;###autoload
 (defun classicist-search-install-keys ()
@@ -1927,6 +2110,10 @@ Called after the base\='s search file loads, and again after changing any of
   (when (and (boundp 'diogenes-search-mode-map)
              (keymapp (symbol-value 'diogenes-search-mode-map)))
     (let ((map (symbol-value 'diogenes-search-mode-map)))
+      ;; THE SUITE'S BROWSER, for every key and gesture the base binds to its
+      ;; own: see `classicist-search-browse-passage'.
+      (keymap-set map "<remap> <diogenes-search-browse-passage>"
+                  #'classicist-search-browse-passage)
       (dolist (cell classicist-search-keys)
         (when (and (car cell) (cdr cell))
           (keymap-set map (car cell) (cdr cell))))
@@ -1939,8 +2126,19 @@ Called after the base\='s search file loads, and again after changing any of
       ;; `ignore' rather than nil: nil in a keymap is `undefined' and Emacs
       ;; would then look the gesture up in the parent map, which is
       ;; `text-mode-map' and has its own idea about a double click.
-      (unless classicist-search-double-click
-        (keymap-set map "<double-mouse-1>" #'ignore)))))
+      (unless (and classicist-search-double-click
+                   (not classicist-search-word-lookup))
+        (keymap-set map "<double-mouse-1>" #'ignore))
+      ;; THE CONCORDANCE OF ANY SEARCH, and back from it with the same key.
+      (when (fboundp 'classicist-search-concordance)
+        (keymap-set map "C-c C-v" #'classicist-search-concordance))
+      ;; A RESULT'S CITATION, AND THE RESULTS TO A FILE.
+      (when (fboundp 'classicist-search-copy-citation)
+        (keymap-set map "C-c C-w" #'classicist-search-copy-citation))
+      (when (fboundp 'classicist-search-export)
+        (keymap-set map "C-c C-x" #'classicist-search-export))))
+  ;; THE HEADERS AS LINKS, in every results buffer from now on.
+  (add-hook 'diogenes-search-mode-hook #'classicist-search--setup-links))
 
 (defun classicist-perseus-action (char)
   "Callback for the links in Diogenes Lookup and Analysis Mode."

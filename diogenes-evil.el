@@ -57,6 +57,12 @@
     diogenes-search-mode
     diogenes-select-forms-mode
     diogenes-corpus-mode
+    ;; AND THE CORPUS BEING EDITED BEFORE A SEARCH.  It looks like a text to
+    ;; type in and is not: the base makes it read-only, and its keys are
+    ;; single letters -- `a' authors, `w' works, `d' remove, `x' search, `q'
+    ;; quit -- every one of which normal state takes, so that works could not
+    ;; be added at all.
+    diogenes-corpus-edit-mode
     ;; AND THE QUERY BUILDER, whose keys are single letters like the rest:
     ;; `a' adds an element, `d' deletes, `n' says how near, `S' saves, `q'
     ;; quits.  In normal state evil has every one of them -- `d' is the
@@ -69,17 +75,14 @@ analysis buffers carry the eleven dictionary keys, and the search, forms and
 corpus buffers a dozen more between them.  In normal state evil has all of
 those, and the buffer has nothing for evil to edit.
 
-Two modes are NOT here, on purpose, and either can be added:
+One mode is NOT here, on purpose, and can be added:
 
   `classicist-browser-mode' -- its only single-letter key is `q', so normal
   state costs almost nothing and buys evil's motions in a text one is
   reading.  Almost: the browser loads the next page when you move past the
   last line, which it does by remapping `next-line', and evil's `j' is
   `evil-next-line' rather than `next-line'.  So the arrow keys page and `j'
-  does not.  Add the mode here if you would rather have the paging.
-
-  `diogenes-corpus-edit-mode' -- the one Diogenes buffer meant to be typed
-  in, where normal state is the point of using evil at all."
+  does not.  Add the mode here if you would rather have the paging."
   :type '(repeat symbol)
   :group 'diogenes-evil)
 

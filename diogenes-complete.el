@@ -510,6 +510,124 @@ useful to do with forty Greek words beyond showing them."
 
 ;;;###autoload
 
+(defvar diogenes-complete--greek (make-hash-table :test #'equal)
+  "Every Greek lemma\\='s beta code and its Greek, as kept and as converted.")
+
+(defvar diogenes-complete--greek-read nil
+  "Whether the kept Greek has been read this session.")
+
+(defvar diogenes-complete--greek-new nil
+  "Whether Greek has been converted that the file does not hold yet.")
+
+(defvar diogenes-complete--building nil
+  "The language whose candidates are being built, for the Greek kept.")
+
+(defun diogenes-complete--greek-file ()
+  "Where the Greek of the lemmata is kept, beside the index."
+  (expand-file-name "greek-lemmata-unicode.txt" diogenes-complete-cache-directory))
+
+(defun diogenes-complete--greek-load ()
+  "Read the Greek kept in its file, once a session, when it is the word
+list\\='s: the file\\='s first line is the stamp of the list it was made from."
+  (unless diogenes-complete--greek-read
+    (setq diogenes-complete--greek-read t)
+    (let ((file (diogenes-complete--greek-file))
+          (stamp (ignore-errors
+                   (diogenes-complete--stamp
+                    (diogenes-complete--lemmata-file "greek")))))
+      (when (and stamp (file-readable-p file))
+        (with-temp-buffer
+          (let ((coding-system-for-read 'utf-8))
+            (insert-file-contents file))
+          (goto-char (point-min))
+          (when (equal (buffer-substring-no-properties (point) (line-end-position))
+                       stamp)
+            (forward-line 1)
+            (while (not (eobp))
+              (let* ((line (buffer-substring-no-properties
+                            (point) (line-end-position)))
+                     (tab (string-search "\t" line)))
+                (when tab
+                  (puthash (substring line 0 tab) (substring line (1+ tab))
+                           diogenes-complete--greek)))
+              (forward-line 1))))))))
+
+(defun diogenes-complete--greek-of (beta)
+  "BETA in Greek, from what is kept, or converted and kept from now on."
+  (diogenes-complete--greek-load)
+  (or (gethash beta diogenes-complete--greek)
+      (let ((greek (and (fboundp 'diogenes--beta-to-utf8)
+                        (ignore-errors (diogenes--beta-to-utf8 beta)))))
+        (when greek
+          (puthash beta greek diogenes-complete--greek)
+          (setq diogenes-complete--greek-new t))
+        greek)))
+
+(defun diogenes-complete--greek-save ()
+  "Write the Greek converted this session to its file, with the word list\\='s stamp.
+
+ONLY WHEN IT IS GREEK.  A cache written while the conversion is missing, or
+returns its input, would hold beta code and read back as an answer -- the
+reason the Greek was not kept at first.  So nothing is written unless the
+conversion is there and turns beta code into something else."
+  (when (and diogenes-complete--greek-new
+             (fboundp 'diogenes--beta-to-utf8)
+             (not (equal (ignore-errors (diogenes--beta-to-utf8 "lo/gos"))
+                         "lo/gos")))
+    (let ((stamp (ignore-errors
+                   (diogenes-complete--stamp
+                    (diogenes-complete--lemmata-file "greek")))))
+      (when stamp
+        (make-directory diogenes-complete-cache-directory t)
+        (let ((coding-system-for-write 'utf-8))
+          (with-temp-file (diogenes-complete--greek-file)
+            (insert stamp "\n")
+            (maphash (lambda (beta greek) (insert beta "\t" greek "\n"))
+                     diogenes-complete--greek)))
+        (setq diogenes-complete--greek-new nil)))))
+
+(defun diogenes-complete--built-file (lang)
+  "Where LANG\\='s candidates are kept, built, beside the index."
+  (expand-file-name (concat lang "-lemmata-candidates.eld")
+                    diogenes-complete-cache-directory))
+
+(defun diogenes-complete--built-read (lang)
+  "LANG\\='s candidates as kept, (CANDIDATE . BARE) each, when the file\\='s
+first line is the stamp of the word list they were built from; or nil."
+  (let ((file (diogenes-complete--built-file lang))
+        (stamp (ignore-errors
+                 (diogenes-complete--stamp (diogenes-complete--lemmata-file lang)))))
+    (when (and stamp (file-readable-p file))
+      (with-temp-buffer
+        (let ((coding-system-for-read 'utf-8))
+          (insert-file-contents file))
+        (goto-char (point-min))
+        (when (equal (buffer-substring-no-properties (point) (line-end-position))
+                     stamp)
+          (forward-line 1)
+          (ignore-errors (read (current-buffer))))))))
+
+(defun diogenes-complete--built-write (lang built)
+  "Keep BUILT, LANG\\='s candidates, with the word list\\='s stamp.
+FOR GREEK, ONLY WHEN THE CONVERSION IS THERE, the candidates then carrying
+their Greek: built without it they would be kept as though complete."
+  (let ((stamp (ignore-errors
+                 (diogenes-complete--stamp (diogenes-complete--lemmata-file lang)))))
+    (when (and stamp
+               (or (not (equal lang "greek"))
+                   (and (fboundp 'diogenes--beta-to-utf8)
+                        (not (equal (ignore-errors (diogenes--beta-to-utf8 "lo/gos"))
+                                    "lo/gos")))))
+      (make-directory diogenes-complete-cache-directory t)
+      (let ((coding-system-for-write 'utf-8)
+            (print-length nil)
+            (print-level nil)
+            (print-escape-multibyte nil))
+        (with-temp-file (diogenes-complete--built-file lang)
+          (insert stamp "\n")
+          (prin1 built (current-buffer))
+          (insert "\n"))))))
+
 (defun diogenes-complete--built (lang)
   "LANG\='s candidates, built once: (PAIRS . CANDIDATES), or nil.
 
@@ -518,7 +636,19 @@ cdr, which is what the completion style compares.  CANDIDATES are the cars
 sorted shorter-first -- see the comment in `diogenes-read-lemma\=' for why the
 order has to live in the list and not in the style."
   (or (gethash lang diogenes-complete--built)
-      (let ((pairs (ignore-errors (diogenes-complete--pairs lang))))
+      ;; READ, WHERE IT WAS BUILT BEFORE: a session reads the list it needs,
+      ;; and only a new word list, or the first session, builds it.
+      (let ((kept (diogenes-complete--built-read lang)))
+        (when kept
+          (puthash lang
+                   (cons kept (sort (mapcar #'car kept)
+                                    (lambda (a b) (< (length a) (length b)))))
+                   diogenes-complete--built)))
+      (let ((pairs (ignore-errors (diogenes-complete--pairs lang)))
+            ;; THE GREEK FROM ITS FILE, where it was kept from a session
+            ;; before: converting 63,718 lemmata is the second or two that
+            ;; the first prompt of a session used to wait.
+            (diogenes-complete--building lang))
         (when pairs
           (let* ((built (mapcar (lambda (pair)
                                   (cons (diogenes-complete--candidate
@@ -527,8 +657,40 @@ order has to live in the list and not in the style."
                                 pairs))
                  (sorted (sort (mapcar #'car built)
                                (lambda (a b) (< (length a) (length b))))))
+            (when (equal lang "greek") (diogenes-complete--greek-save))
+            (diogenes-complete--built-write lang built)
             (puthash lang (cons built sorted)
                      diogenes-complete--built))))))
+
+(defcustom diogenes-complete-prepare-at-startup t
+  "Whether the Greek lemmata are made ready for completion after Emacs starts.
+A few seconds after start-up, while Emacs is idle, the list is read from the
+file it is kept in -- or, the first time, built and written there -- so that
+the first lemma field or prompt of a session finds it ready.  Diogenes is
+loaded for it where it is not loaded yet."
+  :type 'boolean
+  :group 'diogenes-complete)
+
+;;;###autoload
+(defun diogenes-complete-prepare (&optional lang)
+  "Make LANG\\='s lemmata ready for completion; LANG is \"greek\" when not given."
+  (let ((lang (or lang "greek")))
+    (unless (fboundp 'diogenes--perseus-path)
+      (require 'diogenes nil t))
+    (ignore-errors (diogenes-complete--built lang))))
+
+;;;###autoload
+(defun diogenes-complete-prepare-later ()
+  "Make the Greek lemmata ready once Emacs, started, has been idle a while."
+  (when (bound-and-true-p diogenes-complete-prepare-at-startup)
+    (run-with-idle-timer 3 nil #'diogenes-complete-prepare "greek")))
+
+;; THE HOOK ITSELF, AUTOLOADED, so that it is there when Emacs starts and not
+;; only once this file loads.  `add-to-list' and not `add-hook': the form must
+;; ask nothing of this file, which has not loaded when it runs, and a hook is
+;; a list; the one name in it is autoloaded above.
+;;;###autoload
+(add-to-list 'emacs-startup-hook #'diogenes-complete-prepare-later)
 
 (defun diogenes-read-lemma (lang &optional prompt)
   "Read a lemma of LANG, completing on its word list, and return it as stored.
@@ -651,8 +813,10 @@ THE BETA STAYS FIRST, because the style orders prefixes before middles and a
 candidate beginning with Greek would have no beta prefix to find.  The rest is
 invisible: it has to be in the string to be matched and would undo the display
 otherwise."
-  (let* ((greek (and (fboundp 'diogenes--beta-to-utf8)
-                     (ignore-errors (diogenes--beta-to-utf8 beta))))
+  (let* ((greek (if (equal diogenes-complete--building "greek")
+                    (diogenes-complete--greek-of beta)
+                  (and (fboundp 'diogenes--beta-to-utf8)
+                       (ignore-errors (diogenes--beta-to-utf8 beta)))))
          (extra (string-join
                  (delq nil (list (and greek (not (string= greek beta)) greek)
                                  (and bare (not (string= bare beta)) bare)))
@@ -685,7 +849,7 @@ comes back unchanged."
             ;; them; and a text property of its own stopped the completion
             ;; matching altogether.  A second a prompt is the price of a
             ;; prompt that works, until somebody understands why.
-            (greek (diogenes--beta-to-utf8 beta))
+            (greek (or (diogenes-complete--greek-of beta) beta))
             (pad (max 1 (- diogenes-complete-greek-width
                            (string-width greek)))))
        (list candidate

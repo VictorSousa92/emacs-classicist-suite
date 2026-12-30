@@ -80,24 +80,20 @@ does.
 
 TEXTS AND LEXICA BY DEFAULT, because that is what Diogenes itself does: a
 reader who installs this and reads no further gets a browser and a dictionary,
-and nothing they did not ask for.  The four that are new to this suite are
-opted into.
+and nothing they did not ask for.  The other nine are opted into.
 
-AND THE CORPORA ARE NOT ALL DIOGENES\='.  `tei-corpora\=' reads editions from
-disk and wants nothing of the CD-ROMs; `diorisis\=' reads its own index, and
-will open a hit in its own reader where the browser cannot.  So
-`(diorisis tei-corpora)\=', with no Diogenes data at all, is a working
-answer.
-WHICH WANTS WHICH.  Five of the eleven are not free-standing:
+WHICH WANTS WHICH.  Six of the eleven are not free-standing, as
+`classicist-feature-wants\=' records:
 
-  `treebank\='      wants `diorisis\=': it annotates that corpus\='s sentences,
-                  requires its file, and puts its keys in its results buffer.
+  `treebank\='      wants `diorisis\=': it annotates that corpus\='s sentences.
   `dictionaries\='  wants `lexica\=': the printed ones are reached from the
                   banner at the head of an LSJ or Lewis & Short entry.
-  `notes\='         wants `texts\=' or `tei-corpora\=': a note is about a
-                  passage, and either browser will do.
+  `lemmata\='       wants `texts\=' or `lexica\=': it completes their prompts.
+  `books\='         wants `texts\=': the books are found in a corpus text.
+  `notes\=', `phi-notes\='  want `texts\=' or `tei-corpora\=': a note is about
+                  a passage, and either browser will do.
 
-The other six stand alone.  `diorisis\=' and `tei-corpora\=' in particular
+The other five stand alone.  `diorisis\=' and `tei-corpora\=' in particular
 want nothing of Diogenes\=' own data: both read their own, and a hit in the
 Diorisis corpus opens in its own reader where the browser cannot.  So
 `(diorisis tei-corpora)\=', with no `diogenes-path\=' at all, is a working
