@@ -989,9 +989,70 @@
   <div class="row" data-feature="texts">
     <input type="checkbox" id="c-tabauto" checked>
     <label for="c-tabauto">A lemma's field offers its completions as you type
-      <em><code>classicist-search-tab-auto-complete</code> &mdash; through
-      Corfu or Company where one is installed, Emacs's own list otherwise.
-      Untick to open them only with the <code>&hellip;</code> button.</em></label>
+      <em><code>classicist-search-tab-auto-complete</code> &mdash; shown as
+      the next setting says. Untick to open them only with the
+      <code>&hellip;</code> button.</em></label>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>How a lemma's completions are shown
+      <em><code>classicist-search-tab-completion-ui</code> &mdash; the form's
+      own chooser puts the Greek under what you type and the beta code after
+      it, and is chosen from by keys or a click, the same in every
+      Emacs</em></span>
+    <select id="c-tabui">
+      <option value="inline">the form's own chooser, under the field</option>
+      <option value="popup">a popup at the field (Corfu or Company)</option>
+      <option value="list">Emacs's own list, in a window</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>The search tabs open, kept for the next session
+      <em><code>classicist-search-tab-keep</code> and
+      <code>classicist-search-tab-restore</code> &mdash; each with its query,
+      its history and its name, written after every search and when Emacs
+      exits; the first search tab of a session reopens them. Their searches
+      are run again with Search.</em></span>
+    <select id="c-tabrestore">
+      <option value="ask">kept, and reopened when asked</option>
+      <option value="t">kept, and reopened without asking</option>
+      <option value="nil">kept, and not reopened</option>
+      <option value="off">not kept</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>How the forms panel groups a lemma's forms at first
+      <em><code>classicist-search-tab-panel-group</code> &mdash; by form, or
+      by their analyses, with each group's count; <code>g</code> in the panel
+      changes it, and <code>u</code> hides the forms also belonging to
+      another lemma, which the panel marks with &Dagger;</em></span>
+    <select id="c-tabgroup">
+      <option value="forms">by form</option>
+      <option value="tense">by tense</option>
+      <option value="mood">by mood</option>
+      <option value="voice">by voice</option>
+      <option value="tense and mood">by tense and mood</option>
+      <option value="case">by case</option>
+      <option value="case and number">by case and number</option>
+      <option value="person and number">by person and number</option>
+      <option value="gender">by gender</option>
+    </select>
+  </div>
+  <div class="field" data-feature="texts">
+    <span>How many searches each tab remembers
+      <em><code>classicist-search-tab-history-length</code> &mdash;
+      <code>C-c C-h</code> in the form lists them; <code>M-p</code> and
+      <code>M-n</code> step through them</em></span>
+    <input id="c-tabhistory" placeholder="50">
+  </div>
+  <div class="field" data-feature="texts">
+    <span>Exporting to LaTeX: how the matched words and each passage are written
+      <em><code>classicist-search-export-latex-hit</code> and
+      <code>classicist-search-export-latex-entry</code>, as <code>format</code>
+      strings: <code>%s</code> is the words, and the citation then the text.
+      <code>C-c C-x</code> in any search's results exports them; <code>C-c
+      C-w</code> copies a passage's citation.</em></span>
+    <input id="c-exphit" placeholder="\emph{%s}">
+    <input id="c-expentry" placeholder="\item[%s] %s">
   </div>
   <div class="field" data-feature="texts">
     <span>The concordance: characters of context on each side, and the width
@@ -1211,7 +1272,14 @@
   <div class="row" data-feature="lemmata">
     <input type="checkbox" id="c-completelemmata" checked>
     <label for="c-completelemmata">Complete lemmata at the search prompt
-      <em><code>diogenes-complete-lemmata</code> &mdash; on by default; the first use in a session takes a second or two.</em></label>
+      <em><code>diogenes-complete-lemmata</code> &mdash; on by default. The list is built once and kept in a file, which later sessions read.</em></label>
+  </div>
+  <div class="row" data-feature="lemmata">
+    <input type="checkbox" id="c-lemprep" checked>
+    <label for="c-lemprep">Have the Greek lemmata ready a few seconds after Emacs starts
+      <em><code>diogenes-complete-prepare-at-startup</code> &mdash; read from
+      their file while Emacs is idle, so that the first lemma of a session
+      does not wait. Diogenes is loaded for it where it is not yet.</em></label>
   </div>
   <div class="row">
     <input type="checkbox" id="c-claimbuffers" checked>
@@ -2530,7 +2598,9 @@ document.addEventListener('input', render);
 document.addEventListener('input', e => {
   if (['c-srchclick', 'c-tabcorpus', 'c-tabcontext', 'c-taborder',
        'c-tabmatch', 'c-tabdiacritics', 'c-conccontext',
-       'c-concmargin', 'c-tabauto'].includes(e.target.id)) renderConfig();
+       'c-concmargin', 'c-tabauto', 'c-tabui', 'c-exphit',
+       'c-expentry', 'c-tabrestore', 'c-tabhistory',
+       'c-tabgroup'].includes(e.target.id)) renderConfig();
 });
 
 // ---------- the rules, in the order the package applies them ----------
@@ -4428,6 +4498,8 @@ function configText() {
     behave.push('  (setq classicist-browser-join-broken-words nil)');
   if (!el('c-completelemmata').checked)
     behave.push('  (setq diogenes-complete-lemmata nil)');
+  if (el('c-lemprep') && !el('c-lemprep').checked)
+    behave.push('  (setq diogenes-complete-prepare-at-startup nil)');
   if (!el('c-claimbuffers').checked)
     behave.push('  (setq classicist-claim-buffers nil)');
   if (!el('c-gotobylevel').checked)
@@ -4720,6 +4792,23 @@ function configText() {
     });
     if (el('c-tabauto') && !el('c-tabauto').checked)
       tab.push('(setq classicist-search-tab-auto-complete nil)');
+    [['c-exphit', 'classicist-search-export-latex-hit', '\\emph{%s}'],
+     ['c-expentry', 'classicist-search-export-latex-entry', '\\item[%s] %s']].forEach(([id, name, dflt]) => {
+      const v = el(id) && el(id).value.trim();
+      if (v && v !== dflt) tab.push(`(setq ${name} ${JSON.stringify(v)})`);
+    });
+    const group = el('c-tabgroup') && el('c-tabgroup').value;
+    if (group && group !== 'forms')
+      tab.push(`(setq classicist-search-tab-panel-group ${JSON.stringify(group)})`);
+    const restore = el('c-tabrestore') && el('c-tabrestore').value;
+    if (restore === 'off') tab.push('(setq classicist-search-tab-keep nil)');
+    else if (restore === 't') tab.push('(setq classicist-search-tab-restore t)');
+    else if (restore === 'nil') tab.push('(setq classicist-search-tab-restore nil)');
+    const hist = el('c-tabhistory') && el('c-tabhistory').value.trim();
+    if (/^[0-9]+$/.test(hist || '') && hist !== '50')
+      tab.push(`(setq classicist-search-tab-history-length ${hist})`);
+    const ui = el('c-tabui') && el('c-tabui').value;
+    if (ui && ui !== 'inline') tab.push(`(setq classicist-search-tab-completion-ui '${ui})`);
     [['c-conccontext', 'classicist-search-concordance-context', '40'],
      ['c-concmargin', 'classicist-search-concordance-margin', '30']].forEach(([id, name, dflt]) => {
       const v = el(id) && el(id).value.trim();

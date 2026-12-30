@@ -352,7 +352,9 @@ own order, by date or by author number, so the latest passage shows how far
 through the corpus the search has got. The line is refreshed once a second,
 including the intervals in which Diogenes reads without finding anything.
 
-A new search in a tab stops the previous one: its process is ended, its
+Clear empties the form; Discard results (`C-c C-u`) stops the search and
+empties the results window, the counts of the forms panel and the authors
+found, and closes the concordance, leaving the form as it is. A new search in a tab stops the previous one: its process is ended, its
 results buffer is removed, and the counting that belonged to it no longer
 updates the panel. *Search in new tab* runs the same query in a new tab and
 leaves the current one as it is. Several searches can be open in separate
@@ -404,18 +406,37 @@ reached and pressed with `TAB`, `S-TAB` and `RET`, as in any widget buffer.
 The corpus, the context, the order of results and the matching and
 diacritics of a new word start from options of their own
 (`classicist-search-tab-default-corpus` and its neighbours). A lemma's field
-offers its completions as one types (`classicist-search-tab-auto-complete`),
-through Corfu or Company where one is installed and through Emacs's own list
-of completions otherwise. The form completes with its own function alone, so
-that no other package's suggestions appear in a word's field. The Greek of the
+offers its completions as one types (`classicist-search-tab-auto-complete`).
+By default they are shown by the form's own chooser, drawn under the field as
+the text of an overlay: the Greek of each lemma in a column that begins under
+the field, its beta code after it, the shortest first, matched by the rule of
+the suite's lemma prompt, beta code or Greek with the diacritics optional.
+The arrow keys or `C-n` and `C-p` move through it, `RET` or `TAB` writes the
+lemma into the field in Greek, and a click on a lemma does the same. The form
+draws it itself, for three reasons: a completion popup lines up the candidate,
+which is the beta code, with what was typed and places anything before it to
+the left; a click in Corfu's popup moves the focus to its frame, and Corfu
+closes before the click arrives; and it behaves the same in plain Emacs, Doom
+and Spacemacs, whatever completes elsewhere. In this mode the form offers no
+completion function to other packages, so that a global Corfu or Company
+shows nothing beside it. `classicist-search-tab-completion-ui` set to `popup`
+uses Corfu or Company instead, and set to `list` Emacs's own list of
+completions in a window.
+
+The Greek of the
 lemmata, converted from beta code for the 63,718 entries of the word list, is
 kept in a file beside the lemma index (`greek-lemmata-unicode.txt` in
 `diogenes-complete-cache-directory`), marked with the size and time of the
 word list it was made from, and read back in later sessions without any
 conversion. It is written only when the conversion is available and produces
-Greek, so that beta code is never kept as an answer. Opening a search tab
-prepares the list in idle time. Under Corfu the Greek follows the beta code,
-so that the popup begins at the field, and a click on a candidate chooses it.
+Greek, so that beta code is never kept as an answer. The candidates built
+from it, with their Greek and their bare letters, are kept in the same way
+(`greek-lemmata-candidates.eld`), so that a session reads the list it needs and
+only a new word list, or the first session, builds it. A few seconds after
+Emacs starts, while it is idle, the list is read into memory
+(`diogenes-complete-prepare-at-startup`), and opening a search tab does the
+same where start-up did not, so that the first lemma of a session does not
+wait for it.
 
 ### The concordance
 
@@ -436,6 +457,91 @@ found. `RET` or a click on a citation opens the passage, and a click on a word
 looks it up. The widths of the context and of the margin are
 `classicist-search-concordance-context` and `classicist-search-concordance-margin`.
 
+### Diorisis as a TLG query
+
+A search of Diorisis from the tab is placed as a search of the TLG is. Every
+element stands from the first, after it, before it or on either side, within
+its distance; in Diorisis' own queries each element stands from the one
+before it, and the two readings differ as soon as there are three elements.
+The query builder of `diorisis.el` takes `:anchor 'first` on an element for
+this, and the relation `precedes` for an element before its anchor.
+
+NOT is read as in the TLG: no such word at that distance in the sentence. The
+query builder writes it as a `NOT EXISTS` over the occurrences of the same
+sentence, at the element's distance from the first, for an element marked
+`:absent`, and such an element is never the anchor of another. Diorisis' own
+NOT, a word that is present and is something else, is left to its own
+queries.
+
+The authors pane lists Diorisis' authors and works from its catalogue of
+texts, narrowed by genre and subgenre, and the authors chosen are sent as
+`:authors`, each whole or with its works, which the WHERE clause writes as a
+disjunction of author numbers and of author and work numbers together.
+
+### Analyses and homographs in the forms panel
+
+The forms panel can group a lemma's forms by their analyses, by tense, mood,
+voice, case, number, person or gender, or by tense and mood, case and number,
+or person and number, as `g` in the panel or its grouping chip chooses
+(`classicist-search-tab-panel-group` gives the grouping a tab opens with). The
+analyses are the parses that Diogenes' word list gives each form, and each
+group shows the passages counted for its forms, with its forms listed below
+it. A form with several analyses, such as λέγει, active or middle, is counted
+under each group to which one of its analyses belongs. Clearing the tick of a
+group hides the passages of all its forms.
+
+A form that is also a form of another lemma, as ὦ is a form both of εἰμί and
+of the interjection, is marked with ‡ in the panel, and the other lemmata are
+named on the line below it. The other lemmata are read from Perseus' analyses
+file, through its index, one block of forms sharing their first three letters
+at a time, and are kept once read. `u` in the panel, or its button, clears the
+ticks of every such form at once.
+
+### History and the tabs kept between sessions
+
+Each tab remembers the searches it has run, with their queries and the time of
+each, the newest first; a query searched again moves to the front, and no more
+than `classicist-search-tab-history-length` are kept. `C-c C-h` lists them,
+`M-p` and `M-n` step through them, and the History button does the same as
+`C-c C-h`. A search put back in the form is run again with Search. A query, as
+it is remembered, saved or kept, holds the corpus, the context, the count, the
+order of results, the authors and the rows of the form.
+
+The search tabs open are kept for the next session, each with its query, its
+history and its name, in `classicist-search-tab-file`
+(`classicist-search-tab-keep`). The file is written after every search as
+well as when Emacs exits, so that a crash loses nothing. The first search tab
+of a session offers to reopen the tabs of the last one, or reopens them
+without asking, as `classicist-search-tab-restore` says. Each reopens in its
+own tab or workspace with its query in the form. The searches are not run
+again by themselves, since several Perl searches started at once would be
+slow; Search runs a tab's search again.
+
+### Citations and export
+
+A result is cited as the dictionaries cite its text, by the suite's own
+abbreviations taken from the LSJ and Lewis & Short: `Pl. Soph. 237c1`. Where
+the dictionaries abbreviate the author but not the work, the author's
+abbreviation is followed by the work's title, and where they abbreviate
+neither, the names are given. The abbreviations are looked up by the TLG's
+numbers for the author and the work, which a result's header gives only the
+first time an author appears; they are therefore remembered by name as the
+headers are read, so that every later passage of the same work has them.
+`C-c C-w` in the results, or `w` in the concordance, copies the citation of
+the passage at point, and the concordance writes its margin in the same form.
+
+`C-c C-x` in the results, or `x` in the concordance, writes the passages that
+are shown to a file in Org, LaTeX or CSV, and opens it. Each passage is given
+with its citation, on one line, with its matched words marked; passages hidden
+by the forms panel or the authors pane are left out. In Org the citation is
+the term of a description list and the matched words are in italics. In LaTeX
+the passages are written inside `classicist-search-export-latex-begin` and
+`classicist-search-export-latex-end`, each by `classicist-search-export-latex-entry`,
+with the matched words in `classicist-search-export-latex-hit` and LaTeX's
+special characters escaped; by default these are a `description` environment,
+`\item[citation] text` and `\emph`. In CSV each row gives the citation, the
+text and the matched words.
+
 ### The tab as a unit
 
 The windows of a search tab hold only the tab's own buffers, which are the
@@ -452,6 +558,14 @@ as it arranges any buffer. Three mechanisms keep the tab intact.
   any other rule. While a search tab is on screen, the tab answers for every
   buffer that is not its own, and the answer takes precedence over the
   reader's actions, which describe layout and not a prohibition.
+* A tab's own new results are caught as they are displayed, whatever code
+  displays them, and placed in its results window: around the run, as the
+  overriding action of `display-buffer`, and afterwards, for a display that
+  comes later from the search's process, by an entry in
+  `display-buffer-alist` that applies only while a tab's search is waiting
+  for its results. With frames for new buffers, the results were otherwise
+  given a frame of their own, on another desktop under macOS, before the tab
+  could take them.
 * A buffer that is displayed by code that consults neither, and lands in one
   of the tab's windows, is moved out again after the next redisplay, and the
   window receives its buffer back. A window is recognised as the tab's by the

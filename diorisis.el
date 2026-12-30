@@ -552,8 +552,13 @@ nodes, having no place among the words at all."
                      (eq (plist-get element :kind) 'punct)
                      (eq (plist-get previous :kind) 'punct))
                  "node_index" "word_index"))
-         (difference (format "(%s.%s - %s.%s)" alias by
-                             (plist-get previous :alias) by))
+         (difference (pcase (plist-get element :relation)
+                       ;; BEFORE ITS ANCHOR: the anchor's place less this one's,
+                       ;; so that the scopes, written for `follows', hold.
+                       ('precedes (format "(%s.%s - %s.%s)"
+                                          (plist-get previous :alias) by alias by))
+                       (_ (format "(%s.%s - %s.%s)" alias by
+                                  (plist-get previous :alias) by))))
          (difference (if (eq (plist-get element :relation) 'either)
                          (format "ABS%s" difference)
                        difference))
@@ -576,23 +581,47 @@ ordinary search and a query of three is the same query with joins on it."
         (conditions nil)
         (values nil)
         (previous nil)
+        (first nil)
         (index 1))
     (dolist (element elements)
-      (let* ((alias (if (null previous) "o" (format "e%d" index)))
+      (let* ((absent (and previous (plist-get element :absent)))
+             (alias (cond ((null previous) "o")
+                          (absent (format "n%d" index))
+                          (t (format "e%d" index))))
              (element (plist-put (copy-sequence element) :alias alias))
-             (own (diorisis--element-conditions element alias)))
-        (when previous
+             (own (diorisis--element-conditions element alias))
+             ;; FROM THE FIRST, where the element says so, as a TLG query
+             ;; places every element; from the one before otherwise, as
+             ;; Diorisis' own queries do.
+             (anchor (if (eq (plist-get element :anchor) 'first) first previous)))
+        (cond
+         ((null previous))
+         ;; ABSENT: NO SUCH WORD AT THAT DISTANCE IN THE SENTENCE, which is
+         ;; what NOT means in a TLG query -- and not Diorisis' own NOT, a word
+         ;; that is there and is something else.  Never an anchor itself.
+         (absent
+          (push (format
+                 "NOT EXISTS (SELECT 1 FROM %s %s WHERE %s.author_id=o.author_id\
+ AND %s.work_id=o.work_id AND %s.sentence=o.sentence AND %s AND %s)"
+                 (diorisis--element-table element) alias alias alias alias
+                 (diorisis--distance element anchor alias)
+                 (car own))
+                conditions)
+          (setq values (append values (cdr own))))
+         (t
           (push (format
                  "JOIN %s %s ON %s.author_id=o.author_id\
  AND %s.work_id=o.work_id AND %s.sentence=o.sentence AND %s"
                  (diorisis--element-table element) alias
                  alias alias alias
-                 (diorisis--distance element previous alias))
-                joins))
-        (unless (equal (car own) "1")
+                 (diorisis--distance element anchor alias))
+                joins)))
+        (unless (or absent (equal (car own) "1"))
           (push (car own) conditions)
           (setq values (append values (cdr own))))
-        (setq previous element)
+        (unless absent
+          (unless first (setq first element))
+          (setq previous element))
         (setq index (1+ index))))
     (list (mapconcat #'identity (nreverse joins) "\n")
           (nreverse conditions)
@@ -636,6 +665,25 @@ the caller's business to warn about."
       (when (and author (not (string-empty-p author)))
         (push "o.author_id = ?" clauses)
         (push author values)))
+    ;; SEVERAL AUTHORS, each whole or with chosen works: ((AUTHOR-ID . all)
+    ;; (AUTHOR-ID WORK-ID ...)), as the search tab's authors pane gives them.
+    (let ((authors (plist-get spec :authors)))
+      (when authors
+        (let ((parts nil) (bound nil))
+          (dolist (entry authors)
+            (if (eq (cdr entry) 'all)
+                (progn (push "o.author_id = ?" parts)
+                       (push (car entry) bound))
+              (push (format "(o.author_id = ? AND o.work_id IN (%s))"
+                            (mapconcat (lambda (_) "?") (cdr entry) ", "))
+                    parts)
+              (push (car entry) bound)
+              (dolist (work (cdr entry)) (push work bound))))
+          (push (concat "(" (mapconcat #'identity (nreverse parts) " OR ") ")")
+                clauses)
+          ;; THE VALUES IN THE ORDER OF THEIR PLACES, pushed as the clauses
+          ;; are, which `nreverse' at the end puts right.
+          (dolist (value (nreverse bound)) (push value values)))))
     (let ((work (plist-get spec :work)))
       (when (and work (not (string-empty-p work)))
         (push "o.work_id = ?" clauses)
@@ -759,9 +807,11 @@ million rows is what would be felt."
          ;; often outside the window -- which read as the search having found
          ;; a sentence for no reason.
          (extra (when (cdr elements)
-                  (mapconcat (lambda (index) (format ", e%d.form" index))
-                             (number-sequence 2 (length elements))
-                             "")))
+                  ;; NOT FOR AN ABSENT ELEMENT, which has no word to show.
+                  (cl-loop for element in (cdr elements)
+                           for index from 2
+                           unless (plist-get element :absent)
+                           concat (format ", e%d.form" index))))
          ;; ONE ROW PER OCCURRENCE.  The join multiplies: a sentence where
          ;; four words satisfy the second element and three the third gives
          ;; twelve rows of the same hit, which is what filled the results

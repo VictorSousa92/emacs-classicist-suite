@@ -130,6 +130,10 @@ Diogenes\\=' search box says it by a space before or after."
                  (const :tag "Ignoring all diacritics" all))
   :group 'classicist-search-tab)
 
+(defvar classicist-search-tab--displaying-for nil
+  "The form whose search is starting, bound around the run, for the display
+of its results.")
+
 (defvar transient-display-buffer-action)
 (defvar crm-separator)
 
@@ -333,6 +337,10 @@ alone wants every token analysed, which only Diorisis has."
   "C-c C-e" #'classicist-search-tab-add-term
   "C-c C-d" #'classicist-search-tab-delete-row
   "C-c C-v" #'classicist-search-tab-choose-corpus
+  "C-c C-h" #'classicist-search-tab-history
+  "C-c C-u" #'classicist-search-tab-discard
+  "M-p" #'classicist-search-tab-history-previous
+  "M-n" #'classicist-search-tab-history-next
   "C-c C-n" #'classicist-search-tab-new
   "C-c C-k" #'classicist-search-tab-clear
   "C-c C-s" #'classicist-search-tab-save
@@ -723,8 +731,8 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
              :count (if (eq (classicist-search-tab--get :count) 'nodes)
                         'words 'nodes))))
          "Words, or nodes, which count the punctuation too")
-        (widget-insert (propertize "   Authors: the whole of Diorisis"
-                                   'face 'shadow)))
+        (widget-insert "\n\n")
+        (classicist-search-tab--draw-authors-chips))
     (widget-insert (propertize " Within " 'face 'shadow))
     (classicist-search-tab--button
      (concat
@@ -827,10 +835,36 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
   "X, an author or work number, as a string of WIDTH digits."
   (if (numberp x) (format (format "%%0%dd" width) x) (format "%s" x)))
 
+(declare-function diorisis--select "diorisis" (query &optional values))
+(declare-function diorisis--column "diorisis" (column))
+
+(defun classicist-search-tab--diorisis-allowed (filters)
+  "The Diorisis authors whose texts meet every category in FILTERS."
+  (let ((clauses nil) (values nil))
+    (cl-loop for (key value) on filters by #'cddr
+             for column = (substring (symbol-name key) 1)
+             do (push (format "%s IN (%s)" column
+                              (mapconcat (lambda (_) "?") (append value nil) ", "))
+                      clauses)
+             (setq values (append values (append value nil))))
+    (mapcar #'car
+            (ignore-errors
+              (diorisis--select
+               (concat "SELECT DISTINCT author_id FROM texts WHERE "
+                       (mapconcat #'identity (nreverse clauses) " AND "))
+               values)))))
+
 (defun classicist-search-tab--author-list (type)
-  "The authors of corpus TYPE, as ((NAME NUM) ...), asked for once."
+  "The authors of corpus TYPE, as ((NAME NUM) ...), asked for once.
+For Diorisis, from its own catalogue of texts."
   (or (alist-get type classicist-search-tab--author-lists nil nil #'equal)
-      (let ((list (ignore-errors (diogenes--get-author-list (list :type type)))))
+      (let ((list (ignore-errors
+                    (if (equal type "diorisis")
+                        (mapcar (lambda (row) (list (or (nth 1 row) (nth 0 row))
+                                                    (nth 0 row)))
+                                (diorisis--select "SELECT DISTINCT author_id, author\
+ FROM texts ORDER BY author"))
+                      (diogenes--get-author-list (list :type type))))))
         (when list
           (setf (alist-get type classicist-search-tab--author-lists nil nil #'equal)
                 list))
@@ -841,7 +875,12 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
   (let ((key (concat type "/" num)))
     (or (gethash key classicist-search-tab--work-lists)
         (let ((list (ignore-errors
-                      (diogenes--get-works-list (list :type type) num))))
+                      (if (equal type "diorisis")
+                          (mapcar (lambda (row) (list (or (nth 0 row) (nth 1 row))
+                                                      (nth 1 row)))
+                                  (diorisis--select "SELECT work, work_id FROM texts\
+ WHERE author_id = ? ORDER BY work_id" (list num)))
+                        (diogenes--get-works-list (list :type type) num)))))
           (when list (puthash key list classicist-search-tab--work-lists))
           list))))
 
@@ -1076,9 +1115,7 @@ Hidden, it opens on the right when called for (`C-c C-a\\=')."
          (filters (plist-get state :filters))
          (open (plist-get state :open))
          (field nil))
-    (if (equal type "diorisis")
-        (widget-insert (propertize " Diorisis is searched whole here.\n"
-                                   'face 'shadow))
+    (progn
       ;; THE NAME, narrowing the list as one types.
       (widget-insert " ")
       (setq field
@@ -1097,14 +1134,16 @@ Hidden, it opens on the right when called for (`C-c C-a\\=')."
       (classicist-search-tab--button
        "Clear" (lambda (_) (classicist-search-tab--pane-put form :pick nil))
        "Untick every author")
-      (widget-insert " ")
-      (classicist-search-tab--button
-       "Load" (lambda (_) (classicist-search-tab--load-corpus form))
-       "Tick a corpus saved earlier, here or in Diogenes")
-      (widget-insert " ")
-      (classicist-search-tab--button
-       "Save" (lambda (_) (classicist-search-tab--save-corpus form))
-       "Save what is ticked as a corpus, with Diogenes\\='s saved corpora")
+      ;; DIOGENES' SAVED CORPORA, which Diorisis has none of.
+      (unless (equal type "diorisis")
+        (widget-insert " ")
+        (classicist-search-tab--button
+         "Load" (lambda (_) (classicist-search-tab--load-corpus form))
+         "Tick a corpus saved earlier, here or in Diogenes")
+        (widget-insert " ")
+        (classicist-search-tab--button
+         "Save" (lambda (_) (classicist-search-tab--save-corpus form))
+         "Save what is ticked as a corpus, with Diogenes\\='s saved corpora"))
       (widget-insert
        (propertize "\n Ticks apply at once.\n" 'face 'shadow))
       ;; THE TLG'S CATEGORIES, each a chip; a chosen one shows with a cross.
@@ -1124,6 +1163,22 @@ Hidden, it opens on the right when called for (`C-c C-a\\=')."
                  (format "%s: %s ×" (cdr category)
                          (mapconcat #'identity (append value nil)
                                     (if (eq key :date) " to " "; ")))
+               (concat (cdr category) " ▾"))
+             (lambda (_) (classicist-search-tab--choose-category form key value))
+             (if value "Take this off" (format "Authors by %s" (cdr category)))
+             (if value 'classicist-search-tab-active nil))
+            (widget-insert " ")))
+        (widget-insert "\n"))
+      ;; DIORISIS' OWN CATEGORIES, from its catalogue.
+      (when (equal type "diorisis")
+        (widget-insert " ")
+        (dolist (category '((:genre . "genre") (:subgenre . "subgenre")))
+          (let ((key (car category))
+                (value (plist-get filters (car category))))
+            (classicist-search-tab--button
+             (if value
+                 (format "%s: %s ×" (cdr category)
+                         (mapconcat #'identity (append value nil) "; "))
                (concat (cdr category) " ▾"))
              (lambda (_) (classicist-search-tab--choose-category form key value))
              (if value "Take this off" (format "Authors by %s" (cdr category)))
@@ -1256,13 +1311,16 @@ An author ticked whole, a work unticked, keeps every other work."
 
 BY THE BASE\\='S OWN `diogenes--define-user-corpus\\=', which asks Diogenes\\='
 select_authors for the authors that meet every category chosen."
-  (let* ((filters (copy-sequence (plist-get (buffer-local-value
-                                             'classicist-search-tab--state form)
-                                            :filters)))
-         (categories (or classicist-search-tab--categories
-                         (setq classicist-search-tab--categories
-                               (ignore-errors (diogenes--get-tlg-categories)))))
-         (labels (append (plist-get categories key) nil)))
+  (let* ((state (buffer-local-value 'classicist-search-tab--state form))
+         (diorisis (equal (plist-get state :corpus) "diorisis"))
+         (filters (copy-sequence (plist-get state :filters)))
+         (categories (unless diorisis
+                       (or classicist-search-tab--categories
+                           (setq classicist-search-tab--categories
+                                 (ignore-errors (diogenes--get-tlg-categories))))))
+         (labels (if diorisis
+                     (ignore-errors (diorisis--column (substring (symbol-name key) 1)))
+                   (append (plist-get categories key) nil))))
     (if value
         (setq filters (cl-loop for (k v) on filters by #'cddr
                                unless (eq k key) append (list k v)))
@@ -1282,13 +1340,15 @@ select_authors for the authors that meet every category chosen."
       (classicist-search-tab--put :filters filters)
       (classicist-search-tab--put
        :allowed (when filters
-                  (mapcar #'car
-                          (classicist-search-tab--corpus->pick
-                           (ignore-errors
-                             (apply #'diogenes--define-user-corpus "tlg"
-                                    (append filters
-                                            (when (> (length filters) 2)
-                                              (list :criteria "all"))))))))))
+                  (if diorisis
+                      (classicist-search-tab--diorisis-allowed filters)
+                    (mapcar #'car
+                            (classicist-search-tab--corpus->pick
+                             (ignore-errors
+                               (apply #'diogenes--define-user-corpus "tlg"
+                                      (append filters
+                                              (when (> (length filters) 2)
+                                                (list :criteria "all")))))))))))
     (classicist-search-tab--render-authors form)))
 
 (defvar diogenes--user-corpora)
@@ -1419,7 +1479,11 @@ SEARCH STANDS OUT, being the one action here that runs anything."
    'classicist-search-tab-primary)
   (widget-insert "  ")
   (classicist-search-tab--button
-   "Clear" (lambda (_) (classicist-search-tab-clear)) "C-c C-k")
+   "Clear" (lambda (_) (classicist-search-tab-clear)) "Empty the form (C-c C-k)")
+  (widget-insert " ")
+  (classicist-search-tab--button
+   "Discard results" (lambda (_) (classicist-search-tab-discard))
+   "Stop the search and empty the results; the form stays (C-c C-u)")
   (widget-insert " ")
   (classicist-search-tab--button
    "Save" (lambda (_) (call-interactively #'classicist-search-tab-save))
@@ -1427,6 +1491,10 @@ SEARCH STANDS OUT, being the one action here that runs anything."
   (widget-insert " ")
   (classicist-search-tab--button
    "Load" (lambda (_) (classicist-search-tab-load)) "C-c C-l")
+  (widget-insert " ")
+  (classicist-search-tab--button
+   "History" (lambda (_) (classicist-search-tab-history))
+   "The searches this tab has run (C-c C-h; M-p and M-n step through them)")
   (widget-insert " ")
   (classicist-search-tab--button
    "Search in new tab" (lambda (_) (classicist-search-tab-run-new)) "C-c C-t")
@@ -1524,31 +1592,44 @@ completions at once."
 (defvar corfu-auto)
 (defvar corfu-auto-prefix)
 (defvar corfu-auto-delay)
-(defvar corfu-left-margin-width)
+(defvar corfu-preview-current)
 (defvar corfu--mouse-ignore-map)
 (defvar corfu--scroll)
 (declare-function corfu--goto "corfu" (index))
 (declare-function corfu-insert "corfu" ())
+
+(defun classicist-search-tab--completing-form ()
+  "The window of the search form a completion is in progress in, or nil.
+From where the completion began, which Corfu records; not from the selected
+window, which a click in the popup makes the popup\\='s own."
+  (let* ((data (bound-and-true-p completion-in-region--data))
+         (start (car-safe data))
+         (buffer (cond ((markerp start) (marker-buffer start))
+                       (start (current-buffer)))))
+    (and (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (derived-mode-p 'classicist-search-form-mode))
+         (get-buffer-window buffer t))))
 
 (defun classicist-search-tab--corfu-click (event)
   "Choose the candidate clicked in Corfu\\='s popup, completing in a search form.
 
 CORFU IGNORES THE MOUSE in its popup, binding every click to nothing; a
 reader who clicks an option expects it chosen.  For a completion in a search
-form the clicked line is chosen, the selected window being the form\\='s, which
-a click in the popup does not change; anywhere else the click is ignored, as
-Corfu has it."
+form the clicked row is chosen, in the form\\='s window; anywhere else the click
+is ignored, as Corfu has it.
+
+THE ROW FROM THE CLICK\\='S PLACE ON THE SCREEN, a click in the popup\\='s margin
+having no place in its text; and THE FORM FROM WHERE THE COMPLETION BEGAN,
+the click having made the popup\\='s window the selected one."
   (interactive "e")
-  (let* ((posn (event-start event))
-         (window (posn-window posn)))
-    (when (and (windowp window)
-               (boundp 'corfu--scroll)
-               (fboundp 'corfu--goto)
-               (with-current-buffer (window-buffer (selected-window))
-                 (derived-mode-p 'classicist-search-form-mode)))
-      (let ((line (with-current-buffer (window-buffer window)
-                    (1- (line-number-at-pos (posn-point posn))))))
-        (corfu--goto (+ corfu--scroll line))
+  (let ((form-window (classicist-search-tab--completing-form))
+        (row (cdr (posn-col-row (event-start event)))))
+    (when (and form-window row
+               (boundp 'corfu--scroll) (fboundp 'corfu--goto))
+      (select-frame-set-input-focus (window-frame form-window))
+      (with-selected-window form-window
+        (corfu--goto (+ corfu--scroll row))
         (corfu-insert)))))
 
 (with-eval-after-load 'corfu
@@ -1561,18 +1642,51 @@ Corfu has it."
 (declare-function corfu-mode "corfu" (&optional arg))
 (declare-function company-mode "company" (&optional arg))
 
+(defcustom classicist-search-tab-completion-ui 'inline
+  "How a lemma\\='s completions are shown in a search form.
+
+  `inline\\=' -- the form\\='s own chooser under the field: the Greek under what
+             was typed and the beta code after it, moved through by keys
+             (`<down>\\=', `<up>\\=', `RET\\=', `Esc\\=') and chosen by a click.  The
+             same in every Emacs, whatever completes elsewhere.
+  `popup\\=' -- the popup at the field that Corfu or Company draws, where one is
+             installed.
+  `list\\='  -- Emacs\\='s own list of completions, in a window below: always
+             clickable, and gone through by keys as well, in Emacs 29 and
+             later: `M-<down>\\=' and `M-<up>\\=' to move, `M-RET\\=' to choose."
+  :type '(choice (const :tag "The form's own chooser, under the field" inline)
+                 (const :tag "A popup at the field" popup)
+                 (const :tag "Emacs's own list, below" list))
+  :group 'classicist-search-tab)
+
 (defun classicist-search-tab--setup-auto-complete ()
   "Offer a lemma\\='s completions as one types, in this form."
-  (when classicist-search-tab-auto-complete
-    (cond ((fboundp 'corfu-mode)
+  (when (eq classicist-search-tab-completion-ui 'list)
+    ;; EMACS'S OWN LIST, whatever completes elsewhere: the default function,
+    ;; which shows the list in a window, and not Corfu or a minibuffer.
+    (setq-local completion-in-region-function #'completion--in-region)
+    (setq-local completion-auto-help t))
+  (when (eq classicist-search-tab-completion-ui 'inline)
+    ;; THE FORM'S OWN, and nothing else offering at the same time.  A global
+    ;; Corfu or Company turns itself on in each new buffer after its mode has
+    ;; run, so turning it off here would not last; given no completion
+    ;; function, it has nothing to show.
+    (setq-local completion-at-point-functions nil)
+    (add-hook 'post-command-hook #'classicist-search-tab--chooser-follow nil t)
+    (when classicist-search-tab-auto-complete
+      (add-hook 'after-change-functions #'classicist-search-tab--chooser-soon nil t)))
+  (when (and classicist-search-tab-auto-complete
+             (not (eq classicist-search-tab-completion-ui 'inline)))
+    (cond ((and (fboundp 'corfu-mode) (eq classicist-search-tab-completion-ui 'popup))
            (setq-local corfu-auto t
                        corfu-auto-prefix 1
                        corfu-auto-delay 0.25
-                       ;; AT THE FIELD'S EDGE, with no margin before the
-                       ;; candidates.
-                       corfu-left-margin-width 0)
+                       ;; NO PREVIEW IN THE FIELD: a candidate carries its
+                       ;; Greek and its bare letters as hidden text, and the
+                       ;; preview showed them -- `i(/sthmi ἵστημι isthmi'.
+                       corfu-preview-current nil)
            (corfu-mode 1))
-          ((fboundp 'company-mode)
+          ((and (fboundp 'company-mode) (eq classicist-search-tab-completion-ui 'popup))
            (setq-local company-idle-delay 0.25
                        company-minimum-prefix-length 1
                        company-backends '(company-capf))
@@ -1645,9 +1759,7 @@ For `completion-at-point-functions\\=', and nil outside a lemma\\='s field."
                           (cycle-sort-function . identity)
                           ,@(when affix
                               `((affixation-function
-                                 . ,(if (bound-and-true-p corfu-mode)
-                                        #'classicist-search-tab--affix-after
-                                      #'diogenes-complete--affix)))))
+                                 . ,#'diogenes-complete--affix))))
                       (complete-with-action action candidates
                                             string predicate)))
                   :exclusive 'no
@@ -1657,22 +1769,6 @@ For `completion-at-point-functions\\=', and nil outside a lemma\\='s field."
 
 (declare-function diogenes-complete--greek-of "diogenes-complete" (beta))
 (declare-function diogenes-complete--candidate-beta "diogenes-complete" (candidate))
-
-(defun classicist-search-tab--affix-after (candidates)
-  "CANDIDATES with their Greek after them, for a popup at the field.
-
-AFTER AND NOT BEFORE, IN AN IN-BUFFER POPUP.  Corfu lines the candidates\\=' own
-text up with what was typed, and a prefix hangs to the left of it, so the
-Greek in front put the popup off the field\\='s edge.  In the minibuffer it
-stays in front, where it is read first."
-  (mapcar (lambda (candidate)
-            (let* ((beta (diogenes-complete--candidate-beta candidate))
-                   (greek (or (and (fboundp 'diogenes-complete--greek-of)
-                                   (diogenes-complete--greek-of beta))
-                              "")))
-              (list candidate "" (propertize (concat "   " greek)
-                                             'face 'completions-annotations))))
-          candidates))
 
 (defun classicist-search-tab--settle-lemma (start string lang)
   "Write the lemma STRING, completed from START to point, as it is read.
@@ -1687,6 +1783,231 @@ code: what stays in the field is the lemma alone, in Greek for Greek."
       (delete-region start end)
       (insert (classicist-query--as-typed beta lang)))))
 
+
+;;;; Choosing a lemma under its field
+
+;; THE FORM'S OWN CHOOSER, drawn under a lemma's field as one types: the
+;; Greek in a column that begins under the field, the beta code after it.
+;; Drawn by the suite, as an overlay's text, and not by a completion
+;; package, for three reasons a popup could not meet: the Greek must stand
+;; under what was typed, where a popup lines up the candidate (the beta code)
+;; and hangs anything before it to the left; a click must choose, where
+;; Corfu's popup takes the focus and closes before the click arrives; and it
+;; must do the same in plain Emacs, Doom and Spacemacs, whatever completes in
+;; each.  The lemmata are matched by the suite's own rule, the lemma
+;; prompt's, beta or Greek and the diacritics optional.
+
+(defcustom classicist-search-tab-choices 10
+  "How many lemmata the chooser under a lemma\\='s field shows at once."
+  :type 'integer
+  :group 'classicist-search-tab)
+
+(defface classicist-search-tab-choice
+  '((t :inherit highlight :extend nil))
+  "The lemma chosen for the moment, in the chooser under a lemma\\='s field."
+  :group 'classicist-search-tab)
+
+(declare-function diogenes-complete--filter "diogenes-complete" (input pairs))
+
+(defvar-local classicist-search-tab--chooser nil
+  "The chooser under a lemma\\='s field, while it is open:
+\(OVERLAY FIELD INDEX SHOWN MORE), SHOWN being candidates as the completion
+keeps them, beta code first.")
+
+(defvar-local classicist-search-tab--chooser-keys nil
+  "Whether the chooser\\='s keys are installed, so that they are installed once.")
+
+(defvar-local classicist-search-tab--chooser-timer nil
+  "The timer that redraws the chooser once typing pauses.")
+
+(defvar classicist-search-tab--chooser-map
+  (let ((map (make-sparse-keymap)))
+    (dolist (key '("<down>" "C-n"))
+      (keymap-set map key #'classicist-search-tab-chooser-next))
+    (dolist (key '("<up>" "C-p"))
+      (keymap-set map key #'classicist-search-tab-chooser-previous))
+    (dolist (key '("RET" "<return>" "TAB" "<tab>"))
+      (keymap-set map key #'classicist-search-tab-chooser-choose))
+    (dolist (key '("<escape>" "C-g"))
+      (keymap-set map key #'classicist-search-tab-chooser-close))
+    map)
+  "The keys of the chooser, above the field\\='s own while it is open.")
+
+(defun classicist-search-tab--chooser-open-p ()
+  "Whether the chooser is open in this buffer."
+  (and classicist-search-tab--chooser
+       (overlay-buffer (car classicist-search-tab--chooser))))
+
+(defun classicist-search-tab--lemma-pairs (lang)
+  "LANG\\='s lemmata as the completion keeps them, (CANDIDATE . BARE), or nil."
+  (and (or (fboundp 'diogenes-complete--built)
+           (require 'diogenes-complete nil t))
+       (car (ignore-errors (diogenes-complete--built lang)))))
+
+(defun classicist-search-tab--candidate-parts (candidate lang)
+  "CANDIDATE as (BETA . SHOWN): its beta code, and what the chooser shows
+first, the Greek for Greek."
+  (let ((beta (substring-no-properties
+               (if (fboundp 'diogenes-complete--candidate-beta)
+                   (diogenes-complete--candidate-beta candidate)
+                 candidate))))
+    (cons beta
+          (or (and (equal lang "greek")
+                   (fboundp 'diogenes-complete--greek-of)
+                   (diogenes-complete--greek-of beta))
+              beta))))
+
+(defun classicist-search-tab--chooser-update ()
+  "Show under the lemma\\='s field at point the lemmata what is typed points at."
+  (let ((field (widget-field-at (point))))
+    (if (not (and field (eq (widget-get field :classicist-kind) 'lemma)))
+        (classicist-search-tab-chooser-close)
+      (let* ((lang (if (equal (classicist-search-tab--language) "latin")
+                       "latin" "greek"))
+             (input (string-trim
+                     (buffer-substring-no-properties
+                      (widget-field-start field)
+                      (classicist-search-tab--field-text-end field))))
+             (pairs (and (not (string-empty-p input))
+                         (fboundp 'diogenes-complete--filter)
+                         (classicist-search-tab--lemma-pairs lang)))
+             ;; SHORTEST FIRST, as the prompt has it: the simple verb before
+             ;; its compounds.
+             (matches (and pairs
+                           (seq-sort-by #'length #'<
+                                        (diogenes-complete--filter input pairs)))))
+        (if (null matches)
+            (classicist-search-tab-chooser-close)
+          (classicist-search-tab--chooser-draw
+           field (seq-take matches classicist-search-tab-choices)
+           (max 0 (- (length matches) classicist-search-tab-choices))
+           0 lang))))))
+
+(defun classicist-search-tab--chooser-draw (field shown more index lang)
+  "Draw the chooser under FIELD: SHOWN, INDEX the chosen for now, MORE unshown."
+  (when (classicist-search-tab--chooser-open-p)
+    (delete-overlay (car classicist-search-tab--chooser)))
+  (let* ((column (save-excursion (goto-char (widget-field-start field))
+                                 (current-column)))
+         (pad (make-string column ?\s))
+         (parts (mapcar (lambda (c) (classicist-search-tab--candidate-parts c lang))
+                        shown))
+         (width (apply #'max 8 (mapcar (lambda (p) (string-width (cdr p))) parts)))
+         (lines
+          (cl-loop
+           for part in parts
+           for i from 0
+           collect
+           (let ((map (make-sparse-keymap))
+                 (n i)
+                 (text (concat (cdr part)
+                               (if (equal (car part) (cdr part)) ""
+                                 (concat (make-string (- (+ width 3)
+                                                         (string-width (cdr part)))
+                                                      ?\s)
+                                         (propertize (car part) 'face 'shadow))))))
+             ;; THE PRESS DOES NOTHING, THE RELEASE CHOOSES.  The press went
+             ;; to `mouse-drag-region', which set the mark and moved point
+             ;; out of the field -- and the chooser, closing when point leaves
+             ;; its field, was gone when the release came.
+             (keymap-set map "<down-mouse-1>" #'ignore)
+             (keymap-set map "<mouse-1>"
+                         (lambda () (interactive)
+                           (classicist-search-tab-chooser-choose n)))
+             (when (= i index)
+               (add-face-text-property 0 (length text)
+                                       'classicist-search-tab-choice t text))
+             (concat pad
+                     (propertize text
+                                 'mouse-face 'highlight
+                                 'pointer 'hand
+                                 'help-echo "mouse-1: choose this lemma"
+                                 'keymap map)))))
+         (overlay (let ((at (save-excursion (goto-char (widget-field-end field))
+                                            (line-end-position))))
+                    (make-overlay at at))))
+    (overlay-put overlay 'after-string
+                 (concat "\n" (string-join lines "\n")
+                         (if (> more 0)
+                             (concat "\n" pad
+                                     (propertize (format "%d more: type on to narrow"
+                                                         more)
+                                                 'face 'shadow))
+                           "")))
+    (setq classicist-search-tab--chooser (list overlay field index shown more))
+    ;; THE CHOOSER'S KEYS ABOVE THE FIELD'S, for as long as it is open: the
+    ;; field's own keymap, a text property, would stand above a minor mode.
+    ;; ONCE, and released when it closes: one at each redraw would stack.
+    (unless classicist-search-tab--chooser-keys
+      (setq classicist-search-tab--chooser-keys t)
+      (let ((buffer (current-buffer)))
+        (set-transient-map classicist-search-tab--chooser-map
+                           #'classicist-search-tab--chooser-open-p
+                           (lambda ()
+                             (when (buffer-live-p buffer)
+                               (with-current-buffer buffer
+                                 (setq classicist-search-tab--chooser-keys nil)))))))))
+
+(defun classicist-search-tab--chooser-move (step)
+  "Choose for now the lemma STEP away in the chooser."
+  (pcase-let ((`(,_overlay ,field ,index ,shown ,more) classicist-search-tab--chooser))
+    (classicist-search-tab--chooser-draw
+     field shown more (mod (+ index step) (length shown))
+     (if (equal (classicist-search-tab--language) "latin") "latin" "greek"))))
+
+(defun classicist-search-tab-chooser-next ()
+  "The next lemma in the chooser."
+  (interactive)
+  (classicist-search-tab--chooser-move 1))
+
+(defun classicist-search-tab-chooser-previous ()
+  "The previous lemma in the chooser."
+  (interactive)
+  (classicist-search-tab--chooser-move -1))
+
+(defun classicist-search-tab-chooser-choose (&optional index)
+  "Write the lemma chosen in the chooser, or the INDEXth, into its field."
+  (interactive)
+  (pcase-let ((`(,_overlay ,field ,current ,shown ,_more) classicist-search-tab--chooser))
+    (let ((candidate (nth (or index current) shown))
+          (lang (if (equal (classicist-search-tab--language) "latin")
+                    "latin" "greek")))
+      (classicist-search-tab-chooser-close)
+      (when (and candidate field)
+        (goto-char (classicist-search-tab--field-text-end field))
+        (classicist-search-tab--settle-lemma (widget-field-start field)
+                                             candidate lang)))))
+
+(defun classicist-search-tab-chooser-close ()
+  "Close the chooser under a lemma\\='s field."
+  (interactive)
+  (when (classicist-search-tab--chooser-open-p)
+    (delete-overlay (car classicist-search-tab--chooser)))
+  (setq classicist-search-tab--chooser nil))
+
+(defun classicist-search-tab--chooser-soon (&rest _)
+  "After a letter typed or deleted in a lemma\\='s field, redraw the chooser
+once typing pauses.  For `after-change-functions\\='."
+  (when (and (memq this-command '(self-insert-command delete-backward-char
+                                  backward-delete-char-untabify
+                                  delete-char yank))
+             (classicist-search-tab--in-lemma-p))
+    (when (timerp classicist-search-tab--chooser-timer)
+      (cancel-timer classicist-search-tab--chooser-timer))
+    (let ((buffer (current-buffer)))
+      (setq classicist-search-tab--chooser-timer
+            (run-with-idle-timer
+             0.15 nil
+             (lambda ()
+               (when (and (buffer-live-p buffer) (eq (current-buffer) buffer))
+                 (classicist-search-tab--chooser-update))))))))
+
+(defun classicist-search-tab--chooser-follow ()
+  "Close the chooser once point has left its field.  For `post-command-hook\\='."
+  (when (and (classicist-search-tab--chooser-open-p)
+             (not (eq (widget-field-at (point))
+                      (nth 1 classicist-search-tab--chooser))))
+    (classicist-search-tab-chooser-close)))
 
 ;;;; Switching the corpus
 
@@ -1813,7 +2134,15 @@ and a count belonging to an earlier number does nothing."
           (delete-process process))
         (when (window-live-p window)
           (set-window-buffer window placeholder))
-        (kill-buffer old)))
+        ;; RENAMED AT ONCE AND KILLED WHEN EMACS IS IDLE: a large results
+        ;; buffer, full of marks and hidden passages, takes a while to kill,
+        ;; and the new search waited for it.  Renamed first, so that the base,
+        ;; which may take its results buffer by name, makes a new one.
+        (with-current-buffer old
+          (rename-buffer (generate-new-buffer-name " *old search*") t))
+        (run-with-idle-timer 1 nil (lambda ()
+                                     (when (buffer-live-p old)
+                                       (kill-buffer old))))))
     (classicist-search-tab--put :results placeholder)))
 
 (defun classicist-search-tab--placeholder ()
@@ -1860,6 +2189,7 @@ and a count belonging to an earlier number does nothing."
     (classicist-search-tab--stop)
     ;; THE AUTHORS SEARCHED WITH, against which a later tick shows as a change.
     (classicist-search-tab--put :searched t)
+    (classicist-search-tab--remember)
     (classicist-search-tab--put :started (float-time))
     (classicist-search-tab--put :warn-start (classicist-search-tab--warnings-size))
     (classicist-search-tab--put :searched-authors
@@ -1903,25 +2233,24 @@ and a count belonging to an earlier number does nothing."
                                                       query)
                (or (classicist-search-tab--get :order)
                    classicist-search-tab-default-order))))
-        (classicist-query-run)))))
+        ;; THE RESULTS CAUGHT AS THEY ARE SHOWN, in this tab's window, and not
+        ;; given a frame first.
+        (let ((classicist-search-tab--displaying-for
+               (buffer-local-value 'classicist-search-tab--form query))
+              (display-buffer-overriding-action
+               (list #'classicist-search-tab--display-results-here)))
+          (classicist-query-run))))))
 
 (defun classicist-search-tab--run-diorisis (rows)
-  "Search Diorisis for ROWS, by `diorisis--run\\='.
+  "Search Diorisis for ROWS, by `diorisis--run\\=', as a TLG query is searched.
 
-EACH ELEMENT STANDS FROM THE ONE BEFORE IT in Diorisis, and from the first in
-the TLG\\='s way; with two elements the two are the same.  `Before\\=' is the
-first element after the second, so with two elements it is said by swapping
-them.  NOT is Diorisis\\=' own and means a word that is something else, not
-the absence of one, so it is refused here rather than read the other way."
-  (when (seq-some (lambda (row) (plist-get row :negate)) rows)
-    (user-error
-     "In Diorisis NOT means a word that is something else; leave it out here"))
+EVERY ELEMENT STANDS FROM THE FIRST, as in the TLG, where Diorisis\\=' own
+queries place each from the one before; after, before or either side of it.
+NOT IS THE TLG\\='S: no such word at that distance in the sentence, which
+Diorisis\\=' query builder answers by `:absent\\=', leaving its own NOT -- a word
+that is there and is something else -- to its own queries.  AND THE AUTHORS
+chosen in the pane, each whole or with its works."
   (let* ((count (or (classicist-search-tab--get :count) 'words))
-         (rows (if (and (= (length rows) 2)
-                        (eq (plist-get (nth 1 rows) :relation) 'before))
-                   (list (plist-put (copy-sequence (nth 1 rows)) :relation 'after)
-                         (plist-put (copy-sequence (nth 0 rows)) :relation 'after))
-                 rows))
          (elements
           (cl-loop
            for row in rows
@@ -1935,18 +2264,28 @@ the absence of one, so it is refused here rather than read the other way."
                             :match 'exact :morph (plist-get row :morph)))
               ('category (list :kind 'morph :value (plist-get row :value))))
             (unless (= index 0)
-              (list :relation (if (eq (plist-get row :relation) 'after)
-                                  'follows 'either)
+              (list :relation (pcase (plist-get row :relation)
+                                ('after 'follows)
+                                ('before 'precedes)
+                                (_ 'either))
+                    :anchor 'first
+                    :absent (and (plist-get row :negate) t)
                     :count count
                     :scope (let ((within (plist-get row :within)))
                              (if within (list 'within within)
-                               (list 'sentence)))))))))
+                               (list 'sentence))))))))
+         (authors (classicist-search-tab--corpus->pick
+                   (classicist-search-tab--get :authors))))
     (classicist-search-tab--put :positive nil)
     ;; DIORISIS' BUFFER KEEPS ITS NAME, so it may not be new: adopted here,
     ;; once the search has shown it, and not by the watching above.
     (setq classicist-search-tab--waiting
           (delq (current-buffer) classicist-search-tab--waiting))
-    (diorisis--run (list :elements elements))
+    (let ((classicist-search-tab--displaying-for (current-buffer))
+          (display-buffer-overriding-action
+           (list #'classicist-search-tab--display-results-here)))
+      (diorisis--run (append (list :elements elements)
+                             (when authors (list :authors authors)))))
     (let ((results (get-buffer "*Diorisis*"))
           (form (current-buffer)))
       (when results
@@ -1964,10 +2303,58 @@ the absence of one, so it is refused here rather than read the other way."
 ;; its results window.  The corpus transient and the corpus being edited come
 ;; and go in between as they always do.
 
+(defun classicist-search-tab--results-home (form)
+  "The window FORM\\='s results go in, in whatever frame shows FORM, or nil."
+  (let ((form-window (get-buffer-window form t))
+        (results (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                            :results)))
+    (or (and (buffer-live-p results) (get-buffer-window results t))
+        (and form-window
+             (window-in-direction (classicist-search-tab--results-direction)
+                                  form-window)))))
+
+(defun classicist-search-tab--display-results-here (buffer alist)
+  "Show BUFFER, a tab\\='s new results, in that tab\\='s results window; or nil.
+
+FOR `display-buffer\\=', BEFORE ANYTHING ELSE DECIDES.  The base shows a
+search\\='s results by `display-buffer\\=', and with frames for new buffers that
+made a frame for them -- on its own desktop, under macOS -- before the tab
+could take them back.  So the display itself is caught: around the run, as
+the overriding action, and after it, for a display that comes later from the
+process, in `display-buffer-alist\\='.  Nil for any other buffer, which goes
+on to the reader\\='s own rules."
+  (when (and (buffer-live-p buffer)
+             (classicist-search-tab--results-p buffer))
+    (let* ((form (or (and (buffer-live-p classicist-search-tab--displaying-for)
+                          classicist-search-tab--displaying-for)
+                     (seq-find #'buffer-live-p classicist-search-tab--waiting)))
+           (window (and form (classicist-search-tab--results-home form))))
+      (when (window-live-p window)
+        (window--display-buffer buffer window 'reuse alist)))))
+
+(defun classicist-search-tab--results-wanted-p (buffer-or-name &rest _)
+  "Whether BUFFER-OR-NAME is the new results a tab\\='s search is waiting for."
+  (let ((buffer (get-buffer buffer-or-name)))
+    (and buffer
+         (or classicist-search-tab--displaying-for
+             (seq-some #'buffer-live-p classicist-search-tab--waiting))
+         (classicist-search-tab--results-p buffer))))
+
+(add-to-list 'display-buffer-alist
+             (list #'classicist-search-tab--results-wanted-p
+                   #'classicist-search-tab--display-results-here))
+
 (defun classicist-search-tab--results-p (buffer)
-  "Whether BUFFER holds a search\\='s results."
+  "Whether BUFFER holds a search\\='s results.
+
+BY ITS NAME TOO, `*diogenes-search*\\=' and its numbered companions: the base
+displays the buffer the moment its process is made, and sets its mode only
+afterwards, so at the display -- where a tab must catch its results before
+pop-up frames give them a frame -- the mode says nothing yet."
   (with-current-buffer buffer
     (or (derived-mode-p 'diogenes-search-mode)
+        (string-match-p "\\`\\*diogenes-search\\*\\(?:<[0-9]+>\\)?\\'"
+                        (buffer-name buffer))
         (string-match-p "\\`\\*Diorisis\\*\\'" (buffer-name buffer)))))
 
 (defun classicist-search-tab--visible-form ()
@@ -2318,10 +2705,10 @@ While the search runs as well, `so far' saying that it is not done."
     (let* ((state (buffer-local-value 'classicist-search-tab--state form))
            (passages (or (plist-get state :passages) 0))
            (hidden (or (plist-get state :hidden) 0))
-           (authors (if (plist-get state :authors)
-                        (with-current-buffer form
-                          (classicist-search-tab--authors-said))
-                      "the authors chosen"))
+           ;; THE AUTHORS AS THE FORM SAYS THEM, the whole corpus where none
+           ;; are chosen; this said `the authors chosen' for exactly that.
+           (authors (with-current-buffer form
+                      (classicist-search-tab--authors-said)))
            (context (or (plist-get state :context) "sentence"))
            (within (or (car (rassoc context classicist-search-tab--contexts))
                        context)))
@@ -2473,6 +2860,441 @@ While the search runs as well, `so far' saying that it is not done."
          (chosen (completing-read "Corpus: " choices nil t)))
     (classicist-search-tab-switch (cdr (assoc chosen choices)))))
 
+;;;; History, and the tabs kept from one session to the next
+
+;; EVERY SEARCH IS REMEMBERED in its tab, with its query and its time, newest
+;; first: `C-c C-h' lists them, `M-p' and `M-n' step back and forward, and
+;; one put back in the form is searched again with Search.  AND THE TABS OPEN
+;; ARE KEPT, each with its query, its history and its name, in a file written
+;; after every search and when Emacs exits -- after every search, a crash
+;; losing nothing -- and the first search tab of the next session offers to
+;; reopen them.  Their searches are not run again by themselves: several Perl
+;; searches at once would be slow, and one Search runs a tab again.
+
+(defcustom classicist-search-tab-history-length 50
+  "How many searches each search tab remembers."
+  :type 'integer
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-keep t
+  "Whether the search tabs open are kept for the next session.
+Each with its query, its history and its name, in `classicist-search-tab-file\\='."
+  :type 'boolean
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-restore 'ask
+  "Whether the first search tab of a session reopens the last session\\='s.
+t reopens them, `ask\\=' asks, nil leaves them kept and closed."
+  :type '(choice (const :tag "Reopen them" t)
+                 (const :tag "Ask first" ask)
+                 (const :tag "Do not" nil))
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-tab-file
+  (locate-user-emacs-file "classicist/search-tabs.eld")
+  "Where the search tabs are kept from one session to the next."
+  :type 'file
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--spec ()
+  "This form\\='s query as a spec: what a saved search keeps, with the order of
+its results and its authors."
+  (classicist-search-tab--sync)
+  (list :corpus (classicist-search-tab--get :corpus)
+        :context (classicist-search-tab--get :context)
+        :count (classicist-search-tab--get :count)
+        :order (classicist-search-tab--get :order)
+        :authors (copy-tree (classicist-search-tab--get :authors))
+        :rows (copy-tree (classicist-search-tab--get :rows))))
+
+(defun classicist-search-tab--query-part (entry)
+  "ENTRY of a history without what says when it was searched or how."
+  (cl-loop for (key value) on entry by #'cddr
+           unless (memq key '(:when :said)) append (list key value)))
+
+(defun classicist-search-tab--history-with (entry history length)
+  "HISTORY with ENTRY first, an earlier search of the same query dropped, and
+no more than LENGTH searches."
+  (seq-take (cons entry
+                  (seq-remove (lambda (old)
+                                (equal (classicist-search-tab--query-part old)
+                                       (classicist-search-tab--query-part entry)))
+                              history))
+            length))
+
+(defun classicist-search-tab--remember ()
+  "Remember the search this form is about to run, and keep every tab."
+  (let ((entry (append (classicist-search-tab--spec)
+                       (list :said (classicist-search-tab--name)
+                             :when (format-time-string "%F %R")))))
+    (classicist-search-tab--put
+     :history (classicist-search-tab--history-with
+               entry (classicist-search-tab--get :history)
+               classicist-search-tab-history-length))
+    (classicist-search-tab--put :history-at nil)
+    ;; ONCE THE SEARCH HAS STARTED, and not before it.
+    (run-with-idle-timer 0.5 nil #'classicist-search-tab--keep-all)))
+
+(defun classicist-search-tab--history-label (entry)
+  "ENTRY of a history in a line: what was searched, and when."
+  (format "%-40s %s" (or (plist-get entry :said) "?") (or (plist-get entry :when) "")))
+
+(defun classicist-search-tab-history ()
+  "Put a search this tab has run back into the form, chosen by name."
+  (interactive)
+  (let* ((history (classicist-search-tab--get :history))
+         (labels (mapcar (lambda (e) (cons (classicist-search-tab--history-label e) e))
+                         history)))
+    (unless labels (user-error "No search run in this tab yet"))
+    (classicist-search-tab--load-spec
+     (cdr (assoc (completing-read "Search again: " labels nil t) labels)))))
+
+(defun classicist-search-tab--history-step (step)
+  "Put the search STEP back or forward in this tab\\='s history into the form."
+  (let* ((history (classicist-search-tab--get :history))
+         (at (classicist-search-tab--get :history-at))
+         (next (if at (+ at step) (if (> step 0) 0 -1))))
+    (cond ((null history) (user-error "No search run in this tab yet"))
+          ((< next 0)
+           (classicist-search-tab--put :history-at nil)
+           (message "The newest search"))
+          ((>= next (length history)) (message "The oldest search"))
+          (t (classicist-search-tab--put :history-at next)
+             (classicist-search-tab--load-spec (nth next history))
+             (message "%s" (classicist-search-tab--history-label (nth next history)))))))
+
+(defun classicist-search-tab-history-previous ()
+  "Put the search before into the form."
+  (interactive)
+  (classicist-search-tab--history-step 1))
+
+(defun classicist-search-tab-history-next ()
+  "Put the search after into the form."
+  (interactive)
+  (classicist-search-tab--history-step -1))
+
+(defun classicist-search-tab--write-kept (tabs file)
+  "Write TABS, each (:name :spec :history), to FILE."
+  (make-directory (file-name-directory file) t)
+  (let ((coding-system-for-write 'utf-8)
+        (print-length nil) (print-level nil) (print-escape-multibyte nil))
+    (with-temp-file file
+      (insert ";; The search tabs open when this was written, for the next session.\n")
+      (prin1 tabs (current-buffer))
+      (insert "\n"))))
+
+(defun classicist-search-tab--read-kept (file)
+  "The tabs kept in FILE, or nil."
+  (when (file-readable-p file)
+    (with-temp-buffer
+      (let ((coding-system-for-read 'utf-8))
+        (insert-file-contents file))
+      (goto-char (point-min))
+      (ignore-errors (read (current-buffer))))))
+
+(defun classicist-search-tab--keep-all ()
+  "Keep every search tab open, with its query, history and name, for the next
+session.  For `kill-emacs-hook\\=', and after every search."
+  (when classicist-search-tab-keep
+    (let ((tabs (delq nil
+                      (mapcar (lambda (form)
+                                (when (buffer-live-p form)
+                                  (with-current-buffer form
+                                    (ignore-errors
+                                      (list :name (classicist-search-tab--get :tab)
+                                            :spec (classicist-search-tab--spec)
+                                            :history (classicist-search-tab--get
+                                                      :history))))))
+                              classicist-search-tab--forms))))
+      (ignore-errors
+        (classicist-search-tab--write-kept tabs classicist-search-tab-file)))))
+
+(add-hook 'kill-emacs-hook #'classicist-search-tab--keep-all)
+
+(defvar classicist-search-tab--restored nil
+  "Whether the last session\\='s tabs have been offered this session.")
+
+(defun classicist-search-tab--restore ()
+  "Reopen the tabs the last session kept, once a session and as asked.
+Returns non-nil where it reopened any."
+  (unless classicist-search-tab--restored
+    (setq classicist-search-tab--restored t)
+    (let ((tabs (and classicist-search-tab-restore
+                     (classicist-search-tab--read-kept classicist-search-tab-file))))
+      (when (and tabs
+                 (or (eq classicist-search-tab-restore t)
+                     (y-or-n-p (format "Reopen the %d search tab%s of the last session? "
+                                       (length tabs) (if (cdr tabs) "s" "")))))
+        (dolist (tab tabs)
+          (classicist-search-tab t)
+          (let ((form (classicist-search-tab--visible-form)))
+            (when form
+              (with-current-buffer form
+                (classicist-search-tab--load-spec (plist-get tab :spec))
+                (classicist-search-tab--put :history (plist-get tab :history))
+                (when (plist-get tab :name)
+                  (classicist-search-tab--rename-tab (plist-get tab :name)))))))
+        t))))
+
+;;;; Citations and export
+
+;; A RESULT CITED AS A SCHOLAR CITES IT, `Pl. Soph. 237c1', by the suite's
+;; own `classicist-reference-to-string' and the abbreviations the LSJ and
+;; Lewis & Short use.  That wants the TLG's numbers for the author and the
+;; work, which a result's header gives only the first time an author comes:
+;; `Plato Phil. (c. 5-4 B.C.), Sophista (0059: 007)', and then `Plato Phil.,
+;; Sophista'.  So the numbers are remembered by name as the headers are read,
+;; in each results buffer, and every passage of the work has them.
+
+(defvar diogenes--search-corpus)
+(defvar diogenes-abbreviations)
+(declare-function classicist-citation-abbreviation "classicist-citation"
+                  (corpus author &optional work))
+
+(defvar-local classicist-search-tab--numbers nil
+  "In a results buffer: the TLG numbers of the works seen, by author and work.")
+
+(defun classicist-search-tab--header-numbers (start)
+  "The (AUTHOR-NUMBER . WORK-NUMBER) the header at START gives, or nil."
+  (save-excursion
+    (goto-char start)
+    (skip-chars-forward " \t\n")
+    (let ((line (buffer-substring-no-properties (point) (line-end-position))))
+      (when (string-match "(\\([0-9]+\\): \\([0-9]+\\))\\'" line)
+        (cons (match-string 1 line) (match-string 2 line))))))
+
+(defun classicist-search-tab--numbers-at (start key)
+  "The numbers of the work KEY whose passage begins at START, in this buffer.
+From its own header where that is the full one; otherwise from the full
+header of an earlier passage of the same work, the headers before START
+being read once for it."
+  (unless (hash-table-p classicist-search-tab--numbers)
+    (setq classicist-search-tab--numbers (make-hash-table :test #'equal)))
+  (let ((own (classicist-search-tab--header-numbers start)))
+    (if own
+        (puthash key own classicist-search-tab--numbers)
+      (or (gethash key classicist-search-tab--numbers)
+          (progn
+            (dolist (entry (classicist-search-tab--entries (point-min) start))
+              (let ((work (classicist-search-tab--entry-work (car entry)))
+                    (numbers (classicist-search-tab--header-numbers (car entry))))
+                (when (and work numbers)
+                  (puthash (car work) numbers classicist-search-tab--numbers))))
+            (gethash key classicist-search-tab--numbers))))))
+
+(defun classicist-search-tab--results-corpus ()
+  "The corpus this results buffer was searched in."
+  (let ((form (classicist-search-tab--owner (current-buffer))))
+    (or (and form (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                             :corpus))
+        (and (local-variable-p 'diogenes--search-corpus) diogenes--search-corpus)
+        "tlg")))
+
+(defun classicist-search-tab--cite (corpus author work numbers place)
+  "A passage of WORK by AUTHOR, the names as the header gives them, at PLACE.
+
+THE DICTIONARIES\\=' ABBREVIATIONS WHERE THEY HAVE THEM, from NUMBERS: `Pl.
+Soph. 237c1\\='; the author\\='s with the work\\='s title where they abbreviate the
+author but not the work, `Pl., Sophista 237c1\\='; the names where they have
+neither, `Plato, Sophista 237c1\\=', the author by the first word of the
+TLG\\='s name."
+  (let* ((pair (and numbers
+                    (or (featurep 'classicist-citation)
+                        (require 'classicist-citation nil t))
+                    (progn (or (boundp 'diogenes-abbreviations)
+                               (require 'diogenes-abbreviations nil t))
+                           t)
+                    (ignore-errors
+                      (classicist-citation-abbreviation
+                       corpus (car numbers) (cdr numbers)))))
+         (author-abbrev (car pair))
+         (work-abbrev (cdr pair))
+         (name (car (split-string (or author "") " " t))))
+    (string-trim
+     (cond ((and author-abbrev work-abbrev)
+            (format "%s %s %s" author-abbrev work-abbrev place))
+           (author-abbrev (format "%s, %s %s" author-abbrev (or work "") place))
+           (t (format "%s, %s %s" (or name "") (or work "") place))))))
+
+(defun classicist-search-tab--entry-cite (start body)
+  "The citation of the passage whose header runs from START to BODY."
+  (let* ((work (classicist-search-tab--entry-work start))
+         (header (split-string (buffer-substring-no-properties start body)
+                               "\n" t "[ \t]+"))
+         (place (classicist-search-concordance--location
+                 (or (car (last header)) ""))))
+    (classicist-search-tab--cite
+     (classicist-search-tab--results-corpus)
+     (nth 1 work) (nth 2 work)
+     (and work (classicist-search-tab--numbers-at start (car work)))
+     place)))
+
+(defun classicist-search-tab--entry-here ()
+  "The passage at point, as (START . END), in results or the concordance."
+  (let ((marker (get-text-property (point) 'classicist-concordance-entry)))
+    (if marker
+        (with-current-buffer (marker-buffer marker)
+          (seq-find (lambda (e) (= (car e) marker))
+                    (classicist-search-tab--entries marker (point-max))))
+      (seq-find (lambda (e) (and (<= (car e) (point)) (< (point) (cdr e))))
+                (classicist-search-tab--entries (point-min) (point-max))))))
+
+;;;###autoload
+(defun classicist-search-copy-citation ()
+  "Copy the citation of the passage at point, as a scholar writes it.
+In a search\\='s results or in its concordance: `Pl. Soph. 237c1\\='."
+  (interactive)
+  (let* ((marker (get-text-property (point) 'classicist-concordance-entry))
+         (buffer (if marker (marker-buffer marker) (current-buffer)))
+         (entry (classicist-search-tab--entry-here)))
+    (unless entry (user-error "No passage here"))
+    (with-current-buffer buffer
+      (let* ((body (or (next-single-property-change (car entry) 'header nil
+                                                    (cdr entry))
+                       (cdr entry)))
+             (cite (classicist-search-tab--entry-cite (car entry) body)))
+        (kill-new cite)
+        (message "Copied: %s" cite)))))
+
+(defcustom classicist-search-export-latex-hit "\\emph{%s}"
+  "How an export to LaTeX marks the matched words, as a `format\\=' string."
+  :type 'string
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-export-latex-entry "\\item[%s] %s"
+  "How an export to LaTeX writes a passage: the citation, then the text."
+  :type 'string
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-export-latex-begin "\\begin{description}"
+  "What an export to LaTeX writes before its passages."
+  :type 'string
+  :group 'classicist-search-tab)
+
+(defcustom classicist-search-export-latex-end "\\end{description}"
+  "What an export to LaTeX writes after its passages."
+  :type 'string
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--export-passages ()
+  "The passages of these results that are shown and whole, as (CITE . TEXT).
+TEXT is the passage on one line, its matched words carrying `match\\='."
+  (let ((passages nil))
+    (dolist (entry (classicist-search-tab--entries (point-min) (point-max)))
+      (when (and (classicist-query--body-closed-p (cdr entry))
+                 (not (seq-some (lambda (o) (overlay-get o 'classicist-search-tab-hidden))
+                                (overlays-at (car entry)))))
+        (let* ((body (or (next-single-property-change (car entry) 'header nil
+                                                      (cdr entry))
+                         (cdr entry)))
+               (text (replace-regexp-in-string
+                      "[ \t\n]*_+[ \t\n]*\\'" ""
+                      (buffer-substring body (cdr entry)))))
+          (push (cons (classicist-search-tab--entry-cite (car entry) body)
+                      (classicist-search-concordance--flat text))
+                passages))))
+    (nreverse passages)))
+
+(defun classicist-search-tab--latex-escape (text)
+  "TEXT with LaTeX\\='s special characters escaped."
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string
+     "[\\\\{}$&#^_%~]"
+     (lambda (c)
+       (pcase c
+         ("\\" "\\textbackslash{}") ("~" "\\textasciitilde{}")
+         ("^" "\\textasciicircum{}") (_ (concat "\\" c))))
+     text t t)))
+
+(defun classicist-search-tab--marked (text mark escape)
+  "TEXT with its matched runs wrapped by MARK, every run passed through ESCAPE."
+  (let ((pos 0) (out ""))
+    (while (< pos (length text))
+      (let* ((matched (get-text-property pos 'match text))
+             (next (or (next-single-property-change pos 'match text) (length text)))
+             (run (funcall escape (substring-no-properties text pos next))))
+        (setq out (concat out (if matched (format mark run) run))
+              pos next)))
+    out))
+
+(defun classicist-search-tab--export-format (format passages title)
+  "PASSAGES, as (CITE . TEXT), written in FORMAT under TITLE."
+  (pcase format
+    ("org"
+     (concat (format "#+TITLE: %s\n#+DATE: %s\n\n" title (format-time-string "%F"))
+             (mapconcat (lambda (p)
+                          (format "- *%s* :: %s" (car p)
+                                  (classicist-search-tab--marked
+                                   (cdr p) "/%s/" #'identity)))
+                        passages "\n")
+             "\n"))
+    ("latex"
+     (concat (format "%% %s, %s\n" title (format-time-string "%F"))
+             classicist-search-export-latex-begin "\n"
+             (mapconcat (lambda (p)
+                          (format classicist-search-export-latex-entry
+                                  (classicist-search-tab--latex-escape (car p))
+                                  (classicist-search-tab--marked
+                                   (cdr p) classicist-search-export-latex-hit
+                                   #'classicist-search-tab--latex-escape)))
+                        passages "\n")
+             "\n" classicist-search-export-latex-end "\n"))
+    (_
+     ;; A ROW TO A PASSAGE: the citation, the text, and the matched words.
+     (let ((cell (lambda (s)
+                   (concat "\"" (replace-regexp-in-string "\"" "\"\"" s) "\""))))
+       (concat "citation,passage,matched\n"
+               (mapconcat
+                (lambda (p)
+                  (mapconcat cell
+                             (list (car p) (substring-no-properties (cdr p))
+                                   (string-join
+                                    (classicist-search-tab--matched-words (cdr p))
+                                    " "))
+                             ","))
+                passages "\n")
+               "\n")))))
+
+(defun classicist-search-tab--matched-words (text)
+  "The matched runs of TEXT, in order."
+  (let ((pos 0) (runs nil))
+    (while (setq pos (text-property-not-all pos (length text) 'match nil text))
+      (let ((end (or (next-single-property-change pos 'match text) (length text))))
+        (push (substring-no-properties text pos end) runs)
+        (setq pos end)))
+    (nreverse runs)))
+
+;;;###autoload
+(defun classicist-search-export (format)
+  "Write the shown passages of this search to a file in FORMAT, and open it.
+Org, LaTeX or CSV, each passage with its citation and its matched words
+marked; what the forms panel or the authors pane hides is left out.  From a
+search\\='s results or its concordance."
+  (interactive (list (completing-read "Export as: " '("org" "latex" "csv") nil t
+                                      nil nil "org")))
+  (let* ((results (if (derived-mode-p 'classicist-search-concordance-mode)
+                      classicist-search-concordance--source
+                    (current-buffer)))
+         (form (classicist-search-tab--owner results))
+         (title (or (and form (plist-get (buffer-local-value
+                                          'classicist-search-tab--state form)
+                                         :tab))
+                    (string-trim (buffer-name results) "[ *]+" "[ *]+")))
+         (passages (with-current-buffer results
+                     (classicist-search-tab--export-passages)))
+         (extension (pcase format ("latex" "tex") (f f)))
+         (file (read-file-name
+                "Export to: " nil nil nil
+                (concat (replace-regexp-in-string "[/\\:*?\"<>| ]+" "-" title)
+                        "." extension))))
+    (unless passages (user-error "No passage to export"))
+    (let ((coding-system-for-write 'utf-8))
+      (write-region (classicist-search-tab--export-format format passages title)
+                    nil file))
+    (display-buffer (find-file-noselect file))
+    (message "%d passage%s written to %s" (length passages)
+             (if (= (length passages) 1) "" "s") file)))
+
 ;;;; The concordance
 
 ;; ONE LINE PER HIT, the matched words aligned down the page: the citation in
@@ -2553,14 +3375,7 @@ of the body to the last."
         (while (setq pos (text-property-not-all pos end 'match nil))
           (setq pos (or (next-single-property-change pos 'match nil end) end)
                 last pos))
-        (let* ((work (classicist-search-tab--entry-work start))
-               (header (split-string (buffer-substring-no-properties start body)
-                                     "\n" t "[ \t]+"))
-               (place (classicist-search-concordance--location
-                       (or (car (last header)) "")))
-               (author (car (split-string (or (nth 1 work) "") " " t)))
-               (cite (string-trim (format "%s, %s %s" (or author "")
-                                          (or (nth 2 work) "") place)))
+        (let* ((cite (classicist-search-tab--entry-cite start body))
                (right (replace-regexp-in-string
                        "[ \t\n]*_+[ \t\n]*\\'" ""
                        (buffer-substring-no-properties last end))))
@@ -2651,7 +3466,7 @@ the authors pane."
             (put-text-property start (point) 'classicist-concordance-entry marker))))
       (setq header-line-format
             (propertize
-             (format " Concordance · %d hit%s · %s   s order · RET open · C-c C-v passages"
+             (format " Concordance · %d hit%s · %s   s order · w cite · x export · RET open · C-c C-v passages"
                      (length shown) (if (= (length shown) 1) "" "s")
                      (alist-get classicist-search-concordance--order
                                 classicist-search-concordance--orders))
@@ -2681,6 +3496,10 @@ WHOLE where what is hidden has changed."
   "<mouse-1>" #'classicist-search-concordance-click
   "s" #'classicist-search-concordance-order
   "g" #'classicist-search-concordance-refresh
+  "w" #'classicist-search-copy-citation
+  "C-c C-w" #'classicist-search-copy-citation
+  "x" #'classicist-search-export
+  "C-c C-x" #'classicist-search-export
   "C-c C-v" #'classicist-search-concordance-passages)
 
 (define-derived-mode classicist-search-concordance-mode special-mode "Concordance"
@@ -3151,8 +3970,10 @@ something: not those `classicist-search-tab-warnings-ignore\\=' names."
 ;;;; The forms panel
 
 (defvar-keymap classicist-search-panel-mode-map
-  :doc "The forms panel: the widgets' keys."
-  :parent widget-keymap)
+  :doc "The forms panel: the widgets' keys, and two of its own."
+  :parent widget-keymap
+  "g" #'classicist-search-tab-panel-group
+  "u" #'classicist-search-tab-untick-shared)
 
 (define-derived-mode classicist-search-panel-mode nil "Search forms"
   "The forms the results contain, with their counts.
@@ -3176,7 +3997,9 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
          (counts (plist-get state :counts))
          (passages (or (plist-get state :passages) 0))
          (hidden (or (plist-get state :hidden) 0))
-         (searching (plist-get state :searching)))
+         (searching (plist-get state :searching))
+         (dims (classicist-search-tab--group-dims state))
+         (lang (with-current-buffer form (classicist-search-tab--language))))
     (when (buffer-live-p panel)
       (with-current-buffer panel
         (let ((inhibit-read-only t)
@@ -3201,6 +4024,7 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                              "\n No forms marked.\n")
                            'face 'shadow))
             (widget-insert "\n")
+            (classicist-search-tab--draw-panel-controls form state lang)
             (cl-loop
              for index in positive
              for element from 0
@@ -3211,6 +4035,8 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
              do
              (widget-insert (propertize (format " %s\n" (plist-get row :value))
                                         'face 'classicist-search-tab-heading))
+             (if (and (eq (plist-get row :kind) 'lemma) dims)
+                 (classicist-search-tab--draw-groups form index row forms lang)
              (dolist (form-entry forms)
                (pcase-let ((`(,key ,shown ,count) form-entry))
                  (if (eq (plist-get row :kind) 'lemma)
@@ -3226,23 +4052,40 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                    (widget-insert "    "))
                  (widget-insert
                   (format " %s%5d %s\n"
-                          (if (member key (plist-get row :exclude))
-                              (propertize (truncate-string-to-width
-                                           shown 10 nil ?\s)
-                                          'face 'shadow)
-                            (truncate-string-to-width shown 10 nil ?\s))
+                          (let ((shown (truncate-string-to-width
+                                        (concat shown
+                                                (if (classicist-search-tab--row-others
+                                                     row key lang)
+                                                    "‡" ""))
+                                        10 nil ?\s)))
+                            (if (member key (plist-get row :exclude))
+                                (propertize shown 'face 'shadow)
+                              shown))
                           count
                           (propertize (make-string (max 1 (round (* 6.0 count)
                                                                  top))
                                                    ?▇)
-                                      'face 'classicist-search-tab-bar)))))
+                                      'face 'classicist-search-tab-bar)))
+                 ;; ‡ AND WHOSE ELSE IT IS, on the line below.
+                 (let ((others (classicist-search-tab--row-others row key lang)))
+                   (when others
+                     (widget-insert
+                      (propertize (truncate-string-to-width
+                                   (concat "      also " (string-join others ", "))
+                                   (max 12 (1- classicist-search-tab-panel-width)))
+                                  'face 'shadow)
+                      "\n"))))))
              (widget-insert
               (propertize (format "      total %d\n\n"
                                   (apply #'+ (mapcar (lambda (e) (nth 2 e))
                                                      forms)))
                           'face 'shadow)))
             (widget-insert
-             (propertize " Untick a form to hide its passages.\n"
+             (propertize (if dims
+                             (concat " Untick a group to hide its passages.\n"
+                                     " A form with several analyses\n"
+                                     " counts under each.\n")
+                           " Untick a form to hide its passages.\n")
                          'face 'shadow)))
           (widget-setup)
           (goto-char (point-min))
@@ -3262,6 +4105,294 @@ At once, by filtering the results; no search."
         (classicist-search-tab--filter form results)
         (classicist-search-tab--results-header form results)
         (classicist-search-tab--refresh-panel form)))))
+
+;;;; Analyses and homographs in the forms panel
+
+;; THE FORMS BY THEIR ANALYSES, for a lemma: the counts summed by tense, mood,
+;; case and the rest, from the parses the word list gives each form, so that
+;; a reader sees that the hits are mostly aorist participles before reading
+;; one.  A form with several analyses -- λέγει, active or middle -- counts
+;; under each group it belongs to, which the panel says.
+;;
+;; AND THE FORMS SHARED WITH ANOTHER LEMMA, marked: ὦ is a form of εἰμί and
+;; the interjection, and a search for εἰμί finds every vocative.  From the
+;; analyses file, read through its index a block at a time, and kept; `u' in
+;; the panel unticks every shared form at once.
+
+(defcustom classicist-search-tab-panel-group "forms"
+  "How the forms panel groups a lemma\\='s forms when a tab opens.
+One of the names in `classicist-search-tab--groupings\\='."
+  :type '(choice (const "forms") (const "tense") (const "mood") (const "voice")
+                 (const "tense and mood") (const "case") (const "case and number")
+                 (const "person and number") (const "gender"))
+  :group 'classicist-search-tab)
+
+(defconst classicist-search-tab--features
+  '((tense "pres" "imperf" "fut" "aor" "perf" "plupf" "futperf")
+    (mood "ind" "subj" "opt" "imperat" "inf" "part")
+    (voice "act" "mid" "pass" "mp")
+    (case "nom" "gen" "dat" "acc" "voc")
+    (number "sg" "dual" "pl")
+    (person "1st" "2nd" "3rd")
+    (gender "masc" "fem" "neut"))
+  "Morpheus\\='s values for each feature, as its parses write them.")
+
+(defconst classicist-search-tab--groupings
+  '(("forms") ("tense" tense) ("mood" mood) ("voice" voice)
+    ("tense and mood" tense mood) ("case" case) ("case and number" case number)
+    ("person and number" person number) ("gender" gender))
+  "The ways the forms panel groups a lemma\\='s forms, and the features of each.")
+
+(declare-function diogenes--ascii-alpha-only "diogenes-utils" (str))
+(declare-function classicist--get-analyses-index "classicist-lookup" (lang))
+(declare-function classicist--parse-analyses-record "classicist-morphology"
+                  (encoded-str lang))
+(declare-function classicist--lemma-of-field "classicist-morphology" (field))
+
+(defvar classicist-search-tab--lemma-analyses (make-hash-table :test #'equal)
+  "For each lemma and language: (MAP . RAWS), MAP from a form\\='s key to
+\(BETA . PARSES), RAWS the lemma\\='s own entries\\=' raw lemmata.")
+
+(defun classicist-search-tab--lemma-analyses (lemma lang)
+  "LEMMA\\='s forms in LANG with their parses, by key, and its raw lemmata."
+  (let ((cache-key (concat lang "\0" lemma)))
+    (or (gethash cache-key classicist-search-tab--lemma-analyses)
+        (let* ((entries (ignore-errors (classicist-query--entries lemma lang)))
+               (map (make-hash-table :test #'equal)))
+          (dolist (analysis (classicist-query--analyses entries))
+            (let* ((form (car analysis))
+                   (beta (if (and (string-match-p "[^[:ascii:]]" form)
+                                  (fboundp 'diogenes--utf8-to-beta))
+                             (diogenes--utf8-to-beta form)
+                           form))
+                   (key (classicist-query--fold
+                         (classicist-query--as-typed form lang) lang))
+                   (known (gethash key map)))
+              (puthash key (cons beta (append (cdr known) (cdr analysis))) map)))
+          (puthash cache-key (cons map (mapcar #'cadr entries))
+                   classicist-search-tab--lemma-analyses)))))
+
+(defun classicist-search-tab--parse-label (parse dims)
+  "PARSE\\='s values for the features DIMS, as one label; `other\\=' for none."
+  (let* ((text (if (listp parse) (string-join parse " ") (format "%s" parse)))
+         (values (delq nil
+                       (mapcar (lambda (dim)
+                                 (seq-find (lambda (v)
+                                             (string-match-p
+                                              (concat "\\_<" (regexp-quote v) "\\_>")
+                                              text))
+                                           (alist-get dim classicist-search-tab--features)))
+                               dims))))
+    (if values (string-join values " ") "other")))
+
+(defun classicist-search-tab--groups (forms map dims)
+  "FORMS, the panel\\='s (KEY SHOWN COUNT), grouped by DIMS of their parses in MAP.
+A list of (LABEL COUNT FORMS), the largest first.  A form with parses in
+several groups counts in each."
+  (let ((groups nil))
+    (dolist (entry forms)
+      (let* ((parses (cdr (gethash (car entry) map)))
+             (labels (seq-uniq (or (mapcar (lambda (p)
+                                             (classicist-search-tab--parse-label p dims))
+                                           parses)
+                                   (list "other")))))
+        (dolist (label labels)
+          (let ((group (assoc label groups)))
+            (if group
+                (setcdr group (list (+ (cadr group) (nth 2 entry))
+                                    (append (nth 2 group) (list entry))))
+              (push (list label (nth 2 entry) (list entry)) groups))))))
+    (sort groups (lambda (a b) (> (cadr a) (cadr b))))))
+
+(defvar classicist-search-tab--analysis-blocks (make-hash-table :test #'equal)
+  "Blocks of the analyses file already read, by language and prefix: a hash
+from each form in the block to its line.")
+
+(defun classicist-search-tab--analysis-line (beta lang)
+  "The line of the analyses file for the form BETA, or nil.
+Read through the file\\='s index, the block of its first three letters at a
+time, and kept."
+  (when (and (fboundp 'classicist--get-analyses-index)
+             (fboundp 'diogenes--ascii-alpha-only))
+    (let* ((letters (downcase (diogenes--ascii-alpha-only beta)))
+           (prefix (substring letters 0 (min 3 (length letters))))
+           (block-key (concat lang "\0" prefix))
+           (block (gethash block-key classicist-search-tab--analysis-blocks)))
+      (unless block
+        (setq block (make-hash-table :test #'equal))
+        (let* ((index (ignore-errors (classicist--get-analyses-index lang)))
+               (file (file-name-concat (diogenes--perseus-path)
+                                       (concat lang "-analyses.txt")))
+               (start (let ((s (cdr (assoc prefix (plist-get index :index-start)))))
+                        (if s (max 0 (- s 2)) 0)))
+               (end (or (cdr (assoc prefix (plist-get index :index-end)))
+                        (plist-get index :index-max))))
+          (when (and index end (file-readable-p file))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert-file-contents-literally file nil start end)
+              (goto-char (point-min))
+              (while (not (eobp))
+                (let* ((line (buffer-substring-no-properties
+                              (line-beginning-position) (line-end-position)))
+                       (tab (string-search "\t" line)))
+                  (when tab (puthash (substring line 0 tab) line block)))
+                (forward-line 1)))))
+        (puthash block-key block classicist-search-tab--analysis-blocks))
+      (gethash beta block))))
+
+(defun classicist-search-tab--lemma-norm (lemma)
+  "LEMMA, raw from either file, as the two are compared: no number, lower case."
+  (replace-regexp-in-string "[#0-9]+\\'" "" (downcase (or lemma ""))))
+
+(defvar classicist-search-tab--others (make-hash-table :test #'equal)
+  "The other lemmata of each form already asked about.")
+
+(defun classicist-search-tab--other-lemmata (beta raws lang)
+  "The lemmata other than RAWS that the form BETA is also a form of, as shown."
+  (let* ((cache-key (concat lang "\0" beta "\0" (string-join raws " ")))
+         ;; NEVER ASKED, AND ASKED WITH NOTHING FOUND, kept apart: `none' is
+         ;; the second, and a marker of its own the first.
+         (cached (gethash cache-key classicist-search-tab--others :never)))
+    (if (not (eq cached :never))
+        (unless (eq cached 'none) cached)
+      (let* ((line (and (or (fboundp 'classicist--parse-analyses-record)
+                            (require 'classicist-morphology nil t))
+                        (classicist-search-tab--analysis-line beta lang)))
+             (record (and line (ignore-errors
+                                 (classicist--parse-analyses-record line lang))))
+             (own (mapcar #'classicist-search-tab--lemma-norm raws))
+             (others (seq-uniq
+                      (delq nil
+                            (mapcar (lambda (a)
+                                      (let ((lemma (classicist--lemma-of-field
+                                                    (plist-get a :lemma))))
+                                        (unless (member (classicist-search-tab--lemma-norm
+                                                         lemma)
+                                                        own)
+                                          (or (plist-get a :display) lemma))))
+                                    (plist-get record :analyses))))))
+        (puthash cache-key (or others 'none) classicist-search-tab--others)
+        others))))
+
+(defun classicist-search-tab--row-others (row key lang)
+  "The other lemmata the form KEY of lemma ROW is also a form of, or nil."
+  (when (eq (plist-get row :kind) 'lemma)
+    (let* ((data (classicist-search-tab--lemma-analyses (plist-get row :value) lang))
+           (entry (gethash key (car data))))
+      (and entry (classicist-search-tab--other-lemmata (car entry) (cdr data) lang)))))
+
+(defun classicist-search-tab--group-dims (state)
+  "The features STATE\\='s panel groups by, or nil for forms."
+  (cdr (assoc (or (plist-get state :group) classicist-search-tab-panel-group)
+              classicist-search-tab--groupings)))
+
+(defun classicist-search-tab--set-forms (form index keys on)
+  "In FORM, show row INDEX\\='s forms KEYS again if ON, hide their passages if not;
+filtering once."
+  (when (buffer-live-p form)
+    (with-current-buffer form
+      (let* ((row (nth index (classicist-search-tab--get :rows)))
+             (exclude (plist-get row :exclude)))
+        (classicist-search-tab--set-row
+         index :exclude (if on
+                            (seq-remove (lambda (k) (member k keys)) exclude)
+                          (seq-uniq (append exclude keys)))))
+      (let ((results (classicist-search-tab--get :results)))
+        (classicist-search-tab--filter form results)
+        (classicist-search-tab--results-header form results)
+        (classicist-search-tab--refresh-panel form)))))
+
+(defun classicist-search-tab-untick-shared ()
+  "Hide the passages of every form also a form of another lemma."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (state (buffer-local-value 'classicist-search-tab--state form))
+         (rows (plist-get state :rows))
+         (lang (with-current-buffer form (classicist-search-tab--language)))
+         (any nil))
+    (cl-loop for index in (plist-get state :positive)
+             for element from 0
+             for row = (nth index rows)
+             for keys = (seq-filter
+                         (lambda (key) (classicist-search-tab--row-others row key lang))
+                         (mapcar #'car (alist-get element (plist-get state :counts))))
+             when keys do (setq any t)
+             (classicist-search-tab--set-forms form index keys nil))
+    (unless any (message "No form here is also another lemma's"))))
+
+(defun classicist-search-tab-panel-group ()
+  "Group the forms of the panel otherwise."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (chosen (completing-read "Group the forms by: "
+                                  (mapcar #'car classicist-search-tab--groupings)
+                                  nil t)))
+    (with-current-buffer form (classicist-search-tab--put :group chosen))
+    (classicist-search-tab--refresh-panel form)))
+
+(defun classicist-search-tab--draw-panel-controls (form state lang)
+  "The panel\\='s grouping chip, and the button that unticks the shared forms."
+  (widget-insert " ")
+  (classicist-search-tab--button
+   (concat (or (plist-get state :group) classicist-search-tab-panel-group) " ▾")
+   (lambda (event)
+     (let ((chosen (widget-choose "Group the forms by"
+                                  (mapcar (lambda (g) (cons (car g) (car g)))
+                                          classicist-search-tab--groupings)
+                                  event)))
+       (when chosen
+         (with-current-buffer form (classicist-search-tab--put :group chosen))
+         (classicist-search-tab--refresh-panel form))))
+   "Group a lemma's forms by their analyses (g)")
+  (when (cl-loop for index in (plist-get state :positive)
+                 for element from 0
+                 for row = (nth index (plist-get state :rows))
+                 thereis (seq-some (lambda (entry)
+                                     (classicist-search-tab--row-others
+                                      row (car entry) lang))
+                                   (alist-get element (plist-get state :counts))))
+    (widget-insert " ")
+    (classicist-search-tab--button
+     "untick ‡" (lambda (_) (classicist-search-tab-untick-shared))
+     "Hide the forms that are also forms of another lemma (u)"))
+  (widget-insert "\n\n"))
+
+(defun classicist-search-tab--draw-groups (form index row forms lang)
+  "Row INDEX\\='s FORMS in the panel, grouped by their analyses."
+  (let* ((data (classicist-search-tab--lemma-analyses (plist-get row :value) lang))
+         (groups (classicist-search-tab--groups
+                  forms (car data)
+                  (classicist-search-tab--group-dims
+                   (buffer-local-value 'classicist-search-tab--state form))))
+         (top (if groups (max 1 (cadr (car groups))) 1))
+         (exclude (plist-get row :exclude)))
+    (dolist (group groups)
+      (pcase-let ((`(,label ,count ,members) group))
+        (let ((keys (mapcar #'car members)))
+          (widget-insert " ")
+          (widget-create 'checkbox
+                         :notify (lambda (widget &rest _)
+                                   (classicist-search-tab--set-forms
+                                    form index keys (widget-value widget)))
+                         (not (seq-every-p (lambda (k) (member k exclude)) keys)))
+          (widget-insert
+           (format " %s%5d %s\n" (truncate-string-to-width label 10 nil ?\s) count
+                   (propertize (make-string (max 1 (round (* 6.0 count) top)) ?▇)
+                               'face 'classicist-search-tab-bar)))
+          (dolist (member (seq-take (sort (copy-sequence members)
+                                          (lambda (a b) (> (nth 2 a) (nth 2 b))))
+                                    6))
+            (widget-insert
+             (propertize (format "      %s %d\n"
+                                 (truncate-string-to-width (nth 1 member) 12)
+                                 (nth 2 member))
+                         'face (if (member (car member) exclude)
+                                   'shadow 'default))))
+          (when (> (length members) 6)
+            (widget-insert (propertize (format "      and %d more\n"
+                                               (- (length members) 6))
+                                       'face 'shadow))))))))
 
 ;;;; Where a search lives: a tab, or a workspace
 
@@ -3408,9 +4539,8 @@ first letter typed in a lemma\\='s field finds the list already there."
   (run-with-idle-timer
    0.5 nil
    (lambda ()
-     (when (and (require 'diogenes-complete nil t)
-                (fboundp 'diogenes-complete--built))
-       (ignore-errors (diogenes-complete--built "greek"))))))
+     (when (require 'diogenes-complete nil t)
+       (diogenes-complete-prepare "greek")))))
 
 (defun classicist-search-tab--new-buffers ()
   "A form, a forms panel and an empty results buffer, for a new tab."
@@ -3449,6 +4579,10 @@ In a tab-bar tab, or in a workspace: see `classicist-search-tab-container\\='."
   (interactive "P")
   (setq classicist-search-tab--forms
         (seq-filter #'buffer-live-p classicist-search-tab--forms))
+  ;; THE LAST SESSION'S TABS, offered by the first search tab of this one.
+  ;; Reopened, they are the forms below, and the newest of them is shown.
+  (unless (or new classicist-search-tab--forms)
+    (classicist-search-tab--restore))
   (let ((form (and (not new) (car classicist-search-tab--forms))))
     (if form
         (let ((place (plist-get (buffer-local-value 'classicist-search-tab--state
@@ -3478,6 +4612,32 @@ In a tab-bar tab, or in a workspace: see `classicist-search-tab-container\\='."
   "Open another search tab, with its own query, results and forms panel."
   (interactive)
   (classicist-search-tab t))
+
+(defun classicist-search-tab-discard ()
+  "Discard this tab\\='s results: stop the search, empty the results window, the
+panel\\='s counts and the authors found, and close the concordance.  The form
+is kept as it is; Clear empties the form."
+  (interactive)
+  (let ((form (classicist-search-tab--this-form)))
+    (with-current-buffer form
+      (classicist-search-tab--stop)
+      (let ((concordance (classicist-search-tab--get :concordance)))
+        (when (buffer-live-p concordance)
+          (let ((window (get-buffer-window concordance)))
+            (when (window-live-p window)
+              (set-window-buffer window (classicist-search-tab--get :results))))
+          (kill-buffer concordance)))
+      (dolist (key '(:counts :found :hide-works :concordance :searched))
+        (classicist-search-tab--put key nil))
+      (classicist-search-tab--put :passages 0)
+      (classicist-search-tab--put :hidden 0)
+      (classicist-search-tab--put :searching nil)
+      (classicist-search-tab--render))
+    (classicist-search-tab--refresh-panel form)
+    (let ((pane (buffer-local-value 'classicist-search-tab--state form)))
+      (when (buffer-live-p (plist-get pane :authors-pane))
+        (classicist-search-tab--render-authors form)))
+    (message "Results discarded")))
 
 (defun classicist-search-tab-clear ()
   "Take every row off this form."
@@ -3523,6 +4683,8 @@ In a tab-bar tab, or in a workspace: see `classicist-search-tab-container\\='."
                      :spec (list :corpus corpus
                                  :context (classicist-search-tab--get :context)
                                  :count (classicist-search-tab--get :count)
+                                 :order (classicist-search-tab--get :order)
+                                 :authors (classicist-search-tab--get :authors)
                                  :rows rows
                                  :elements elements))
                (current-buffer))))
@@ -3581,7 +4743,10 @@ In a tab-bar tab, or in a workspace: see `classicist-search-tab-container\\='."
   (classicist-search-tab--put :context (or (plist-get spec :context)
                                            "sentence"))
   (classicist-search-tab--put :count (or (plist-get spec :count) 'words))
-  (classicist-search-tab--put :authors nil)
+  (classicist-search-tab--put :order (or (plist-get spec :order)
+                                         classicist-search-tab-default-order))
+  ;; THE AUTHORS AS SAVED, none where the spec names none.
+  (classicist-search-tab--put :authors (copy-tree (plist-get spec :authors)))
   (classicist-search-tab--put
    :rows (or (plist-get spec :rows)
              (classicist-search-tab--rows-of (plist-get spec :elements))

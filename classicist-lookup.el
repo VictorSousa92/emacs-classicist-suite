@@ -2130,7 +2130,12 @@ Called after the base\='s search file loads, and again after changing any of
         (keymap-set map "<double-mouse-1>" #'ignore))
       ;; THE CONCORDANCE OF ANY SEARCH, and back from it with the same key.
       (when (fboundp 'classicist-search-concordance)
-        (keymap-set map "C-c C-v" #'classicist-search-concordance))))
+        (keymap-set map "C-c C-v" #'classicist-search-concordance))
+      ;; A RESULT'S CITATION, AND THE RESULTS TO A FILE.
+      (when (fboundp 'classicist-search-copy-citation)
+        (keymap-set map "C-c C-w" #'classicist-search-copy-citation))
+      (when (fboundp 'classicist-search-export)
+        (keymap-set map "C-c C-x" #'classicist-search-export))))
   ;; THE HEADERS AS LINKS, in every results buffer from now on.
   (add-hook 'diogenes-search-mode-hook #'classicist-search--setup-links))
 
