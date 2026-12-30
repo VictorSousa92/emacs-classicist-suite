@@ -1908,8 +1908,9 @@ how fast you click."
 (defun classicist-search-browse-passage (pos)
   "Open the passage of the result at POS in the suite\='s browser.
 
-THE BASE\='S COMMAND OPENED THE BASE\='S BROWSER.  `diogenes-search-browse-passage\='
-hands the corpus and the citation to `diogenes--browse-work\=', which shows the
+THE BASE\='S COMMAND OPENED THE BASE\='S BROWSER.
+`diogenes-search-browse-passage\=' hands the corpus and the citation to
+`diogenes--browse-work\=', which shows the
 passage in a buffer that knows nothing of the suite: no dictionaries, and the
 suite\='s lookup keys, still bound there, asking it for a language it was never
 given -- `No lookup for language unknown\='.  This does what that command does,

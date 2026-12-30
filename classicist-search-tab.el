@@ -135,6 +135,13 @@ Diogenes\\=' search box says it by a space before or after."
 of its results.")
 
 (defvar transient-display-buffer-action)
+;; DECLARED HERE FOR WHAT COMES BEFORE THEIR DEFINITIONS: the concordance's
+;; source is read by the export, which this file defines first; and three
+;; functions of the base and the completion are called where they are loaded.
+(defvar classicist-search-concordance--source)
+(declare-function diogenes--perseus-path "classicist" ())
+(declare-function diogenes-complete-prepare "diogenes-complete" (&optional lang))
+(declare-function diogenes-search-browse-passage "diogenes-search" (pos))
 (defvar crm-separator)
 
 (defconst classicist-search-tab--transient-action
