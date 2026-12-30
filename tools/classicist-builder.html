@@ -598,6 +598,32 @@
   .scol > .win + .win { border-top: 1px solid var(--rule); }
   .scol.srow > .win + .win { border-top: 0; border-left: 1px solid var(--rule); }
   .win.sform { background: #eef4ee; } .win.sform b { color: #4f7a4f; }
+  /* DRAGGING: the panes by their bodies, the borders between them, and the
+     zones that appear while a pane is carried. */
+  .searchgrid, .scol { position: relative; }
+  .searchgrid .win[data-spane] { cursor: grab; }
+  .sdiv { flex: 0 0 5px; cursor: col-resize; background: transparent; z-index: 1; }
+  .scol:not(.srow) > .sdiv { cursor: row-resize; }
+  .sdiv:hover, .tabresizing .sdiv { background: #c9c3b8; }
+  .tabresizing { user-select: none; }
+  .szone { position: absolute; display: none; align-items: center; justify-content: center;
+           border: 2px dashed #4f7a4f; background: rgba(79,122,79,.14); color: #4f7a4f;
+           font: .62rem/1.2 ui-monospace, Menlo, monospace; z-index: 2; }
+  .szone.over { background: rgba(79,122,79,.32); }
+  .tabdrag-side .szone.sside { display: flex; top: 0; bottom: 0; width: 16%; }
+  .tabdrag-side .szone[data-zone="left"] { left: 0; }
+  .tabdrag-side .szone[data-zone="right"] { right: 0; }
+  .tabdrag-results .scol > .szone { display: flex; }
+  .scol > .szone[data-zone="above"] { top: 0; left: 0; right: 35%; height: 33%; }
+  .scol > .szone[data-zone="below"] { bottom: 0; left: 0; right: 35%; height: 33%; }
+  .scol > .szone[data-zone="beside"] { top: 0; bottom: 0; right: 0; width: 32%; }
+  .stray { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; padding: .3rem .5rem;
+           font: .62rem/1.4 ui-monospace, Menlo, monospace; color: #9c968c; background: #f6f4ee;
+           border-top: 1px solid var(--rule); }
+  .stray-pane { cursor: grab; padding: 0 .4rem; border: 1px solid var(--rule); border-radius: 3px;
+                background: var(--paper); color: var(--ink); }
+  .stray .szone.shide { position: static; }
+  .tabdrag-side .stray .szone.shide { display: inline-flex; padding: 0 .6rem; }
   .win.sresults { background: #f6f4ee; } .win.sresults b { color: #7a6a3c; }
   .win.spanel { background: #f1eef6; } .win.spanel b { color: #6b5a8e; }
   .win.sauthors { background: #eef3f5; } .win.sauthors b { color: #3f6f7f; }
@@ -2971,16 +2997,41 @@ function searchGridHtml() {
   const pos = pick('p-tabresults', 'below');
   const share = Math.min(90, Math.max(10, Number(pick('p-tabshare', '55')) || 55)) / 100;
   const mid = Math.max(40, 200 - (panel !== 'nil' ? pw : 0) - (authors !== 'nil' ? aw : 0));
-  const box = (cls, title, text, flex) =>
-    `<div class="win ${cls}" style="flex: ${flex} 1 0"><b>${title}</b>${text}</div>`;
+  // A PANE THAT CAN BE DRAGGED: the forms panel and the authors pane to either
+  // side or off the picture, the results about the form.
+  const box = (cls, title, text, flex, pane) =>
+    `<div class="win ${cls}"${pane ? ` draggable="true" data-spane="${pane}"` : ''}` +
+    ` style="flex: ${flex} 1 0"><b>${title}</b>${text}</div>`;
+  // A BORDER THAT CAN BE DRAGGED, resizing what it says.
+  const border = what => `<div class="sdiv" data-resize="${what}" title="Drag to resize"></div>`;
   const form = box('sform', 'form', 'L εἰμί · W τούτων', (1 - share).toFixed(3));
-  const res = box('sresults', 'results', 'Plato, Sophista 237c &hellip;', share.toFixed(3));
+  const res = box('sresults', 'results', 'Plato, Sophista 237c &hellip;', share.toFixed(3), 'results');
   const middle = `<div class="scol${pos === 'beside' ? ' srow' : ''}" style="flex: ${mid} 1 0">` +
-                 (pos === 'above' ? res + form : form + res) + '</div>';
+                 (pos === 'above' ? res + border('share') + form : form + border('share') + res) +
+                 '<div class="szone" data-zone="above">above</div>' +
+                 '<div class="szone" data-zone="below">below</div>' +
+                 '<div class="szone" data-zone="beside">beside</div></div>';
+  const panes = { panel: box('spanel', 'forms', 'εἰμί &middot; ἦν 2', pw, 'panel'),
+                  authors: box('sauthors', 'authors', '☑ Plato', aw, 'authors') };
+  // EACH SIDE OUTERMOST FIRST, as `split-window' puts a second pane on a side
+  // between the first and the middle; and the border beside each resizes it.
   const left = [], right = [];
-  if (panel !== 'nil') (panel === 'left' ? left : right).push(box('spanel', 'forms', 'εἰμί &middot; ἦν 2', pw));
-  if (authors !== 'nil') (authors === 'left' ? left : right).push(box('sauthors', 'authors', '☑ Plato', aw));
-  return `<div class="searchgrid">${left.join('')}${middle}${right.reverse().join('')}</div>`;
+  for (const k of ['panel', 'authors']) {
+    const side = k === 'panel' ? panel : authors;
+    if (side === 'left') left.push(k); else if (side === 'right') right.push(k);
+  }
+  let row = '';
+  left.forEach(k => { row += panes[k] + border(k); });
+  row += middle;
+  right.slice().reverse().forEach(k => { row += border(k) + panes[k]; });
+  const hidden = ['panel', 'authors'].filter(k => (k === 'panel' ? panel : authors) === 'nil');
+  return `<div class="searchgrid">${row}` +
+    '<div class="szone sside" data-zone="left">left</div>' +
+    '<div class="szone sside" data-zone="right">right</div></div>' +
+    '<div class="stray"><span>Drag a pane by its body to move it, a border to resize.</span>' +
+    hidden.map(k => `<span class="stray-pane" draggable="true" data-spane="${k}">` +
+                    `${k === 'panel' ? 'forms panel' : 'authors pane'} (hidden)</span>`).join('') +
+    '<span class="szone shide" data-zone="hide">drop here to hide</span></div>';
 }
 // A STEP RUN ON SOME WINDOWS AS THOUGH THEY WERE THE SCREEN: the rules above,
 // applied inside a Reading tab or frame.  Frames a step makes join the scene.
@@ -3171,6 +3222,96 @@ document.addEventListener('input', e => {
     taken.push('stab');
   }
   render();
+});
+
+// DRAGGING IN THE SEARCH TAB'S PICTURE.  A drop or a drag sets the menus
+// under "The search tab" on the left, which then draw the picture again and
+// write the preset: the two are one setting, and the menus always say what the
+// picture shows.
+function setTabField(id, value) {
+  const box = el(id);
+  if (!box) return;
+  box.value = value;
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+}
+let tabDrag = null;
+document.addEventListener('dragstart', e => {
+  const pane = e.target.closest && e.target.closest('[data-spane]');
+  if (!pane) return;
+  tabDrag = pane.dataset.spane;
+  e.dataTransfer.setData('text/plain', tabDrag);
+  e.dataTransfer.effectAllowed = 'move';
+  document.body.classList.add(tabDrag === 'results' ? 'tabdrag-results' : 'tabdrag-side');
+});
+document.addEventListener('dragend', () => {
+  tabDrag = null;
+  document.body.classList.remove('tabdrag-results', 'tabdrag-side');
+  document.querySelectorAll('.szone.over').forEach(z => z.classList.remove('over'));
+});
+document.addEventListener('dragover', e => {
+  const zone = e.target.closest && e.target.closest('.szone');
+  if (!zone || !tabDrag) return;
+  const forResults = ['above', 'below', 'beside'].includes(zone.dataset.zone);
+  if (forResults !== (tabDrag === 'results')) return;
+  e.preventDefault();
+  zone.classList.add('over');
+});
+document.addEventListener('dragleave', e => {
+  const zone = e.target.closest && e.target.closest('.szone');
+  if (zone) zone.classList.remove('over');
+});
+document.addEventListener('drop', e => {
+  const zone = e.target.closest && e.target.closest('.szone');
+  if (!zone || !tabDrag) return;
+  e.preventDefault();
+  const where = zone.dataset.zone;
+  if (tabDrag === 'results') setTabField('p-tabresults', where);
+  else setTabField(tabDrag === 'panel' ? 'p-tabpanel' : 'p-tabauthors',
+                   where === 'hide' ? 'nil' : where);
+  document.body.classList.remove('tabdrag-results', 'tabdrag-side');
+  tabDrag = null;
+});
+// THE BORDERS: a pane's width in the columns of a frame two hundred wide, as
+// the picture draws it, and the results' share of the middle in per cent.
+let tabResize = null;
+document.addEventListener('pointerdown', e => {
+  const div = e.target.closest && e.target.closest('.sdiv');
+  if (!div) return;
+  e.preventDefault();
+  const grid = div.closest('.searchgrid');
+  tabResize = { what: div.dataset.resize, grid: grid.getBoundingClientRect(),
+                middle: div.closest('.scol') ? div.closest('.scol').getBoundingClientRect() : null };
+  document.body.classList.add('tabresizing');
+});
+document.addEventListener('pointermove', e => {
+  if (!tabResize) return;
+  const g = tabResize.grid;
+  if (tabResize.what === 'share') {
+    const m = tabResize.middle, pos = pick('p-tabresults', 'below');
+    const frac = pos === 'beside' ? (m.right - e.clientX) / m.width
+               : pos === 'above' ? (e.clientY - m.top) / m.height
+               : (m.bottom - e.clientY) / m.height;
+    setTabField('p-tabshare', String(Math.round(Math.min(90, Math.max(10, frac * 100)))));
+    return;
+  }
+  const side = pick(tabResize.what === 'panel' ? 'p-tabpanel' : 'p-tabauthors',
+                    tabResize.what === 'panel' ? 'left' : 'right');
+  const px = side === 'left' ? e.clientX - g.left : g.right - e.clientX;
+  // THE OTHER PANE ON THE SAME SIDE stands outside this one, and its width
+  // is not this one's.
+  const other = tabResize.what === 'panel' ? 'authors' : 'panel';
+  const otherSide = pick(other === 'panel' ? 'p-tabpanel' : 'p-tabauthors', other === 'panel' ? 'left' : 'right');
+  const otherCols = otherSide === side
+    ? (Number(pick(other === 'panel' ? 'p-tabpanelw' : 'p-tabwidth', other === 'panel' ? '26' : '44')) || 0) : 0;
+  const outer = (tabResize.what === 'panel') === true && otherSide === side ? 0 : otherCols;
+  const cols = Math.round(px / g.width * 200) - outer;
+  setTabField(tabResize.what === 'panel' ? 'p-tabpanelw' : 'p-tabwidth',
+              String(Math.min(90, Math.max(12, cols))));
+});
+document.addEventListener('pointerup', () => {
+  if (!tabResize) return;
+  tabResize = null;
+  document.body.classList.remove('tabresizing');
 });
 
 // A step that cannot happen yet is dimmed rather than left to do nothing:
