@@ -493,6 +493,12 @@ SKIPPED WHERE THE COMPLETION CANNOT LOAD in batch."
                              (classicist-search-tab--groups forms map '(tense)))
                      '(("pres" 5) ("aor" 3)))))))
 
+(ert-deftest classicist-search-test-letters ()
+  "A form's letters as the analyses file's index is keyed: no diacritics, lower case."
+  (should (equal (classicist-search-tab--letters "le/gw") "legw"))
+  (should (equal (classicist-search-tab--letters "'LE/GON") "legon"))
+  (should (equal (classicist-search-tab--letters "W)=") "w")))
+
 (ert-deftest classicist-search-test-other-lemmata ()
   "A form's other lemmata: its analyses' lemmata that are not the row's own."
   (let ((reads 0)

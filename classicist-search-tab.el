@@ -60,12 +60,12 @@
 (require 'cus-edit)
 (require 'classicist-query)
 
-(declare-function diogenes-read-lemma "diogenes-lemmata" (lang))
+(declare-function diogenes-read-lemma "diogenes-complete"
+                  (lang &optional prompt))
 (declare-function diogenes--select-forms "diogenes-forms"
                   (lemma lang callback &optional prompt))
 (declare-function diogenes--search-select-authors "diogenes-search"
                   (type &optional simple callback))
-(declare-function diogenes--saved-file "diogenes-search" (name))
 (declare-function diorisis--run "diorisis" (spec))
 (declare-function diorisis-read-lemma "diorisis" (&optional prompt initial))
 (declare-function diorisis-read-morphology "diorisis" (&optional prompt))
@@ -4150,7 +4150,6 @@ One of the names in `classicist-search-tab--groupings\\='."
     ("person and number" person number) ("gender" gender))
   "The ways the forms panel groups a lemma\\='s forms, and the features of each.")
 
-(declare-function diogenes--ascii-alpha-only "diogenes-utils" (str))
 (declare-function classicist--get-analyses-index "classicist-lookup" (lang))
 (declare-function classicist--parse-analyses-record "classicist-morphology"
                   (encoded-str lang))
@@ -4215,13 +4214,17 @@ several groups counts in each."
   "Blocks of the analyses file already read, by language and prefix: a hash
 from each form in the block to its line.")
 
+(defun classicist-search-tab--letters (beta)
+  "BETA\\='s letters, without its diacritics and in lower case, as the analyses
+file\\='s index is keyed.  The tab\\='s own: the base defines no function for it."
+  (downcase (replace-regexp-in-string "[^A-Za-z]" "" beta)))
+
 (defun classicist-search-tab--analysis-line (beta lang)
   "The line of the analyses file for the form BETA, or nil.
 Read through the file\\='s index, the block of its first three letters at a
 time, and kept."
-  (when (and (fboundp 'classicist--get-analyses-index)
-             (fboundp 'diogenes--ascii-alpha-only))
-    (let* ((letters (downcase (diogenes--ascii-alpha-only beta)))
+  (when (fboundp 'classicist--get-analyses-index)
+    (let* ((letters (classicist-search-tab--letters beta))
            (prefix (substring letters 0 (min 3 (length letters))))
            (block-key (concat lang "\0" prefix))
            (block (gethash block-key classicist-search-tab--analysis-blocks)))
