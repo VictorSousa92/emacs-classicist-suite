@@ -477,6 +477,35 @@ the groups in the order of their first line."
       (should (equal (mapcar #'car (classicist-search-concordance--grouped (list a b c)))
                      '("Plato" "Homerus"))))))
 
+(ert-deftest classicist-search-test-concordance-orders-and-passages ()
+  "Lines by author and by work; groups largest first; whole passages each once,
+but under each form a passage holds when grouped by form."
+  (with-temp-buffer
+    ;; TEXT FIRST: in an empty buffer a marker at 10 would be at 1, as p1 is.
+    (insert (make-string 20 ?x))
+    (let* ((p1 (copy-marker 1))
+           (a (list p1 "c1" "" "λέγει" "")) (b (list (copy-marker 10) "c2" "" "ἔλεγον" ""))
+           (c (list p1 "c1" "" "ἔλεγον" "")))
+      (setq-local classicist-search-concordance--works (make-hash-table :test #'eq))
+      (puthash a '("0059" "Plato" "Sophista") classicist-search-concordance--works)
+      (puthash b '("0012" "Homerus" "Ilias") classicist-search-concordance--works)
+      (puthash c '("0059" "Plato" "Sophista") classicist-search-concordance--works)
+      ;; BY AUTHOR, alphabetically.
+      (setq-local classicist-search-concordance--order 'author)
+      (should (equal (mapcar #'classicist-search-concordance--key (list a b))
+                     (list (classicist-query--fold "Plato" "greek")
+                           (classicist-query--fold "Homerus" "greek"))))
+      ;; GROUPS LARGEST FIRST.
+      (setq-local classicist-search-concordance--group 'form)
+      (setq-local classicist-search-concordance--by-size t)
+      (should (equal (mapcar #'car (classicist-search-concordance--grouped (list a b c)))
+                     '("ἔλεγον" "λέγει")))
+      ;; WHOLE PASSAGES: under each form when grouped by form...
+      (should (= (length (classicist-search-concordance--passages (list a b c))) 3))
+      ;; ...and each passage once otherwise, a and c being one passage.
+      (setq-local classicist-search-concordance--group nil)
+      (should (equal (classicist-search-concordance--passages (list a b c)) (list a b))))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()

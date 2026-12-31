@@ -494,6 +494,15 @@ and the forms of a group being those whose folded spelling is the same. `TAB`
 or `RET` on a heading folds or unfolds the group, and a folded group stays
 folded as new passages arrive.
 
+The concordance is also the results in another order. `p` shows its passages
+whole, copied from the results with their marks and headers, in its order and
+groups: each passage once, or under each form it holds when the lines are
+grouped by form. `s` orders by author or by work as well, alphabetically, and
+`n` puts the groups largest first. While a search runs, the concordance is
+redrawn for new passages at most once a second below a thousand lines, every
+three seconds below ten thousand and every five beyond, as the forms panel is;
+it is redrawn at once when what is hidden changes, and always at the end.
+
 ### Diorisis as a TLG query
 
 A search of Diorisis from the tab is placed as a search of the TLG is. Every
