@@ -15,9 +15,13 @@
 #
 # WHAT IT DOES TO THE NAMES.  A wiki page is addressed by its filename without
 # the extension, and the sidebar is `_Sidebar.md'.  So `docs/searching.md'
-# becomes `searching.md' at the top of the wiki, the map becomes `Home.md', and
-# the links between pages -- which are `searching.md' in docs/ -- keep working,
-# GitHub resolving a `.md' link to its page.
+# becomes `searching.md' at the top of the wiki, and the map is `Home.md'.
+#
+# THE LINKS BETWEEN PAGES LOSE THEIR `.md'.  In docs/ they are `searching.md'
+# and `keys.md#the-global-keys', which is right in the repository; in a wiki a
+# link ending in `.md' is served as the page's raw file, not as the page, so
+# they become `searching' and `keys#the-global-keys'.  This comment once said
+# GitHub resolved them, and every link on the published wiki opened raw.
 #
 # `../README.md' CANNOT WORK THERE, the wiki having no README above it, so
 # those links are rewritten to the repository's own README on the web.
@@ -46,32 +50,36 @@ if ! git clone --quiet "$wiki_url" "$work/wiki" 2>/dev/null; then
     exit 1
 fi
 
+# EVERY PAGE, Home.md the map among them.  A copy of Home.md made after this
+# loop, as there once was, put back its links unrewritten.
 for f in docs/*.md; do
     name=$(basename "$f")
-    # THE README'S LINKS, which have nowhere to point inside a wiki.
+    # THE README'S LINKS, which have nowhere to point inside a wiki; then the
+    # links between pages, `](name.md)' or `](name.md#anchor)', without the
+    # `.md'.  A link with a scheme or a path in it is left alone, only a bare
+    # page name matching.
     sed -e "s#\.\./README\.md#$web/blob/main/README.md#g" \
+        -e 's|](\([A-Za-z0-9_-]*\)\.md\(#[^)]*\)\{0,1\})|](\1\2)|g' \
         "$f" > "$work/wiki/$name"
 done
 
-# THE MAP AS THE WIKI'S FRONT PAGE, taken from the README's own table so the
-# two cannot say different things.
-if [ -f docs/Home.md ]; then
-    cp docs/Home.md "$work/wiki/Home.md"
-fi
-
 cd "$work/wiki"
+# STAGED FIRST, so that a new page counts: `git diff' alone shows only files
+# the wiki already has, and a first publication showed nothing.
+git add -A
 if [ "${1:-}" = "--check" ]; then
-    git --no-pager diff --stat
+    git --no-pager diff --cached --stat
+    echo "   links between pages, as the wiki will have them:"
+    grep -oh '](\([A-Za-z0-9_-]*\)\(#[^)]*\)\{0,1\})' *.md | sort | uniq -c | sort -rn | head -12
     echo "   (--check: nothing pushed)"
     exit 0
 fi
 
-if git diff --quiet; then
+if git diff --cached --quiet; then
     echo "   the wiki is already up to date"
     exit 0
 fi
 
-git add -A
 git commit --quiet -m "Generated from docs/ at $(cd - >/dev/null && git rev-parse --short HEAD)"
 git push --quiet
 echo "   pushed $(ls *.md | wc -l) pages"
