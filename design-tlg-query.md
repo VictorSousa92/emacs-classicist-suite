@@ -373,6 +373,14 @@ and `classicist-search-tab-show-keys` sets whether they are shown at first.
 stopped, its buffers and its tab or workspace closed, and the tab left out of
 those kept for the next start, after asking where there are results; with a
 prefix argument it closes only the tab or workspace and keeps the search.
+After a stop the Stop button reads Resume, and `C-c C-g` resumes. The
+resumed search keeps what the stopped one found, at the top of its own
+results, but for the passages of the author it stopped in: a search cannot
+begin within an author, and that author is searched again from its start.
+It searches the authors not yet done, the chosen ones or the whole corpus's,
+less those whose passages are all there; an author before the stop with no
+passage is searched again and finds none again, and for a lemma the index
+passes over it. A Diorisis search is not stopped partway, and is not resumed.
 Stop (`C-c C-g`, in the form and in the results) ends the search where it is
 and keeps what it has found: the process is ended, and its sentinel counts
 what has arrived as at the end of any search, so that the forms panel and the

@@ -585,6 +585,51 @@ passage adds only its own lines."
       (should (= drawn 2))
       (should-not (gethash 'x classicist-search-tab--pending)))))
 
+(defun classicist-search-test--stopped-results ()
+  "A results buffer stopped in Aristotle, after two passages of Plato."
+  (let ((buffer (generate-new-buffer " *test results*"))
+        (passage (lambda (head word)
+                   (concat (propertize head 'header t)
+                           "ὅτι " (propertize word 'match t)
+                           " οὕτως\n\n______________________________\n"))))
+    (with-current-buffer buffer
+      (insert (funcall passage "\nPlato Phil. (c. 5-4 B.C.), Sophista (0059: 007)\nline 1\n\n" "λέγει")
+              (funcall passage "\nPlato Phil., Sophista\nline 2\n\n" "ἔλεγον")
+              (funcall passage "\nAristoteles Phil. (4 B.C.), Metaphysica (0086: 025)\nline 1\n\n" "λέγω")))
+    buffer))
+
+(ert-deftest classicist-search-test-resume-split ()
+  "A stopped search keeps its passages before the author it stopped in, and
+counts the authors before that one as done."
+  (let ((results (classicist-search-test--stopped-results)))
+    (unwind-protect
+        (pcase-let ((`(,text . ,done) (classicist-search-tab--resume-split results)))
+          (should (equal done '("0059")))
+          (should (string-search "Sophista" text))
+          (should (string-search "ἔλεγον" text))
+          (should-not (string-search "Metaphysica" text)))
+      (kill-buffer results))))
+
+(ert-deftest classicist-search-test-resume ()
+  "Resuming searches the authors not yet done, the passages kept for the top."
+  (let ((results (classicist-search-test--stopped-results))
+        (form (generate-new-buffer " *test form*"))
+        (ran nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'classicist-search-tab-run)
+                   (lambda () (setq ran (buffer-local-value 'classicist-search-tab--state form)))))
+          (with-current-buffer form
+            (classicist-search-form-mode)
+            (setq-local classicist-search-tab--state
+                        (list :results results :stopped t :corpus "tlg"
+                              :authors (list :type "tlg" :authors ["0059" "0086" "0012"])))
+            (classicist-search-tab-resume))
+          (should ran)
+          (should (equal (plist-get (plist-get ran :resume-authors) :authors) ["0086" "0012"]))
+          (should (string-search "ἔλεγον" (plist-get ran :resume-text)))
+          (should-not (string-search "Metaphysica" (plist-get ran :resume-text))))
+      (kill-buffer results) (kill-buffer form))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()
