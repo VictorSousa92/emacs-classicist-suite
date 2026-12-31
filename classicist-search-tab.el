@@ -2051,6 +2051,11 @@ left is kept, and the new language\\='s own query, if it had one, comes back."
 
 ;;;; Running it
 
+(defun classicist-search-tab--at-places (places)
+  "The form\\='s rows at PLACES, as they are now."
+  (let ((all (classicist-search-tab--get :rows)))
+    (delq nil (mapcar (lambda (place) (and place (nth place all))) places))))
+
 (defun classicist-search-tab--filled (rows)
   "The ROWS that say something."
   (seq-remove (lambda (row) (string-empty-p (or (plist-get row :value) "")))
@@ -2185,8 +2190,14 @@ and a count belonging to an earlier number does nothing."
   "Search for this form\\='s query."
   (interactive)
   (classicist-search-tab--sync)
-  (let ((rows (classicist-search-tab--filled
-               (classicist-search-tab--get :rows))))
+  (let* ((rows (classicist-search-tab--filled
+                (classicist-search-tab--get :rows)))
+         ;; WHERE EACH ROW IS, for after the redraw below, which reads the
+         ;; fields into new rows: the rows taken here are then none of the
+         ;; form's, and everything that finds a row by its place -- the forms
+         ;; panel first -- found nothing.
+         (places (let ((all (classicist-search-tab--get :rows)))
+                   (mapcar (lambda (row) (seq-position all row #'eq)) rows))))
     (unless rows (user-error "Nothing to search for"))
     (when (seq-every-p (lambda (row) (plist-get row :negate)) rows)
       (user-error "Nothing that must appear"))
@@ -2202,6 +2213,7 @@ and a count belonging to an earlier number does nothing."
     (classicist-search-tab--put :searched-authors
                                 (copy-tree (classicist-search-tab--get :authors)))
     (classicist-search-tab--render)
+    (setq rows (classicist-search-tab--at-places places))
     ;; THE LAYOUT AND THE RESULTS ALREADY THERE, so that the new results can
     ;; be told from the old and put back where they belong.
     (classicist-search-tab--put :layout (current-window-configuration))
@@ -2250,7 +2262,14 @@ and a count belonging to an earlier number does nothing."
     (classicist-search-tab--put :counts nil)
     (classicist-search-tab--put :passages 0)
     (classicist-search-tab--put :hidden 0)
-    (classicist-search-tab--refresh-panel (current-buffer))
+    ;; THE PANEL ONCE THE SEARCH HAS STARTED, when Emacs is next free: drawn
+    ;; here, every form with its check for another lemma, the first time in a
+    ;; session reading the analyses file, held back the start of the search
+    ;; itself.  Perl prepares while it is drawn.
+    (let ((form (current-buffer)))
+      (run-with-idle-timer 0 nil (lambda ()
+                                   (when (buffer-live-p form)
+                                     (classicist-search-tab--refresh-panel form)))))
     (with-current-buffer query
       (setq classicist-query--elements elements
             classicist-query--corpus corpus)
@@ -2725,6 +2744,21 @@ the latest says how far through the corpus the search is."
               "")
             (if latest (format ", at %s, %s" (nth 1 latest) (nth 2 latest)) ""))))
 
+(defun classicist-search-tab--occurrences (state)
+  "How many times STATE\\='s one element occurs in the passages so far, or nil.
+
+AN OCCURRENCE IS A RESULT, and a passage holding two forms of the lemma is two
+results in one entry, both marked: the sum of the forms panel\\='s counts, the
+unticked forms left out with their hidden passages.  For a search of several
+elements, a result is a passage where they stand together, and this is nil."
+  (let ((positive (plist-get state :positive)))
+    (when (and (= (length positive) 1) (car positive))
+      (let* ((row (nth (car positive) (plist-get state :rows)))
+             (exclude (plist-get row :exclude)))
+        (apply #'+ (mapcar (lambda (entry)
+                             (if (member (car entry) exclude) 0 (nth 2 entry)))
+                           (alist-get 0 (plist-get state :counts))))))))
+
 (defun classicist-search-tab--results-header (form results)
   "Give RESULTS a header line: how many passages, how many shown, from whom.
 While the search runs as well, `so far' saying that it is not done."
@@ -2744,11 +2778,20 @@ While the search runs as well, `so far' saying that it is not done."
         (setq-local header-line-format
                     (list
                      (propertize
-                      (format " %d passage%s%s%s · %s · within %s"
-                              passages (if (= passages 1) "" "s")
-                              (if (> hidden 0)
-                                  (format ", %d shown" (- passages hidden))
-                                "")
+                      (format " %s%s · %s · within %s"
+                              (let ((occurrences (classicist-search-tab--occurrences state))
+                                    (shown (- passages hidden)))
+                                (if occurrences
+                                    ;; OCCURRENCES IN PASSAGES, for one element.
+                                    (format "%d occurrence%s in %d passage%s%s"
+                                            occurrences (if (= occurrences 1) "" "s")
+                                            shown (if (= shown 1) "" "s")
+                                            (if (> hidden 0)
+                                                (format " (%d hidden)" hidden) ""))
+                                  (format "%d passage%s%s"
+                                          passages (if (= passages 1) "" "s")
+                                          (if (> hidden 0)
+                                              (format ", %d shown" shown) ""))))
                               (if (plist-get state :searching)
                                   (classicist-search-tab--progress state)
                                 "")
@@ -3953,6 +3996,7 @@ or workspace selected."
 (defcustom classicist-search-tab-warnings-ignore
   '("\\`>>ARRAY(0x[0-9a-f]+)\\'"
     "\\`Process diogenes-[a-z-]+ stderr finished\\'"
+    "\\`WARNING: Diogenes found [0-9]+ extra instances? of "
     "\\`[ \t]*\\'")
   "Lines of Diogenes\\=' warnings that say nothing, as regexps, left out of the
 count in a search\\='s header line.
@@ -3960,7 +4004,12 @@ count in a search\\='s header line.
 The first is a debugging line Diogenes::Indexed prints on every search that
 goes by the TLG\\='s index (`print STDERR \">>\", $self->{seen_author_list}\\=' in
 do_word_search): the address of a list, and nothing wrong.  The second Emacs
-writes when the process that reads the warnings ends."
+writes when the process that reads the warnings ends.  The third is Diogenes
+counting, work by work, the matches of a lemma\\='s one pattern against each
+form\\='s entry in the index: a match given to the wrong form makes it find an
+`extra instance\\=' of one.  Measured on Pindar: three such warnings with the
+forms searched as one set and none with a pattern per form, and the same hits
+both ways, every word marked on the same line."
   :type '(repeat regexp)
   :group 'classicist-search-tab)
 
@@ -4122,11 +4171,9 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                  (let ((others (classicist-search-tab--row-others row key lang)))
                    (when others
                      (widget-insert
-                      (propertize (truncate-string-to-width
-                                   (concat "      also " (string-join others ", "))
-                                   (max 12 (1- classicist-search-tab-panel-width)))
-                                  'face 'shadow)
-                      "\n"))))))
+                      (propertize (classicist-search-tab--could-also-be
+                                   others (max 16 (1- classicist-search-tab-panel-width)))
+                                  'face 'shadow)))))))
              (widget-insert
               (propertize (format "      total %d\n\n"
                                   (apply #'+ (mapcar (lambda (e) (nth 2 e))
@@ -4303,6 +4350,45 @@ time, and kept."
 (defvar classicist-search-tab--others (make-hash-table :test #'equal)
   "The other lemmata of each form already asked about.")
 
+(defun classicist-search-tab--could-also-be (others width)
+  "The note under a shared form: OTHERS, (LEMMA . ANALYSES), laid out by meaning.
+The lemma on a line of its own, each analysis on the next, joined by `or\\=':
+the analyses are the point of the note, and short enough for the narrowest
+panel, where wrapping at words cut through them.  Only an analysis wider than
+WIDTH is cut."
+  (concat
+   "      could also be\n"
+   (mapconcat
+    (lambda (other)
+      (concat "        " (car other) (if (cdr other) "," "") "\n"
+              (mapconcat (lambda (analysis)
+                           (concat (truncate-string-to-width analysis width)
+                                   "\n"))
+                         (cl-loop for analysis in (cdr other)
+                                  for first = t then nil
+                                  collect (concat (if first "          " "          or ")
+                                                  analysis))
+                         "")))
+    others "")))
+
+(defun classicist-search-tab--others-said (pairs)
+  "PAIRS of another lemma and an analysis of the form under it, as (LEMMA .
+ANALYSES), each lemma once and each analysis once.  WHAT THE FORM WOULD BE, in
+Perseus\\='s own terms, so that the note does not read as if the form were that
+lemma: the analyses name no part of speech, and for a declined form could not
+tell a noun from an adjective."
+  (let ((order nil) (infos (make-hash-table :test #'equal)))
+    (dolist (pair pairs)
+      (unless (gethash (car pair) infos)
+        (push (car pair) order)
+        (puthash (car pair) (list :none) infos))
+      (let ((info (and (cdr pair) (string-trim (cdr pair)))))
+        (when (and info (not (string-empty-p info))
+                   (not (member info (gethash (car pair) infos))))
+          (puthash (car pair) (append (gethash (car pair) infos) (list info)) infos))))
+    (mapcar (lambda (lemma) (cons lemma (remq :none (gethash lemma infos))))
+            (nreverse order))))
+
 (defun classicist-search-tab--other-lemmata (beta raws lang)
   "The lemmata other than RAWS that the form BETA is also a form of, as shown."
   (let* ((cache-key (concat lang "\0" beta "\0" (string-join raws " ")))
@@ -4317,7 +4403,7 @@ time, and kept."
              (record (and line (ignore-errors
                                  (classicist--parse-analyses-record line lang))))
              (own (mapcar #'classicist-search-tab--lemma-norm raws))
-             (others (seq-uniq
+             (others (classicist-search-tab--others-said
                       (delq nil
                             (mapcar (lambda (a)
                                       (let ((lemma (classicist--lemma-of-field
@@ -4325,7 +4411,8 @@ time, and kept."
                                         (unless (member (classicist-search-tab--lemma-norm
                                                          lemma)
                                                         own)
-                                          (or (plist-get a :display) lemma))))
+                                          (cons (or (plist-get a :display) lemma)
+                                                (plist-get a :info)))))
                                     (plist-get record :analyses))))))
         (puthash cache-key (or others 'none) classicist-search-tab--others)
         others))))
@@ -4540,10 +4627,16 @@ filtering once."
   "Call the place of the form in the selected window NAME.
 UNIQUE, a workspace being found by its name: two searches of the same words
 would otherwise be one."
-  (let ((name (if (equal name (classicist-search-tab--get :tab))
-                  name
-                (classicist-search-tab--place-unique name))))
-    (classicist-search-tab--place-rename name)
+  (let* ((current (classicist-search-tab--place-current))
+         (name (if (or (equal name (classicist-search-tab--get :tab))
+                       (equal name current))
+                   name
+                 (classicist-search-tab--place-unique name))))
+    ;; NOT RENAMED TO ITS OWN NAME.  A second search of the same words in a
+    ;; tab gives it the name it has, and persp-mode took the rename for a clash
+    ;; with an existing workspace -- the one on screen -- at every search.
+    (unless (equal name current)
+      (classicist-search-tab--place-rename name))
     (classicist-search-tab--put :tab name)))
 
 (defun classicist-search-tab--show-form (form)

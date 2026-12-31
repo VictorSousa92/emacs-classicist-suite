@@ -250,6 +250,8 @@ SKIPPED WHERE THE LOOKUP CANNOT LOAD in batch, which needs the base."
               (goto-char (point-max))
               (insert ">>ARRAY(0x5604050fa378)\n\n"
                       "Process diogenes-search stderr finished\n"
+                      "WARNING: Diogenes found 1 extra instance of LE/GW in author 0033, work 002. \n"
+                      "WARNING: Diogenes found 2 extra instances of LE/GEI in author 0085, work 011. \n"
                       "TOUTWN is not in the word-list!\n"))
             (should (= (classicist-search-tab--warnings-since start) 1))))
       (kill-buffer buffer))))
@@ -508,6 +510,78 @@ rest at 0 by their Greek; a counted form not listed twice."
                           nil '(("λεγω" . "λέγω") ("λεγει" . "λέγει"))))
                  '(0 0))))
 
+(ert-deftest classicist-search-test-rename-own-name ()
+  "A place is not renamed to the name it has; another place's name is made unique."
+  (let ((renamed nil) (places '("λέγω · TLG" "Emacs")) (current "λέγω · TLG"))
+    (cl-letf (((symbol-function 'classicist-search-tab--place-current) (lambda () current))
+              ((symbol-function 'classicist-search-tab--place-names) (lambda () places))
+              ((symbol-function 'classicist-search-tab--place-rename)
+               (lambda (name) (push name renamed))))
+      (with-temp-buffer
+        (setq-local classicist-search-tab--state (list :tab "λέγω · TLG"))
+        ;; THE SAME WORDS AGAIN: no rename at all.
+        (classicist-search-tab--rename-tab "λέγω · TLG")
+        (should-not renamed)
+        ;; REOPENED: the place has the name, the tab has not recorded it.
+        (setq-local classicist-search-tab--state (list :tab nil))
+        (classicist-search-tab--rename-tab "λέγω · TLG")
+        (should-not renamed)
+        (should (equal (plist-get classicist-search-tab--state :tab) "λέγω · TLG"))
+        ;; A NEW TAB, ANOTHER PLACE'S NAME: made unique.
+        (setq current "Emacs")
+        (setq-local classicist-search-tab--state (list :tab nil))
+        (classicist-search-tab--rename-tab "λέγω · TLG")
+        (should (equal renamed '("λέγω · TLG 2")))))))
+
+(ert-deftest classicist-search-test-rows-after-redraw ()
+  "The rows searched are the form's own after a redraw makes new ones, found by place."
+  (with-temp-buffer
+    (let* ((a (list :kind 'lemma :value "λέγω"))
+           (b (list :kind 'word :value ""))
+           (c (list :kind 'word :value "τούτων")))
+      (setq-local classicist-search-tab--state (list :rows (list a b c)))
+      (let* ((rows (classicist-search-tab--filled (list a b c)))
+             (places (mapcar (lambda (row) (seq-position (list a b c) row #'eq)) rows)))
+        (should (equal places '(0 2)))
+        ;; THE REDRAW: the fields read into new rows.
+        (setq-local classicist-search-tab--state
+                    (list :rows (mapcar #'copy-sequence (list a b c))))
+        (let ((again (classicist-search-tab--at-places places))
+              (all (plist-get classicist-search-tab--state :rows)))
+          (should (eq (nth 0 again) (nth 0 all)))
+          (should (eq (nth 1 again) (nth 2 all)))
+          (should (equal (mapcar (lambda (row) (seq-position all row #'eq)) again)
+                         '(0 2))))))))
+
+(ert-deftest classicist-search-test-others-said ()
+  "Another lemma with what the form would be under it, each lemma and analysis once,
+laid out by meaning within the panel's width."
+  (let ((others (classicist-search-tab--others-said
+                 '(("ἔλεγος" . "masc acc sg") ("ἔλεγος" . "fem acc sg")
+                   ("ἔλεγος" . "masc acc sg") ("ἐλεγεῖον" . nil)))))
+    (should (equal others '(("ἔλεγος" "masc acc sg" "fem acc sg") ("ἐλεγεῖον"))))
+    (let ((note (classicist-search-tab--could-also-be others 25)))
+      (should (equal note (concat "      could also be\n"
+                                  "        ἔλεγος,\n"
+                                  "          masc acc sg\n"
+                                  "          or fem acc sg\n"
+                                  "        ἐλεγεῖον\n")))
+      (should (seq-every-p (lambda (line) (<= (string-width line) 25))
+                           (split-string note "\n" t)))))
+  (should-not (classicist-search-tab--others-said nil)))
+
+(ert-deftest classicist-search-test-occurrences ()
+  "Occurrences for one element, the unticked forms left out; none for several."
+  (let ((state (list :positive '(0)
+                     :rows (list (list :kind 'lemma :value "λέγω" :exclude '("λεγει")))
+                     :counts '((0 ("λεγω" "λέγω" 5) ("λεγει" "λέγει" 2) ("ελεγον" "ἔλεγον" 3))))))
+    (should (= (classicist-search-tab--occurrences state) 8))
+    ;; NOTHING COUNTED YET.
+    (should (= (classicist-search-tab--occurrences (plist-put (copy-sequence state) :counts nil)) 0))
+    ;; SEVERAL ELEMENTS: a result is a passage.
+    (should-not (classicist-search-tab--occurrences
+                 (plist-put (copy-sequence state) :positive '(0 1))))))
+
 (ert-deftest classicist-search-test-letters ()
   "A form's letters as the analyses file's index is keyed: no diacritics, lower case."
   (should (equal (classicist-search-tab--letters "le/gw") "legw"))
@@ -523,11 +597,12 @@ rest at 0 by their Greek; a counted form not listed twice."
               ((symbol-function 'classicist--parse-analyses-record)
                (lambda (_line _lang)
                  '(:analyses ((:lemma "w)=,ei)mi/" :display "εἰμί")
-                              (:lemma "w)=,w)=" :display "ὦ")))))
+                              (:lemma "w)=,w)=" :display "ὦ" :info "exclam")))))
               ((symbol-function 'classicist--lemma-of-field)
                (lambda (field) (cadr (split-string field ",")))))
+      ;; THE OTHER LEMMA WITH WHAT THE FORM WOULD BE UNDER IT.
       (should (equal (classicist-search-tab--other-lemmata "w)=" '("ei)mi/") "greek")
-                     '("ὦ")))
+                     '(("ὦ" "exclam"))))
       ;; ASKED AGAIN, NOT READ AGAIN.
       (classicist-search-tab--other-lemmata "w)=" '("ei)mi/") "greek")
       (should (= reads 1))
