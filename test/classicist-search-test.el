@@ -630,6 +630,26 @@ counts the authors before that one as done."
           (should-not (string-search "Metaphysica" (plist-get ran :resume-text))))
       (kill-buffer results) (kill-buffer form))))
 
+(ert-deftest classicist-search-test-analyses-abbreviated ()
+  "Perseus's analyses as the grammars abbreviate them, a note in parentheses
+left as written, and a long one wrapped within the width, nothing lost."
+  (let ((classicist-search-tab-panel-analyses 'abbreviated))
+    (should (equal (classicist-search-tab--analysis-said "masc/neut nom/voc/acc sg (epic ionic)")
+                   "m./n. nom./voc./acc. sg. (epic ionic)"))
+    (should (equal (classicist-search-tab--analysis-said "pres ind act 3rd sg")
+                   "pres. ind. act. 3rd sg."))
+    (let ((lines (classicist-search-tab--wrap
+                  (classicist-search-tab--analysis-said "masc/neut nom/voc/acc sg (epic ionic)")
+                  "        or " "           " 25)))
+      (should (> (length lines) 1))
+      ;; THE NOTE ON ONE LINE.
+      (should (seq-some (lambda (l) (string-search "(epic ionic)" l)) lines))
+      (should (seq-every-p (lambda (l) (<= (string-width (string-trim-right l "\n")) 25)) lines))
+      (should (equal (string-join (split-string (apply #'concat lines) "[ \n]+" t) " ")
+                     "or m./n. nom./voc./acc. sg. (epic ionic)"))))
+  (let ((classicist-search-tab-panel-analyses 'as-written))
+    (should (equal (classicist-search-tab--analysis-said "fem gen pl") "fem gen pl"))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()
@@ -752,8 +772,8 @@ laid out by meaning within the panel's width."
     (let ((note (classicist-search-tab--could-also-be others 25)))
       (should (equal note (concat "      could also be\n"
                                   "        ἔλεγος,\n"
-                                  "          masc acc sg\n"
-                                  "          or fem acc sg\n"
+                                  "        m. acc. sg.\n"
+                                  "        or f. acc. sg.\n"
                                   "        ἐλεγεῖον\n")))
       (should (seq-every-p (lambda (line) (<= (string-width line) 25))
                            (split-string note "\n" t)))))
