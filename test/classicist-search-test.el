@@ -700,6 +700,21 @@ unless asked not to."
       (classicist-search-tab-nav-mode 1))
     (should-not (assq 'classicist-search-tab-button face-remapping-alist))))
 
+(ert-deftest classicist-search-test-clickable-choices ()
+  "A prompt is the suite's by its command's name or by its buffer's mode."
+  (require 'classicist-choices)
+  (should (classicist-choices--ours-p 'diogenes-browse-tlg nil))
+  (should (classicist-choices--ours-p 'classicist-search-tab-results-order nil))
+  (should-not (classicist-choices--ours-p 'find-file nil))
+  (should-not (classicist-choices--ours-p nil nil))
+  ;; A BUTTON OF THE TAB, which runs as a click on a widget.
+  (with-temp-buffer
+    (classicist-search-form-mode)
+    (should (classicist-choices--ours-p 'widget-button-click (current-buffer))))
+  (with-temp-buffer
+    (fundamental-mode)
+    (should-not (classicist-choices--ours-p 'widget-button-click (current-buffer)))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()
