@@ -58,6 +58,9 @@
 ;; CUSTOMIZE'S BUTTON FACES, which the chips inherit: Doom's themes define them,
 ;; and in plain Emacs only cus-edit does.
 (require 'cus-edit)
+;; THE COLOURS OF THE FIELDS AND BUTTONS are worked out from the theme's with
+;; Emacs's own `color.el', small and always there.
+(require 'color)
 (require 'classicist-query)
 
 (declare-function diogenes-read-lemma "diogenes-complete"
