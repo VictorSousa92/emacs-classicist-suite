@@ -4977,25 +4977,87 @@ time, and kept."
 (defvar classicist-search-tab--others (make-hash-table :test #'equal)
   "The other lemmata of each form already asked about.")
 
+(defcustom classicist-search-tab-panel-analyses 'abbreviated
+  "How the forms panel writes the analyses under a form shared with another lemma.
+`abbreviated\\=': as the grammars abbreviate, \"m./n. gen. pl.\" for Perseus\\='s
+\"masc/neut gen pl\", so that they fit the panel; a note in parentheses,
+\"(epic ionic)\", left as Perseus writes it.  `as-written\\=': as Perseus
+writes them."
+  :type '(choice (const :tag "Abbreviated, as in the grammars" abbreviated)
+                 (const :tag "As Perseus writes them" as-written))
+  :group 'classicist-search-tab)
+
+(defconst classicist-search-tab--analysis-abbreviations
+  '(("masc" . "m.") ("fem" . "f.") ("neut" . "n.")
+    ("nom" . "nom.") ("gen" . "gen.") ("dat" . "dat.") ("acc" . "acc.")
+    ("voc" . "voc.") ("sg" . "sg.") ("pl" . "pl.") ("dual" . "du.")
+    ("pres" . "pres.") ("imperf" . "impf.") ("fut" . "fut.") ("aor" . "aor.")
+    ("perf" . "pf.") ("plup" . "plpf.") ("futperf" . "fut. pf.")
+    ("ind" . "ind.") ("subj" . "subj.") ("opt" . "opt.") ("imperat" . "imper.")
+    ("inf" . "inf.") ("part" . "part.") ("act" . "act.") ("mid" . "mid.")
+    ("pass" . "pass.") ("mp" . "mid./pass.") ("comp" . "comp.")
+    ("superl" . "superl.") ("adverbial" . "adv.") ("indeclform" . "indecl."))
+  "Perseus\\='s words in an analysis, as the grammars abbreviate them.
+A word not here is left as it is: the persons, 1st 2nd 3rd, among them.")
+
+(defun classicist-search-tab--analysis-said (analysis)
+  "ANALYSIS as the forms panel writes it: abbreviated as the grammars do,
+under `classicist-search-tab-panel-analyses\\=', each part between slashes
+apart, and words within parentheses left as they are."
+  (if (eq classicist-search-tab-panel-analyses 'as-written)
+      analysis
+    (let ((depth 0))
+      (mapconcat
+       (lambda (word)
+         (prog1
+             (if (or (> depth 0) (string-prefix-p "(" word))
+                 word
+               (mapconcat (lambda (part)
+                            (or (cdr (assoc part classicist-search-tab--analysis-abbreviations))
+                                part))
+                          (split-string word "/") "/"))
+           (setq depth (+ depth (cl-count ?\( word) (- (cl-count ?\) word))))))
+       (split-string analysis " " t) " "))))
+
+(defun classicist-search-tab--wrap (text first next width)
+  "TEXT on lines of WIDTH, the first begun with FIRST and the others with NEXT,
+broken at its spaces; a word too long for a line of its own is cut."
+  (let ((lines nil) (line first) (empty t)
+        ;; A NOTE IN PARENTHESES KEPT WHOLE, one word for the wrapping.
+        (words (let ((words nil) (depth 0))
+                 (dolist (word (split-string text " " t))
+                   (if (and (> depth 0) words)
+                       (setcar words (concat (car words) " " word))
+                     (push word words))
+                   (setq depth (+ depth (cl-count ?\( word) (- (cl-count ?\) word)))))
+                 (nreverse words))))
+    (dolist (word words)
+      (let ((longer (if empty (concat line word) (concat line " " word))))
+        (if (or empty (<= (string-width longer) width))
+            (setq line longer empty nil)
+          (push line lines)
+          (setq line (concat next word)))))
+    (push line lines)
+    (mapcar (lambda (l) (concat (truncate-string-to-width l width) "\n"))
+            (nreverse lines))))
+
 (defun classicist-search-tab--could-also-be (others width)
   "The note under a shared form: OTHERS, (LEMMA . ANALYSES), laid out by meaning.
-The lemma on a line of its own, each analysis on the next, joined by `or\\=':
-the analyses are the point of the note, and short enough for the narrowest
-panel, where wrapping at words cut through them.  Only an analysis wider than
-WIDTH is cut."
+The lemma on a line of its own, each analysis on the next, joined by `or\\=',
+abbreviated as the grammars do and wrapped at its spaces within WIDTH: the
+analyses are the point of the note, and the panel is narrow."
   (concat
    "      could also be\n"
    (mapconcat
     (lambda (other)
       (concat "        " (car other) (if (cdr other) "," "") "\n"
-              (mapconcat (lambda (analysis)
-                           (concat (truncate-string-to-width analysis width)
-                                   "\n"))
-                         (cl-loop for analysis in (cdr other)
-                                  for first = t then nil
-                                  collect (concat (if first "          " "          or ")
-                                                  analysis))
-                         "")))
+              (apply #'concat
+                     (cl-loop for analysis in (cdr other)
+                              for first = t then nil
+                              append (classicist-search-tab--wrap
+                                      (classicist-search-tab--analysis-said analysis)
+                                      (if first "        " "        or ")
+                                      "           " width)))))
     others "")))
 
 (defun classicist-search-tab--others-said (pairs)
