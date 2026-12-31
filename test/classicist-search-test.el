@@ -650,6 +650,25 @@ left as written, and a long one wrapped within the width, nothing lost."
   (let ((classicist-search-tab-panel-analyses 'as-written))
     (should (equal (classicist-search-tab--analysis-said "fem gen pl") "fem gen pl"))))
 
+(ert-deftest classicist-search-test-global-keys-taken ()
+  "A global key under a prefix that is a command is left out, the rest bound,
+and no error stops the loading."
+  (skip-unless (ignore-errors (require 'classicist-lookup) t))
+  (let ((old (current-global-map))
+        (map (make-sparse-keymap)))
+    (unwind-protect
+        (progn
+          (use-global-map map)
+          ;; `C-c l' A COMMAND, as Spacemacs's Org layer has it.
+          (keymap-set map "C-c l" #'ignore)
+          (let ((classicist-global-keys '(("C-c l l" . ignore) ("C-c y x" . ignore)))
+                (classicist-global-mouse-keys nil)
+                (classicist-leader-keys nil))
+            (classicist-install-global-keys))
+          (should (eq (keymap-lookup map "C-c y x") #'ignore))
+          (should (eq (keymap-lookup map "C-c l") #'ignore)))
+      (use-global-map old))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()

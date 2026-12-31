@@ -1782,16 +1782,30 @@ With a prefix argument, ask which dictionary."
 is a leader.
 Called at load, and again after changing either option."
   (interactive)
-  (dolist (cell classicist-global-keys)
-    (when (and (car cell) (cdr cell))
-      (keymap-global-set (car cell) (cdr cell))))
-  ;; AND THE GESTURES, wrapped so that point reaches the click before the
-  ;; command does.
-  (when (fboundp 'classicist-browser--at-click)
-    (dolist (cell classicist-global-mouse-keys)
+  ;; A KEY THAT CANNOT BE BOUND IS LEFT OUT, and said once: under Spacemacs,
+  ;; with Org, `C-c l' is `org-store-link', a command, and the first of these
+  ;; keys raised an error that stopped the suite loading -- so that Diogenes
+  ;; did not open at all.
+  (let ((taken nil))
+    (dolist (cell classicist-global-keys)
       (when (and (car cell) (cdr cell))
-        (keymap-global-set (car cell)
-                           (classicist-browser--at-click (cdr cell))))))
+        (condition-case nil
+            (keymap-global-set (car cell) (cdr cell))
+          (error (push (car cell) taken)))))
+    ;; AND THE GESTURES, wrapped so that point reaches the click before the
+    ;; command does.
+    (when (fboundp 'classicist-browser--at-click)
+      (dolist (cell classicist-global-mouse-keys)
+        (when (and (car cell) (cdr cell))
+          (condition-case nil
+              (keymap-global-set (car cell)
+                                 (classicist-browser--at-click (cdr cell)))
+            (error (push (car cell) taken))))))
+    (when taken
+      (message "Classicist: %s not bound, a key before %s being a command already; \
+`classicist-global-keys' chooses others"
+               (string-join (nreverse taken) ", ")
+               (if (cdr taken) "them" "it"))))
   (classicist--install-leader-keys))
 
 (defun classicist--install-leader-keys ()
