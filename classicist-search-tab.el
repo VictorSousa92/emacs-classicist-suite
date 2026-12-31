@@ -3493,6 +3493,20 @@ search\\='s results or its concordance."
   "The order of the lines: `corpus', or by the word `after', the word
 `before', or the `hit' itself.")
 
+(defvar-local classicist-search-concordance--group nil
+  "How the lines are grouped: nil, or by `form\\=', `author\\=' or `work\\='.")
+
+(defvar-local classicist-search-concordance--folded nil
+  "The headings of the groups folded, as their labels.")
+
+(defvar-local classicist-search-concordance--works nil
+  "Each record\\='s (KEY AUTHOR WORK), from its passage\\='s header, by record.")
+
+(defconst classicist-search-concordance--groups
+  '((nil . "") (form . " · grouped by form") (author . " · grouped by author")
+    (work . " · grouped by work"))
+  "The groupings of the concordance, and how its header line says each.")
+
 (defconst classicist-search-concordance--orders
   '((corpus . "in corpus order") (after . "by the word after")
     (before . "by the word before") (hit . "by the form found"))
@@ -3545,6 +3559,52 @@ of the body to the last."
                  (buffer-substring-no-properties first last))
                 (classicist-search-concordance--flat right)))))))
 
+(defun classicist-search-concordance--records (start end separate)
+  "The concordance\\='s lines for the passage from START to END.
+
+SEPARATE, for a search of one element: a line for every word marked, each
+with its own context, so that a passage holding two forms of a lemma is two
+lines, as it is two occurrences.  Otherwise the one line of
+`classicist-search-concordance--record\\=', from the first marked word to the
+last, which for several elements is the point: the words found together.
+A WORD BROKEN ACROSS A LINE, its pieces marked apart, is one occurrence."
+  (if (not separate)
+      (let ((record (classicist-search-concordance--record start end)))
+        (and record (list record)))
+    (let* ((body (or (next-single-property-change start 'header nil end) end))
+           (pos body) (cite nil) (out nil))
+      (while (setq pos (text-property-not-all pos end 'match nil))
+        (let ((stop (or (next-single-property-change pos 'match nil end) end)))
+          ;; THE PIECES OF ONE WORD: only a hyphen and the end of a line between.
+          (let (next)
+            (while (and (< stop end)
+                        (setq next (text-property-not-all stop end 'match nil))
+                        (string-match-p "\\`[-‐­]?[ \t]*\n[ \t]*\\'"
+                                        (buffer-substring-no-properties stop next)))
+              (setq stop (or (next-single-property-change next 'match nil end) end))))
+          (unless cite (setq cite (classicist-search-tab--entry-cite start body)))
+          (push (list (copy-marker start) cite
+                      (classicist-search-concordance--flat
+                       (buffer-substring-no-properties body pos))
+                      (classicist-search-concordance--flat
+                       (buffer-substring-no-properties pos stop))
+                      (classicist-search-concordance--flat
+                       (replace-regexp-in-string
+                        "[ \t\n]*_+[ \t\n]*\\'" ""
+                        (buffer-substring-no-properties stop end))))
+                out)
+          (setq pos stop)))
+      (nreverse out))))
+
+(defun classicist-search-concordance--separate-p (source)
+  "Whether SOURCE\\='s concordance has a line for every word marked: where its
+search has one element, or it belongs to no search tab."
+  (let ((form (classicist-search-tab--owner source)))
+    (or (not (buffer-live-p form))
+        (<= (length (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                               :positive))
+            1))))
+
 (defun classicist-search-concordance--hidden-p (marker)
   "Whether the passage at MARKER is hidden in its results, by the panel or
 the authors pane."
@@ -3559,7 +3619,9 @@ the authors pane."
           (new nil))
       (when (buffer-live-p source)
         (with-current-buffer source
-          (let* ((from (if (markerp classicist-search-concordance--read-to)
+          (let* ((separate (classicist-search-concordance--separate-p source))
+                 (works nil)
+                 (from (if (markerp classicist-search-concordance--read-to)
                            (marker-position classicist-search-concordance--read-to)
                          (point-min)))
                  (read-to from))
@@ -3567,11 +3629,18 @@ the authors pane."
               ;; ONLY A PASSAGE THAT HAS ARRIVED WHOLE: the last may still be
               ;; coming in.
               (when (classicist-query--body-closed-p (cdr entry))
-                (let ((record (classicist-search-concordance--record
-                               (car entry) (cdr entry))))
-                  (when record (push record new)))
+                (let ((work (classicist-search-tab--entry-work (car entry))))
+                  (dolist (record (classicist-search-concordance--records
+                                   (car entry) (cdr entry) separate))
+                    (push record new)
+                    (push (cons record work) works)))
                 (setq read-to (cdr entry))))
             (with-current-buffer buffer
+              (unless classicist-search-concordance--works
+                (setq classicist-search-concordance--works
+                      (make-hash-table :test #'eq)))
+              (dolist (pair works)
+                (puthash (car pair) (cdr pair) classicist-search-concordance--works))
               (setq classicist-search-concordance--read-to
                     (copy-marker read-to source))))))
       (setq classicist-search-concordance--records
@@ -3589,6 +3658,62 @@ the authors pane."
        (_ ""))
      lang)))
 
+(defun classicist-search-concordance--group-label (record)
+  "RECORD\\='s group under the concordance\\='s grouping, as its heading says it."
+  (let ((work (and classicist-search-concordance--works
+                   (gethash record classicist-search-concordance--works))))
+    (pcase classicist-search-concordance--group
+      ('form (nth 3 record))
+      ('author (or (nth 1 work) "(unknown)"))
+      ('work (if work (format "%s, %s" (nth 1 work) (nth 2 work)) "(unknown)"))
+      (_ nil))))
+
+(defun classicist-search-concordance--grouped (records)
+  "RECORDS in groups, as ((LABEL . RECORDS) ...): each in the order of its
+first record, a form\\='s group under its first spelling, the folded form
+deciding which records are one form."
+  (let ((lang (if (equal (bound-and-true-p diogenes--search-language) "latin")
+                  "latin" "greek"))
+        (groups nil) (index (make-hash-table :test #'equal)))
+    (dolist (record records)
+      (let* ((label (classicist-search-concordance--group-label record))
+             (key (if (eq classicist-search-concordance--group 'form)
+                      (classicist-query--fold label lang)
+                    label))
+             (group (gethash key index)))
+        (if group
+            (setcdr group (cons record (cdr group)))
+          (setq group (list label record))
+          (puthash key group index)
+          (push group groups))))
+    (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
+            (nreverse groups))))
+
+(defun classicist-search-concordance--group-symbol (label)
+  "The invisibility of the group whose heading is LABEL."
+  (intern (concat "classicist-concordance-group:" label)))
+
+(defun classicist-search-concordance-group ()
+  "Group the concordance\\='s lines next way: by form, by author, by work, or not."
+  (interactive)
+  (let* ((groupings (mapcar #'car classicist-search-concordance--groups))
+         (next (or (cadr (memq classicist-search-concordance--group groupings))
+                   (car groupings))))
+    (setq classicist-search-concordance--group next)
+    (classicist-search-concordance--render (current-buffer))))
+
+(defun classicist-search-concordance-fold ()
+  "Fold or unfold the group whose heading is at point."
+  (interactive)
+  (let ((label (get-text-property (point) 'classicist-concordance-heading)))
+    (if (not label)
+        (message "Not on a group's heading")
+      (setq classicist-search-concordance--folded
+            (if (member label classicist-search-concordance--folded)
+                (delete label classicist-search-concordance--folded)
+              (cons label classicist-search-concordance--folded)))
+      (classicist-search-concordance--render (current-buffer)))))
+
 (defun classicist-search-concordance--render (buffer)
   "Draw concordance BUFFER from its records, in its order."
   (with-current-buffer buffer
@@ -3603,7 +3728,21 @@ the authors pane."
                     (seq-sort-by #'classicist-search-concordance--key
                                  #'string< shown))))
       (erase-buffer)
-      (dolist (record shown)
+      (setq buffer-invisibility-spec
+            (mapcar (lambda (label)
+                      (cons (classicist-search-concordance--group-symbol label) t))
+                    classicist-search-concordance--folded))
+      (dolist (group (if classicist-search-concordance--group
+                         (classicist-search-concordance--grouped shown)
+                       (list (cons nil shown))))
+       (when (car group)
+         (let ((folded (member (car group) classicist-search-concordance--folded)))
+           (insert (propertize (format "%s %s  (%d)\n" (if folded "▸" "▾")
+                                       (car group) (length (cdr group)))
+                               'face 'classicist-search-tab-heading
+                               'classicist-concordance-heading (car group)
+                               'help-echo "TAB: fold or unfold this group"))))
+       (dolist (record (cdr group))
         (pcase-let ((`(,marker ,cite ,left ,hit ,right) record))
           (let ((start (point))
                 (left (if (> (length left) width)
@@ -3622,13 +3761,18 @@ the authors pane."
                     left " "
                     (propertize hit 'face 'match)
                     " " right "\n")
-            (put-text-property start (point) 'classicist-concordance-entry marker))))
+            (put-text-property start (point) 'classicist-concordance-entry marker)
+            (when (car group)
+              (put-text-property start (point) 'invisible
+                                 (classicist-search-concordance--group-symbol (car group))))))))
       (setq header-line-format
             (propertize
-             (format " Concordance · %d hit%s · %s   s order · w cite · x export · RET open · C-c C-v passages"
+             (format " Concordance · %d hit%s · %s%s   s order · G group · TAB fold · w cite · x export · RET open · C-c C-v passages"
                      (length shown) (if (= (length shown) 1) "" "s")
                      (alist-get classicist-search-concordance--order
-                                classicist-search-concordance--orders))
+                                classicist-search-concordance--orders)
+                     (alist-get classicist-search-concordance--group
+                                classicist-search-concordance--groups))
              'face 'shadow))
       (goto-char (point-min))
       (forward-line (1- line)))))
@@ -3654,6 +3798,8 @@ WHOLE where what is hidden has changed."
   "RET" #'classicist-search-concordance-open
   "<mouse-1>" #'classicist-search-concordance-click
   "s" #'classicist-search-concordance-order
+  "G" #'classicist-search-concordance-group
+  "TAB" #'classicist-search-concordance-fold
   "g" #'classicist-search-concordance-refresh
   "w" #'classicist-search-copy-citation
   "C-c C-w" #'classicist-search-copy-citation
@@ -3674,13 +3820,16 @@ WHOLE where what is hidden has changed."
   "Open the passage of the line at point, as its title in the results would."
   (interactive)
   (let ((marker (get-text-property (point) 'classicist-concordance-entry)))
+    ;; ON A GROUP'S HEADING: fold it, there being no passage to open.
+    (if (get-text-property (point) 'classicist-concordance-heading)
+        (classicist-search-concordance-fold)
     (unless (and marker (buffer-live-p (marker-buffer marker)))
       (user-error "No passage on this line"))
     (with-current-buffer (marker-buffer marker)
       (goto-char marker)
       (call-interactively (if (fboundp 'classicist-search-browse-passage)
                               #'classicist-search-browse-passage
-                            #'diogenes-search-browse-passage)))))
+                            #'diogenes-search-browse-passage))))))
 
 (defun classicist-search-concordance-click (event)
   "Open the passage on a click on a citation; look a word up on a click on it."
