@@ -365,6 +365,14 @@ own order, by date or by author number, so the latest passage shows how far
 through the corpus the search has got. The line is refreshed once a second,
 including the intervals in which Diogenes reads without finding anything.
 
+The form begins with its keys, a line for each kind of action (searching,
+moving between the panes, editing the query, the results, the tabs), read
+from the tab's keymaps when the form is drawn; `C-c ?` shows or hides them,
+and `classicist-search-tab-show-keys` sets whether they are shown at first.
+`C-c C-q`, in any of the tab's buffers, quits the tab as a whole: its search
+stopped, its buffers and its tab or workspace closed, and the tab left out of
+those kept for the next start, after asking where there are results; with a
+prefix argument it closes only the tab or workspace and keeps the search.
 Stop (`C-c C-g`, in the form and in the results) ends the search where it is
 and keeps what it has found: the process is ended, and its sentinel counts
 what has arrived as at the end of any search, so that the forms panel and the

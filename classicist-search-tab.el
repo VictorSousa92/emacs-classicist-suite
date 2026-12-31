@@ -139,6 +139,8 @@ of its results.")
 ;; source is read by the export, which this file defines first; and three
 ;; functions of the base and the completion are called where they are loaded.
 (defvar classicist-search-concordance--source)
+(defvar classicist-search-tab-nav-mode-map)
+(defvar classicist-search-tab-origin-mode-map)
 (defvar diogenes-perl-executable)
 (declare-function diogenes--include-cpan "diogenes-perl-interface" ())
 (declare-function diogenes--include-server "diogenes-perl-interface" ())
@@ -356,7 +358,8 @@ alone wants every token analysed, which only Diorisis has."
   "C-c C-k" #'classicist-search-tab-clear
   "C-c C-s" #'classicist-search-tab-save
   "C-c C-l" #'classicist-search-tab-load
-  "C-c C-q" #'classicist-search-tab-quit)
+  "C-c C-q" #'classicist-search-tab-quit
+  "C-c ?" #'classicist-search-tab-toggle-keys)
 
 (define-derived-mode classicist-search-form-mode nil "Search form"
   "The form of a search tab: TAB moves between fields, RET presses.
@@ -368,10 +371,9 @@ to end with."
   (setq-local truncate-lines t)
   (setq-local mode-line-format nil)
   (setq-local header-line-format
-              (propertize (concat " Search   C-c C-c search · C-c TAB next pane"
-                                  " · C-c C-e add term · C-c C-v corpus"
-                                  " · C-c C-a authors · C-c C-t in a new tab"
-                                  " · TAB next field · C-c C-q close")
+              ;; SHORT: the keys are in a block at the form's top, by what
+              ;; they do, and a header line is one line, cut at the window.
+              (propertize " Search   C-c C-c search · C-c ? keys · C-c C-q quit · TAB next field"
                           'face 'shadow))
   (setq-local transient-display-buffer-action
               classicist-search-tab--transient-action)
@@ -415,6 +417,71 @@ suffix, and a boxed chip is already a button by its look."
     (funcall function event)
     (classicist-search-tab--render)))
 
+(defcustom classicist-search-tab-show-keys t
+  "Whether a search tab\\='s form begins with its keys, grouped by what they do.
+`C-c ?\\=' shows or hides them in a tab, whichever this says."
+  :type 'boolean
+  :group 'classicist-search-tab)
+
+(defconst classicist-search-tab--key-groups
+  '(("Search" (classicist-search-tab-run . "search") (classicist-search-tab-stop . "stop")
+     (classicist-search-tab-discard . "discard results") (classicist-search-tab-clear . "clear"))
+    ("Move" (classicist-search-tab-next-pane . "next pane") (classicist-search-tab-go-form . "form")
+     (classicist-search-tab-go-results . "results") (classicist-search-tab-go-panel . "forms")
+     (classicist-search-tab-authors . "authors"))
+    ("Edit" (classicist-search-tab-add-term . "add term") (classicist-search-tab-delete-row . "delete row")
+     (classicist-search-tab-choose-corpus . "corpus") (classicist-search-tab-save . "save")
+     (classicist-search-tab-load . "load"))
+    ("Results" (classicist-search-concordance . "concordance") (classicist-search-copy-citation . "cite")
+     (classicist-search-export . "export") (classicist-search-tab-back . "back to the search"))
+    ("Tabs" (classicist-search-tab-run-new . "search in a new tab") (classicist-search-tab-new . "new tab")
+     (classicist-search-tab-history . "history") (classicist-search-tab-quit . "quit")
+     (classicist-search-tab-toggle-keys . "these keys")))
+  "The form\\='s block of keys: groups of (COMMAND . WHAT IT DOES).
+THE KEYS ARE NOT WRITTEN HERE but read from the tab\\='s keymaps when the form
+is drawn, so that the block cannot say a key the tab does not have.")
+
+(defun classicist-search-tab--key-of (command)
+  "COMMAND\\='s key in a search tab, as `key-description\\=' writes it, or nil."
+  (let ((keys (where-is-internal
+               command
+               (delq nil (list classicist-search-form-mode-map
+                               classicist-search-tab-nav-mode-map
+                               classicist-search-tab-origin-mode-map
+                               (and (boundp 'diogenes-search-mode-map)
+                                    (symbol-value 'diogenes-search-mode-map))))
+               t)))
+    (and keys (key-description keys))))
+
+(defun classicist-search-tab--keys-lines ()
+  "The form\\='s block of keys: a line for each group, each key it has."
+  (mapconcat
+   (lambda (group)
+     (let ((said (delq nil (mapcar (lambda (entry)
+                                     (let ((key (classicist-search-tab--key-of (car entry))))
+                                       (and key (concat key " " (cdr entry)))))
+                                   (cdr group)))))
+       (if said
+           (concat " " (string-pad (car group) 9) (string-join said " · ") "\n")
+         "")))
+   classicist-search-tab--key-groups ""))
+
+(defun classicist-search-tab--keys-shown-p ()
+  "Whether this form shows its keys: as `C-c ?\\=' last set them, or the option."
+  (pcase (classicist-search-tab--get :keys)
+    ('shown t)
+    ('hidden nil)
+    (_ classicist-search-tab-show-keys)))
+
+(defun classicist-search-tab-toggle-keys ()
+  "Show or hide the keys at the top of this tab\\='s form."
+  (interactive)
+  (let ((form (classicist-search-tab--this-form)))
+    (with-current-buffer form
+      (classicist-search-tab--sync)
+      (classicist-search-tab--put :keys (if (classicist-search-tab--keys-shown-p) 'hidden 'shown))
+      (classicist-search-tab--render))))
+
 (defun classicist-search-tab--render (&optional focus)
   "Draw this form from its state; put point in row FOCUS\\='s field.
 
@@ -433,6 +500,8 @@ height."
     (setq classicist-search-tab--state
           (plist-put (plist-put state :fields nil) :placeholders nil))
     (widget-insert "\n")
+    (when (classicist-search-tab--keys-shown-p)
+      (widget-insert (propertize (classicist-search-tab--keys-lines) 'face 'shadow) "\n"))
     (classicist-search-tab--draw-corpora)
     (widget-insert "\n")
     (let ((rows (classicist-search-tab--get :rows)))
@@ -2845,7 +2914,9 @@ While the search runs as well, `so far' saying that it is not done."
   "C-c C-f" #'classicist-search-tab-go-form
   "C-c C-r" #'classicist-search-tab-go-results
   "C-c C-p" #'classicist-search-tab-go-panel
-  "C-c C-a" #'classicist-search-tab-authors)
+  "C-c C-a" #'classicist-search-tab-authors
+  "C-c ?" #'classicist-search-tab-toggle-keys
+  "C-c C-q" #'classicist-search-tab-quit)
 
 (define-minor-mode classicist-search-tab-nav-mode
   "In a buffer of a search tab: keys to go between the tab\\='s panes.
@@ -4999,11 +5070,32 @@ is kept as it is; Clear empties the form."
   (classicist-search-tab--put :fields nil)
   (classicist-search-tab--render))
 
-(defun classicist-search-tab-quit ()
-  "Close this search\\='s tab or workspace.  The form is kept, and
-`classicist-search-tab\\=' opens a place for it again."
-  (interactive)
-  (classicist-search-tab--place-close))
+(defun classicist-search-tab-quit (&optional keep)
+  "Quit this search tab as a whole: stop its search, close its buffers -- the
+form, the results, the forms panel, the authors pane, the concordance -- and
+its tab or workspace, and leave it out of the tabs kept for the next start.
+Asks first where there are results, which would be lost.
+
+With a prefix argument KEEP, only close its tab or workspace, keeping the
+search: `classicist-search-tab\\=' opens a place for it again."
+  (interactive "P")
+  (let ((form (classicist-search-tab--this-form)))
+    (if keep
+        (classicist-search-tab--place-close)
+      (let ((state (buffer-local-value 'classicist-search-tab--state form)))
+        (when (or (not (plist-get state :searched))
+                  (y-or-n-p "Quit this search tab, and lose its results? "))
+          (ignore-errors (classicist-search-tab--place-close))
+          (dolist (key '(:results :panel :authors-pane :query :concordance :placeholder))
+            (let ((buffer (plist-get state key)))
+              (when (buffer-live-p buffer)
+                (let ((process (get-buffer-process buffer)))
+                  (when process (delete-process process)))
+                (kill-buffer buffer))))
+          (when (buffer-live-p form) (kill-buffer form))
+          (setq classicist-search-tab--waiting (delq form classicist-search-tab--waiting))
+          (classicist-search-tab--keep-all)
+          (message "Search tab closed"))))))
 
 ;;;; Saving
 

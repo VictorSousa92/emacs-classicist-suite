@@ -742,6 +742,48 @@ SKIPPED WHERE THE MORPHOLOGY OR THE BASE'S HELPER CANNOT LOAD in batch."
           (should (= reads 0)))
       (delete-directory dir t))))
 
+(ert-deftest classicist-search-test-keys-block ()
+  "The form's block of keys says the tab's own keys, read from its keymaps."
+  (let ((block (classicist-search-tab--keys-lines)))
+    (should (string-match-p "^ Search +C-c C-c search · C-c C-g stop" block))
+    ;; LITERALLY: `?' in a regular expression makes the space before it
+    ;; optional, and the search then looked for "C-c these keys".
+    (should (string-search "C-c TAB next pane" block))
+    (should (string-search "C-c C-q quit" block))
+    (should (string-search "C-c ? these keys" block))
+    ;; A GROUP WHOSE KEYS ARE ALL UNBOUND says nothing.
+    (let ((classicist-search-tab--key-groups '(("None" (ignore-this-command . "nothing")))))
+      (should (equal (classicist-search-tab--keys-lines) "")))))
+
+(ert-deftest classicist-search-test-quit ()
+  "Quitting stops the search and closes the tab's buffers and its place."
+  (skip-unless (executable-find "sleep"))
+  (let* ((form (generate-new-buffer " *test form*"))
+         (results (generate-new-buffer " *test results*"))
+         (panel (generate-new-buffer " *test panel*"))
+         (process (make-process :name "test-search" :buffer results
+                                :command '("sleep" "30") :noquery t))
+         (closed 0) (kept 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'classicist-search-tab--place-close)
+                   (lambda () (setq closed (1+ closed))))
+                  ((symbol-function 'classicist-search-tab--keep-all)
+                   (lambda () (setq kept (1+ kept))))
+                  ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (with-current-buffer form
+            (classicist-search-form-mode)
+            (setq-local classicist-search-tab--state
+                        (list :results results :panel panel :searched t))
+            (classicist-search-tab-quit))
+          (should-not (process-live-p process))
+          (should-not (buffer-live-p results))
+          (should-not (buffer-live-p panel))
+          (should-not (buffer-live-p form))
+          (should (= closed 1))
+          (should (= kept 1)))
+      (when (process-live-p process) (delete-process process))
+      (dolist (b (list form results panel)) (when (buffer-live-p b) (kill-buffer b))))))
+
 (ert-deftest classicist-search-test-warm-index-script ()
   "The Perl that warms the index reads the five files, in either case, and writes nothing.
 SKIPPED WHERE THE BASE'S PERL INTERFACE CANNOT LOAD in batch."
