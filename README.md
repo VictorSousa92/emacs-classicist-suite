@@ -5,9 +5,9 @@ dictionaries and parses it, reads the Perseus editions as TEI, searches ten
 million lemmatised words of Greek, annotates a sentence as a dependency tree,
 and keeps notes joined to the passages they concern, all within Emacs.
 
-Installing on Windows is described in [`INSTALLING.md`'s Windows
-section][windows], which is worth reading first: most of what goes wrong there
-fails without an error that names the cause.
+Installing on Windows is described in [the Windows section of the
+installation guide][windows], which is worth reading first: most of what goes
+wrong there fails without an error that names the cause.
 
 ## What it adds
 
@@ -77,7 +77,7 @@ package declares 28.1), but `use-package`'s `:vc`, which the builder writes,
 needs 30.
 
 Windows needs four settings that no other platform does, and has one trap
-unrelated to this suite; [`INSTALLING.md`][installing] describes both.
+unrelated to this suite; [the installation guide][installing] describes both.
 
 ## Installing
 
@@ -120,9 +120,9 @@ would go out of date while the probe does not.
 Everything in that branch is a fix or an extension point, not a rewrite, and
 the intention is that it becomes unnecessary.
 
-### Then read INSTALLING.md
+### Then read the installation guide
 
-[`INSTALLING.md`][installing] has the rest: what to run first under any
+[The installation guide][installing] has the rest: what to run first under any
 Emacs, the notes for each distribution, and a section each for Linux, macOS
 and Windows.
 
