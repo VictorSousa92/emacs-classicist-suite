@@ -669,6 +669,37 @@ and no error stops the loading."
           (should (eq (keymap-lookup map "C-c l") #'ignore)))
       (use-global-map old))))
 
+(ert-deftest classicist-search-test-tab-buffers-plain ()
+  "A buffer of the tab marks no spaces at line ends, and draws its fields itself
+unless asked not to."
+  (with-temp-buffer
+    (setq-local show-trailing-whitespace t)
+    (let ((classicist-search-tab-own-fields t))
+      (classicist-search-tab-nav-mode 1))
+    (should-not show-trailing-whitespace)
+    (should (assq 'widget-field face-remapping-alist)))
+  (with-temp-buffer
+    (let ((classicist-search-tab-own-fields nil))
+      (classicist-search-tab-nav-mode 1))
+    (should-not (assq 'widget-field face-remapping-alist)))
+  ;; THE BUTTONS FROM THE THEME'S COLOURS, where it has them; batch Emacs has
+  ;; none, so a stand-in gives the link and success colours.
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'classicist-search-tab--colour)
+               (lambda (face attribute _fallback)
+                 (pcase (list face attribute)
+                   ('(default :background) "#1e1e2e") ('(default :foreground) "#cdd6f4")
+                   ('(link :foreground) "#89b4fa") ('(success :foreground) "#a6e3a1")))))
+      (let ((classicist-search-tab-own-buttons t))
+        (classicist-search-tab-nav-mode 1)))
+    (should (assq 'classicist-search-tab-button face-remapping-alist))
+    (should (assq 'classicist-search-tab-active face-remapping-alist))
+    (should (assq 'classicist-search-tab-primary face-remapping-alist)))
+  (with-temp-buffer
+    (let ((classicist-search-tab-own-buttons nil))
+      (classicist-search-tab-nav-mode 1))
+    (should-not (assq 'classicist-search-tab-button face-remapping-alist))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()

@@ -3058,10 +3058,93 @@ While the search runs as well, `so far' saying that it is not done."
   "C-c ?" #'classicist-search-tab-toggle-keys
   "C-c C-q" #'classicist-search-tab-quit)
 
+(defcustom classicist-search-tab-own-fields t
+  "Whether a search tab draws its fields from the theme\\='s own colours.
+Its ordinary text colour, on its background a shade lighter or darker, framed
+in the colour of `shadow\\=': the text in a field is then as readable as the
+rest of the buffer, whatever the theme makes of `widget-field\\=', which in some
+is near its own background and hides what is typed.  Nil keeps the theme\\='s
+own fields."
+  :type 'boolean
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--fields-readable ()
+  "Draw this buffer\\='s fields from the theme\\='s own text and background colours.
+WORKED OUT EACH TIME a buffer of the tab is set up, so that a change of theme
+is followed; no colour is written here."
+  (when classicist-search-tab-own-fields
+    (require 'color)
+    (let* ((bg (face-background 'default nil t))
+           (fg (face-foreground 'default nil t))
+           (frame (face-foreground 'shadow nil t))
+           (dark (eq (frame-parameter nil 'background-mode) 'dark))
+           (field (and (stringp bg) (color-defined-p bg)
+                       (ignore-errors (if dark (color-lighten-name bg 10)
+                                        (color-darken-name bg 6)))))
+           (spec (append (and (stringp fg) (color-defined-p fg) (list :foreground fg))
+                         (and field (list :background field))
+                         (list :box (list :line-width -1
+                                          :color (if (and (stringp frame) (color-defined-p frame))
+                                                     frame
+                                                   "gray50"))))))
+      (dolist (face '(widget-field widget-single-line-field))
+        (face-remap-add-relative face spec)))))
+
+(defcustom classicist-search-tab-own-buttons t
+  "Whether a search tab draws its buttons from the theme\\='s own colours.
+Framed and written in the theme\\='s link colour, the chosen one filled with
+it, Search in its success colour: one look in every theme, where inheriting
+`custom-button\\=' gave flat chips in some and raised grey boxes in others.
+Nil keeps the theme\\='s own buttons."
+  :type 'boolean
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--colour (face attribute fallback)
+  "FACE\\='s ATTRIBUTE as the frame shows it, where it is a colour; else FALLBACK."
+  (let ((colour (face-attribute face attribute nil t)))
+    (if (and (stringp colour) (color-defined-p colour)) colour fallback)))
+
+(defun classicist-search-tab--buttons-drawn ()
+  "Draw this buffer\\='s buttons as outlined chips, from the theme\\='s colours.
+WORKED OUT EACH TIME a buffer of the tab is set up, so that a change of theme
+is followed; no colour is written here."
+  (when classicist-search-tab-own-buttons
+    (let* ((bg (classicist-search-tab--colour 'default :background nil))
+           (fg (classicist-search-tab--colour 'default :foreground nil))
+           (accent (classicist-search-tab--colour 'link :foreground fg))
+           (go (classicist-search-tab--colour 'success :foreground accent))
+           ;; THE BUFFER'S OWN FONT, which some themes give `custom-button' a
+           ;; proportional one of its own, the labels then set apart from
+           ;; everything round them.
+           (family (let ((f (face-attribute 'default :family nil t)))
+                     (and (stringp f) (list :family f :height 1.0)))))
+      (when accent
+        (face-remap-add-relative
+         'classicist-search-tab-button
+         (append (list :foreground accent :box (list :line-width -1 :color accent))
+                 (and bg (list :background bg)) family))
+        (face-remap-add-relative
+         'classicist-search-tab-active
+         (append (list :background accent :weight 'bold
+                       :box (list :line-width -1 :color accent))
+                 (and bg (list :foreground bg)) family)))
+      (when go
+        (face-remap-add-relative
+         'classicist-search-tab-primary
+         (append (list :foreground go :weight 'bold :box (list :line-width -1 :color go))
+                 (and bg (list :background bg)) family))))))
+
 (define-minor-mode classicist-search-tab-nav-mode
   "In a buffer of a search tab: keys to go between the tab\\='s panes.
 \\{classicist-search-tab-nav-mode-map}"
-  :lighter nil)
+  :lighter nil
+  (when classicist-search-tab-nav-mode
+    ;; NO SPACES AT LINE ENDS MARKED, which Spacemacs does everywhere and the
+    ;; base's results have at the end of their lines, meaning nothing.
+    (setq-local show-trailing-whitespace nil)
+    (classicist-search-tab--fields-readable)
+    (require 'color)
+    (classicist-search-tab--buttons-drawn)))
 
 (defun classicist-search-tab--this-form ()
   "The form of the search tab this buffer belongs to, or the one on screen."
