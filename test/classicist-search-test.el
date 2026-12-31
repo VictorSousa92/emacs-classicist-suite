@@ -582,6 +582,124 @@ laid out by meaning within the panel's width."
     (should-not (classicist-search-tab--occurrences
                  (plist-put (copy-sequence state) :positive '(0 1))))))
 
+(ert-deftest classicist-search-test-unfound-folded ()
+  "The forms not found folded while a search runs and something is counted, as set."
+  (let ((searching (list :searching t :counts '((0 ("λεγω" "λέγω" 3))))))
+    (let ((classicist-search-tab-panel-unfound 'while-searching))
+      (should (classicist-search-tab--unfound-folded-p searching))
+      ;; AT THE START, nothing counted: every form shown, at 0.
+      (should-not (classicist-search-tab--unfound-folded-p (list :searching t)))
+      ;; AT THE END: every form shown, those at 0 the ones the corpus lacks.
+      (should-not (classicist-search-tab--unfound-folded-p
+                   (list :counts '((0 ("λεγω" "λέγω" 3))))))
+      ;; OPENED BY ITS LINE.
+      (should-not (classicist-search-tab--unfound-folded-p
+                   (append (list :show-unfound t) searching))))
+    (let ((classicist-search-tab-panel-unfound 'show))
+      (should-not (classicist-search-tab--unfound-folded-p searching)))
+    (let ((classicist-search-tab-panel-unfound 'fold))
+      (should (classicist-search-tab--unfound-folded-p (list :counts nil))))
+    (let ((classicist-search-tab-panel-unfound 'while-searching))
+      (should (equal (classicist-search-tab--panel-shown
+                      '(("λεγω" "λέγω" 3) ("ελεγον" "ἔλεγον" 0)) searching)
+                     '(("λεγω" "λέγω" 3)))))))
+
+(ert-deftest classicist-search-test-panel-redrawn-when-needed ()
+  "The panel redrawn when its counts change and it is on screen, not more
+often than the size of the results allows, and always at the end."
+  (let ((drawn 0)
+        (form (generate-new-buffer " *test form*"))
+        (panel (generate-new-buffer " *test panel*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'classicist-search-tab--refresh-panel)
+                   (lambda (_form) (setq drawn (1+ drawn))))
+                  ((symbol-function 'get-buffer-window) (lambda (&rest _) t)))
+          (with-current-buffer form
+            (setq-local classicist-search-tab--state
+                        (list :panel panel :passages 5000 :hidden 0
+                              :counts '((0 ("λεγω" "λέγω" 5000))))))
+          ;; THE FIRST TIME: drawn.
+          (classicist-search-tab--maybe-refresh-panel form nil)
+          (should (= drawn 1))
+          ;; THE SAME COUNTS AGAIN AT ONCE: not drawn.
+          (classicist-search-tab--maybe-refresh-panel form nil)
+          (should (= drawn 1))
+          ;; NEW COUNTS, BUT TOO SOON for five thousand passages: not drawn.
+          (with-current-buffer form
+            (classicist-search-tab--put :passages 5100)
+            (classicist-search-tab--put :counts '((0 ("λεγω" "λέγω" 5100)))))
+          (classicist-search-tab--maybe-refresh-panel form nil)
+          (should (= drawn 1))
+          ;; LATER: drawn.
+          (with-current-buffer form
+            (classicist-search-tab--put :panel-drawn (- (float-time) 10)))
+          (classicist-search-tab--maybe-refresh-panel form nil)
+          (should (= drawn 2))
+          ;; THE END: drawn whatever the time.
+          (classicist-search-tab--maybe-refresh-panel form t)
+          (should (= drawn 3)))
+      (kill-buffer form) (kill-buffer panel))))
+
+(ert-deftest classicist-search-test-stop ()
+  "Stop ends the search's process and keeps its results; with none running, says so."
+  (skip-unless (executable-find "sleep"))
+  (let* ((results (generate-new-buffer " *test results*"))
+         (form (generate-new-buffer " *test form*"))
+         (process (make-process :name "test-search" :buffer results
+                                :command '("sleep" "30") :noquery t)))
+    (unwind-protect
+        (progn
+          (with-current-buffer form
+            (classicist-search-form-mode)
+            (setq-local classicist-search-tab--state
+                        (list :results results :searching t)))
+          (with-current-buffer form (classicist-search-tab-stop))
+          (should-not (process-live-p process))
+          (should (buffer-live-p results))
+          (should (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                             :stopped))
+          ;; NOTHING RUNNING: a message, and no error.
+          (with-current-buffer form (classicist-search-tab-stop)))
+      (when (process-live-p process) (delete-process process))
+      (kill-buffer form) (kill-buffer results))))
+
+(ert-deftest classicist-search-test-analyses-bounded ()
+  "A beginning's stretch of the analyses file read once; never the whole file
+for a beginning the index lacks, nor a stretch beyond the limit."
+  (let* ((dir (make-temp-file "analyses" t))
+         (file (expand-file-name "greek-analyses.txt" dir))
+         (lines "le/gw\t{le/gw ...}\nle/gei\t{le/gw ...}\n")
+         (reads 0)
+         (classicist-search-tab--analysis-blocks (make-hash-table :test #'equal))
+         ;; KEYED AS THE FILE WRITES ITS FORMS, accents and breathings kept.
+         (index (list :index-start '(("le/" . 0) ("big" . 0))
+                      :index-end (list (cons "le/" (length lines))
+                                       (cons "big" (* 8 1024 1024)))
+                      :index-max (length lines))))
+    (with-temp-file file (insert lines))
+    (unwind-protect
+        (cl-letf* (((symbol-function 'classicist--get-analyses-index) (lambda (_lang) index))
+                   ((symbol-function 'diogenes--perseus-path) (lambda () dir))
+                   (real (symbol-function 'insert-file-contents-literally))
+                   ((symbol-function 'insert-file-contents-literally)
+                    (lambda (&rest args) (setq reads (1+ reads)) (apply real args))))
+          ;; IN THE INDEX: read once, and found.
+          (should (string-prefix-p "le/gw\t" (classicist-search-tab--analysis-line "le/gw" "greek")))
+          (should (= reads 1))
+          ;; THE SAME BEGINNING AGAIN: kept, not read.
+          (should (classicist-search-tab--analysis-line "le/gei" "greek"))
+          (should (= reads 1))
+          ;; NOT IN THE INDEX: not read, and nothing found.
+          (should-not (classicist-search-tab--analysis-line "xu/w" "greek"))
+          ;; A GRAVE IS LOOKED UP AS AN ACUTE.
+          (should (equal (classicist-search-tab--index-form "LE\\GEI") "le/gei"))
+          (should (equal (classicist-search-tab--index-form "i(/hmi") "i(/hmi"))
+          (should (= reads 1))
+          ;; A STRETCH BEYOND THE LIMIT: not read.
+          (should-not (classicist-search-tab--analysis-line "bigw" "greek"))
+          (should (= reads 1)))
+      (delete-directory dir t))))
+
 (ert-deftest classicist-search-test-letters ()
   "A form's letters as the analyses file's index is keyed: no diacritics, lower case."
   (should (equal (classicist-search-tab--letters "le/gw") "legw"))
