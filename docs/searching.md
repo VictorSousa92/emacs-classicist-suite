@@ -50,11 +50,12 @@ argument it closes only the tab or workspace and keeps the search, which
 ### The forms panel
 
 The forms panel lists every form of a lemma from the start of the search, each
-with the number of its occurrences so far. Unticking a form hides its passages
-at once, without a new search, and the concordance follows. Forms the corpus
-has not given while the search runs are folded under one line
-(`classicist-search-tab-panel-unfound`), and `g` groups the forms by their
-analyses.
+with the number of its occurrences so far, and those still at 0 at the end are
+the forms the corpus searched does not contain. Unticking a form (a click,
+`RET` on its box, or `SPC` anywhere on its line) hides its passages at once,
+without a new search, and the concordance follows. `g` groups the forms by
+their analyses. The forms not yet found can instead be folded under one line
+while the search runs, or always (`classicist-search-tab-panel-unfound`).
 
 A form marked ‡ belongs to another lemma as well, and under it the panel says
 which, with that lemma's analyses. They are abbreviated as the grammars
@@ -82,11 +83,17 @@ line, with both pieces marked, counts once. For a query of several terms
 there is a line for each passage, from the first marked word to the last.
 
 `s` orders the lines by the corpus, by the word after the hit or before it,
-by the form found, by author or by work. `G` groups them by form, by author or
-by work, each group under a heading with its count, in the order of its first
-line; `n` puts the largest groups first, and `TAB` or `RET` on a heading
-folds the group. The forms of one group are those whose folded spelling is
-the same. `p` shows the passages whole, copied from the results with their
+by the form found, by author or by work. `G` groups them by form, by analysis,
+by author, by work, by date or by genre, each group under a heading with its
+count, in the order of its first line; `n` puts the largest groups first, and
+`TAB` or `RET` on a heading folds the group. The forms of one group are those
+whose folded spelling is the same. The analyses are grouped by the features
+the forms panel groups by, or given whole where the panel shows forms, and a
+hit with two analyses appears under both. The date and the genre are the
+TLG's, read from the header of each author's first passage: the date as the
+canon gives it (c. 8 B.C., A.D. 2), and the genre as the epithet after the
+author's name (Epic., Trag., Phil.). When the corpus is searched by date, the
+groups by date follow its chronology. `p` shows the passages whole, copied from the results with their
 marks and headers, in the same order and groups. Each passage appears once,
 or under each form it holds when the lines are grouped by form. `C-c C-v` returns to
 the results.
