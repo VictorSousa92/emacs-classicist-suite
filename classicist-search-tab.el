@@ -3502,6 +3502,20 @@ search\\='s results or its concordance."
 (defvar-local classicist-search-concordance--works nil
   "Each record\\='s (KEY AUTHOR WORK), from its passage\\='s header, by record.")
 
+(defvar-local classicist-search-concordance--whole nil
+  "Whether the concordance shows its passages whole, not a line for each hit.")
+
+(defvar-local classicist-search-concordance--by-size nil
+  "Whether the groups come largest first, not in the order of their first line.")
+
+(defvar-local classicist-search-concordance--ends nil
+  "Where each record\\='s passage ends in the results, by record.
+A POSITION AND NOT A MARKER: the results only grow at their end, and a marker
+for each of thousands of passages would slow every insertion into them.")
+
+(defvar-local classicist-search-concordance--drawn nil
+  "When the concordance was last drawn, for drawing it less often as it grows.")
+
 (defconst classicist-search-concordance--groups
   '((nil . "") (form . " · grouped by form") (author . " · grouped by author")
     (work . " · grouped by work"))
@@ -3509,7 +3523,8 @@ search\\='s results or its concordance."
 
 (defconst classicist-search-concordance--orders
   '((corpus . "in corpus order") (after . "by the word after")
-    (before . "by the word before") (hit . "by the form found"))
+    (before . "by the word before") (hit . "by the form found")
+    (author . "by author") (work . "by work"))
   "The orders of the concordance, and how its header line says each.")
 
 (defun classicist-search-concordance--flat (text)
@@ -3633,14 +3648,18 @@ the authors pane."
                   (dolist (record (classicist-search-concordance--records
                                    (car entry) (cdr entry) separate))
                     (push record new)
-                    (push (cons record work) works)))
+                    (push (list record work (cdr entry)) works)))
                 (setq read-to (cdr entry))))
             (with-current-buffer buffer
               (unless classicist-search-concordance--works
                 (setq classicist-search-concordance--works
                       (make-hash-table :test #'eq)))
-              (dolist (pair works)
-                (puthash (car pair) (cdr pair) classicist-search-concordance--works))
+              (unless classicist-search-concordance--ends
+                (setq classicist-search-concordance--ends
+                      (make-hash-table :test #'eq)))
+              (dolist (entry works)
+                (puthash (car entry) (nth 1 entry) classicist-search-concordance--works)
+                (puthash (car entry) (nth 2 entry) classicist-search-concordance--ends))
               (setq classicist-search-concordance--read-to
                     (copy-marker read-to source))))))
       (setq classicist-search-concordance--records
@@ -3655,6 +3674,12 @@ the authors pane."
        ('after (or (car (split-string (nth 4 record) "[ \t]+" t)) ""))
        ('before (or (car (last (split-string (nth 2 record) "[ \t]+" t))) ""))
        ('hit (nth 3 record))
+       ('author (let ((work (and classicist-search-concordance--works
+                                 (gethash record classicist-search-concordance--works))))
+                  (or (nth 1 work) "")))
+       ('work (let ((work (and classicist-search-concordance--works
+                               (gethash record classicist-search-concordance--works))))
+                (if work (concat (nth 1 work) " " (nth 2 work)) "")))
        (_ ""))
      lang)))
 
@@ -3686,8 +3711,38 @@ deciding which records are one form."
           (setq group (list label record))
           (puthash key group index)
           (push group groups))))
-    (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
-            (nreverse groups))))
+    (let ((groups (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
+                          (nreverse groups))))
+      ;; LARGEST FIRST where asked, ties in the order of their first line.
+      (if classicist-search-concordance--by-size
+          (sort groups (lambda (a b) (> (length (cdr a)) (length (cdr b)))))
+        groups))))
+
+(defun classicist-search-concordance--passages (records)
+  "RECORDS as the concordance shows its passages whole: each passage once,
+at its first line, unless the lines are grouped by form, where a passage
+holding two forms belongs under each."
+  (if (eq classicist-search-concordance--group 'form)
+      records
+    (let ((seen (make-hash-table :test #'equal)) (out nil))
+      (dolist (record records)
+        (let ((at (marker-position (car record))))
+          (unless (gethash at seen)
+            (puthash at t seen)
+            (push record out))))
+      (nreverse out))))
+
+(defun classicist-search-concordance-whole ()
+  "Show the concordance\\='s passages whole, in its order and groups, or its lines."
+  (interactive)
+  (setq classicist-search-concordance--whole (not classicist-search-concordance--whole))
+  (classicist-search-concordance--render (current-buffer)))
+
+(defun classicist-search-concordance-by-size ()
+  "Put the concordance\\='s groups largest first, or back in the order of their first line."
+  (interactive)
+  (setq classicist-search-concordance--by-size (not classicist-search-concordance--by-size))
+  (classicist-search-concordance--render (current-buffer)))
 
 (defun classicist-search-concordance--group-symbol (label)
   "The invisibility of the group whose heading is LABEL."
@@ -3742,6 +3797,21 @@ deciding which records are one form."
                                'face 'classicist-search-tab-heading
                                'classicist-concordance-heading (car group)
                                'help-echo "TAB: fold or unfold this group"))))
+       (if classicist-search-concordance--whole
+           ;; THE PASSAGE WHOLE, copied from the results with its marks and
+           ;; its header, pointing back to them as a line does.
+           (dolist (record (classicist-search-concordance--passages (cdr group)))
+             (let ((marker (car record))
+                   (end (and classicist-search-concordance--ends
+                             (gethash record classicist-search-concordance--ends)))
+                   (start (point)))
+               (when (and end (buffer-live-p (marker-buffer marker)))
+                 (insert (with-current-buffer (marker-buffer marker)
+                           (buffer-substring marker (min end (point-max)))))
+                 (put-text-property start (point) 'classicist-concordance-entry marker)
+                 (when (car group)
+                   (put-text-property start (point) 'invisible
+                                      (classicist-search-concordance--group-symbol (car group)))))))
        (dolist (record (cdr group))
         (pcase-let ((`(,marker ,cite ,left ,hit ,right) record))
           (let ((start (point))
@@ -3764,15 +3834,21 @@ deciding which records are one form."
             (put-text-property start (point) 'classicist-concordance-entry marker)
             (when (car group)
               (put-text-property start (point) 'invisible
-                                 (classicist-search-concordance--group-symbol (car group))))))))
+                                 (classicist-search-concordance--group-symbol (car group)))))))))
+      (setq classicist-search-concordance--drawn (float-time))
       (setq header-line-format
             (propertize
-             (format " Concordance · %d hit%s · %s%s   s order · G group · TAB fold · w cite · x export · RET open · C-c C-v passages"
+             (format " Concordance · %d hit%s · %s%s%s%s   s order · G group · n by size · p %s · TAB fold · w cite · x export · RET open · C-c C-v results"
                      (length shown) (if (= (length shown) 1) "" "s")
                      (alist-get classicist-search-concordance--order
                                 classicist-search-concordance--orders)
                      (alist-get classicist-search-concordance--group
-                                classicist-search-concordance--groups))
+                                classicist-search-concordance--groups)
+                     (if (and classicist-search-concordance--group
+                              classicist-search-concordance--by-size)
+                         ", largest first" "")
+                     (if classicist-search-concordance--whole " · whole passages" "")
+                     (if classicist-search-concordance--whole "lines" "passages"))
              'face 'shadow))
       (goto-char (point-min))
       (forward-line (1- line)))))
@@ -3786,11 +3862,21 @@ WHOLE where what is hidden has changed."
       (let ((before (length (buffer-local-value
                              'classicist-search-concordance--records buffer))))
         (classicist-search-concordance--read buffer)
-        (when (or whole
-                  (/= before (length (buffer-local-value
-                                      'classicist-search-concordance--records
-                                      buffer))))
-          (classicist-search-concordance--render buffer))))))
+        (let ((after (length (buffer-local-value
+                              'classicist-search-concordance--records buffer)))
+              (searching (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                                    :searching))
+              (drawn (or (buffer-local-value 'classicist-search-concordance--drawn buffer) 0)))
+          ;; LESS OFTEN AS IT GROWS while the search runs, as the forms panel
+          ;; is: a concordance of whole passages, redrawn at every count, would
+          ;; hold Emacs as the panel did.  At once where what is hidden has
+          ;; changed, and always when the search has ended.
+          (when (or whole
+                    (and (/= before after)
+                         (or (not searching)
+                             (>= (- (float-time) drawn)
+                                 (cond ((< after 1000) 1) ((< after 10000) 3) (t 5))))))
+            (classicist-search-concordance--render buffer)))))))
 
 (defvar-keymap classicist-search-concordance-mode-map
   :doc "The concordance of a search\\='s results."
@@ -3799,6 +3885,8 @@ WHOLE where what is hidden has changed."
   "<mouse-1>" #'classicist-search-concordance-click
   "s" #'classicist-search-concordance-order
   "G" #'classicist-search-concordance-group
+  "p" #'classicist-search-concordance-whole
+  "n" #'classicist-search-concordance-by-size
   "TAB" #'classicist-search-concordance-fold
   "g" #'classicist-search-concordance-refresh
   "w" #'classicist-search-copy-citation
