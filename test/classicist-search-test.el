@@ -506,6 +506,21 @@ but under each form a passage holds when grouped by form."
       (setq-local classicist-search-concordance--group nil)
       (should (equal (classicist-search-concordance--passages (list a b c)) (list a b))))))
 
+(ert-deftest classicist-search-test-results-view-line ()
+  "The form's line of the results: as found until an order or grouping is
+chosen; ordering with no results yet is refused plainly."
+  (with-temp-buffer
+    (setq-local classicist-search-tab--state (list :results nil))
+    (should (equal (classicist-search-tab--view (current-buffer))
+                   '(nil nil corpus nil nil)))
+    (classicist-search-tab--draw-view-line)
+    (let ((line (buffer-string)))
+      (should (string-search "as found" line))
+      (should (string-search "Order: as found ▾" line))
+      (should (string-search "Group: none ▾" line)))
+    (should-error (classicist-search-tab--set-view (current-buffer) #'ignore)
+                  :type 'user-error)))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()

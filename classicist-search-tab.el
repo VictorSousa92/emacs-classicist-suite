@@ -1584,7 +1584,125 @@ SEARCH STANDS OUT, being the one action here that runs anything."
    "Search in new tab" (lambda (_) (classicist-search-tab-run-new)) "C-c C-t")
   (widget-insert "    ")
   (classicist-search-tab--button
-   "New tab" (lambda (_) (classicist-search-tab-new)) "C-c C-n"))
+   "New tab" (lambda (_) (classicist-search-tab-new)) "C-c C-n")
+  (classicist-search-tab--draw-view-line))
+
+;;;; The results' order, from the form
+
+;; THE CONCORDANCE IS THE RESULTS REORDERED, and its order and grouping are
+;; chosen here, above the results, where one looks for them: `as found' is the
+;; results as Diogenes sent them, and an order or a grouping shows the
+;; concordance in their window, in it, following the search as it runs.
+
+(defconst classicist-search-tab--group-labels
+  '((nil . "none") (form . "by form") (author . "by author") (work . "by work"))
+  "The concordance\\='s groupings, as the form\\='s line of the results says them.")
+
+(defun classicist-search-tab--view (form)
+  "What FORM\\='s results window shows: as (CONCORDANCE SHOWN ORDER GROUP WHOLE)."
+  (let* ((state (buffer-local-value 'classicist-search-tab--state form))
+         (concordance (plist-get state :concordance))
+         (live (buffer-live-p concordance)))
+    (list concordance
+          (and live (get-buffer-window concordance t) t)
+          (if live (buffer-local-value 'classicist-search-concordance--order concordance) 'corpus)
+          (and live (buffer-local-value 'classicist-search-concordance--group concordance))
+          (and live (buffer-local-value 'classicist-search-concordance--whole concordance)))))
+
+(defun classicist-search-tab--set-view (form setup)
+  "Show FORM\\='s results as its concordance, SETUP called in it first, and
+redraw the form\\='s line of the results.  The concordance opened from the
+results where it is not on show, and only then: opened again, it would look
+for the results\\=' window, which shows it."
+  (let* ((state (buffer-local-value 'classicist-search-tab--state form))
+         (results (plist-get state :results)))
+    (unless (and (buffer-live-p results) (classicist-search-tab--results-p results))
+      (user-error "No results to order yet"))
+    (unless (nth 1 (classicist-search-tab--view form))
+      (with-current-buffer results (classicist-search-concordance--show)))
+    (let ((concordance (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                                  :concordance)))
+      (with-current-buffer concordance
+        (funcall setup)
+        (classicist-search-concordance--render concordance)))
+    (with-current-buffer form
+      (classicist-search-tab--sync)
+      (classicist-search-tab--render))))
+
+(defun classicist-search-tab-results-as-found ()
+  "Show this tab\\='s results as Diogenes sent them, not reordered."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (state (buffer-local-value 'classicist-search-tab--state form))
+         (results (plist-get state :results))
+         (concordance (plist-get state :concordance))
+         (window (and (buffer-live-p concordance) (get-buffer-window concordance t))))
+    (when (and (window-live-p window) (buffer-live-p results))
+      (set-window-buffer window results))
+    (with-current-buffer form
+      (classicist-search-tab--sync)
+      (classicist-search-tab--render))))
+
+(defun classicist-search-tab-results-order ()
+  "Order this tab\\='s results: by author, work, form, or the word before or after."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (choice (completing-read "Order the results: "
+                                  (mapcar #'cdr classicist-search-concordance--orders) nil t)))
+    (classicist-search-tab--set-view
+     form (lambda ()
+            (setq classicist-search-concordance--order
+                  (car (rassoc choice classicist-search-concordance--orders)))))))
+
+(defun classicist-search-tab-results-group ()
+  "Group this tab\\='s results by form, author or work, or not at all."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (choice (completing-read "Group the results: "
+                                  (mapcar #'cdr classicist-search-tab--group-labels) nil t)))
+    (classicist-search-tab--set-view
+     form (lambda ()
+            (setq classicist-search-concordance--group
+                  (car (rassoc choice classicist-search-tab--group-labels)))))))
+
+(defun classicist-search-tab-results-whole ()
+  "Show this tab\\='s reordered results as whole passages, or a line to a hit."
+  (interactive)
+  (let ((form (classicist-search-tab--this-form)))
+    (classicist-search-tab--set-view
+     form (lambda ()
+            (setq classicist-search-concordance--whole
+                  (not classicist-search-concordance--whole))))))
+
+(defun classicist-search-tab--draw-view-line ()
+  "The form\\='s line of the results: as found, their order, their grouping."
+  (pcase-let ((`(,_ ,shown ,order ,group ,whole)
+               (classicist-search-tab--view (current-buffer))))
+    (widget-insert "\n\n" (propertize "Results  " 'face 'shadow))
+    (classicist-search-tab--button
+     "as found" (lambda (_) (classicist-search-tab-results-as-found))
+     "The results as Diogenes sent them"
+     (unless shown 'classicist-search-tab-active))
+    (widget-insert "  ")
+    (classicist-search-tab--button
+     (format "Order: %s ▾" (if shown
+                               (alist-get order classicist-search-concordance--orders)
+                             "as found"))
+     (lambda (_) (classicist-search-tab-results-order))
+     "Order the results, during the search or after it"
+     (when (and shown (not (eq order 'corpus))) 'classicist-search-tab-active))
+    (widget-insert "  ")
+    (classicist-search-tab--button
+     (format "Group: %s ▾" (alist-get (and shown group) classicist-search-tab--group-labels))
+     (lambda (_) (classicist-search-tab-results-group))
+     "Group the results by form, author or work"
+     (when (and shown group) 'classicist-search-tab-active))
+    (widget-insert "  ")
+    (classicist-search-tab--button
+     (if (and shown whole) "whole passages" "a line per hit")
+     (lambda (_) (classicist-search-tab-results-whole))
+     "Whole passages, or a line for each occurrence"
+     (when shown 'classicist-search-tab-active))))
 
 ;;;; A click in a field
 

@@ -494,7 +494,11 @@ and the forms of a group being those whose folded spelling is the same. `TAB`
 or `RET` on a heading folds or unfolds the group, and a folded group stays
 folded as new passages arrive.
 
-The concordance is also the results in another order. `p` shows its passages
+Under the form's buttons, a line of its own chooses how the results are shown:
+`as found`, as Diogenes sent them; their order; their grouping; and whole
+passages or a line for each occurrence. An order or a grouping shows the
+concordance in the results window, which follows the search as it runs, and
+the line always says what is on show. The concordance is also the results in another order. `p` shows its passages
 whole, copied from the results with their marks and headers, in its order and
 groups: each passage once, or under each form it holds when the lines are
 grouped by form. `s` orders by author or by work as well, alphabetically, and
