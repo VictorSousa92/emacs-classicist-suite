@@ -148,6 +148,8 @@ of its results.")
 (defvar classicist-search-concordance--order)
 (defvar classicist-search-concordance--group)
 (defvar classicist-search-concordance--whole)
+(defvar classicist-search-tab--features)
+(defvar classicist-search-tab--lemma-analyses)
 (defvar classicist-search-tab-nav-mode-map)
 (defvar classicist-search-tab-origin-mode-map)
 (defvar diogenes-perl-executable)
@@ -1608,7 +1610,8 @@ SEARCH STANDS OUT, being the one action here that runs anything."
 ;; concordance in their window, in it, following the search as it runs.
 
 (defconst classicist-search-tab--group-labels
-  '((nil . "none") (form . "by form") (author . "by author") (work . "by work"))
+  '((nil . "none") (form . "by form") (analysis . "by analysis") (author . "by author")
+    (work . "by work") (date . "by date") (genre . "by genre"))
   "The concordance\\='s groupings, as the form\\='s line of the results says them.")
 
 (defun classicist-search-tab--view (form)
@@ -3742,9 +3745,13 @@ for each of thousands of passages would slow every insertion into them.")
 (defvar-local classicist-search-concordance--drawn nil
   "When the concordance was last drawn, for drawing it less often as it grows.")
 
+(defvar-local classicist-search-concordance--dates nil
+  "Each author\\='s date as the TLG gives it, from the author\\='s first passage.")
+
 (defconst classicist-search-concordance--groups
-  '((nil . "") (form . " · grouped by form") (author . " · grouped by author")
-    (work . " · grouped by work"))
+  '((nil . "") (form . " · grouped by form") (analysis . " · grouped by analysis")
+    (author . " · grouped by author") (work . " · grouped by work")
+    (date . " · grouped by date") (genre . " · grouped by genre"))
   "The groupings of the concordance, and how its header line says each.")
 
 (defconst classicist-search-concordance--orders
@@ -3868,7 +3875,7 @@ the authors pane."
       (when (buffer-live-p source)
         (with-current-buffer source
           (let* ((separate (classicist-search-concordance--separate-p source))
-                 (works nil)
+                 (works nil) (dates nil)
                  (from (if (and (markerp done) (eq (marker-buffer done) source))
                            (marker-position done)
                          (point-min)))
@@ -3877,7 +3884,9 @@ the authors pane."
               ;; ONLY A PASSAGE THAT HAS ARRIVED WHOLE: the last may still be
               ;; coming in.
               (when (classicist-query--body-closed-p (cdr entry))
-                (let ((work (classicist-search-tab--entry-work (car entry))))
+                (let ((work (classicist-search-tab--entry-work (car entry)))
+                      (date (classicist-search-tab--entry-date (car entry))))
+                  (when (and work date) (push (cons (nth 1 work) date) dates))
                   (dolist (record (classicist-search-concordance--records
                                    (car entry) (cdr entry) separate))
                     (push record new)
@@ -3893,6 +3902,11 @@ the authors pane."
               (dolist (entry works)
                 (puthash (car entry) (nth 1 entry) classicist-search-concordance--works)
                 (puthash (car entry) (nth 2 entry) classicist-search-concordance--ends))
+              (unless classicist-search-concordance--dates
+                (setq classicist-search-concordance--dates
+                      (make-hash-table :test #'equal)))
+              (dolist (pair dates)
+                (puthash (car pair) (cdr pair) classicist-search-concordance--dates))
               ;; THE OLD MARKER LET GO, or one would be left in the results
               ;; for every update, slowing every insertion into them.
               (when (markerp done) (set-marker done nil))
@@ -3924,14 +3938,70 @@ the authors pane."
        (_ ""))
      lang)))
 
-(defun classicist-search-concordance--group-label (record)
-  "RECORD\\='s group under the concordance\\='s grouping, as its heading says it."
+(defun classicist-search-tab--entry-date (start)
+  "The author\\='s date in the header beginning at START, as the TLG gives it.
+Only an author\\='s first passage has it, `Homerus Epic. (c. 8 B.C.), Ilias\\=';
+nil elsewhere."
+  (save-excursion
+    (goto-char start)
+    (skip-chars-forward " \t\n")
+    (let ((line (buffer-substring-no-properties (point) (line-end-position))))
+      (and (string-match "\\`.*? (\\([^()]*\\)), " line)
+           (match-string 1 line)))))
+
+(defun classicist-search-concordance--epithet (author)
+  "AUTHOR\\='s epithet in the TLG\\='s canon, `Epic.\\=' in `Homerus Epic.\\=';
+`Biogr. et Phil.\\=' where there are two."
+  (if (and author
+           (string-match " \\([[:upper:]][[:alpha:]]*\\.\\(?: et [[:upper:]][[:alpha:]]*\\.\\)*\\)\\'"
+                         author))
+      (match-string 1 author)
+    "(no epithet)"))
+
+(defun classicist-search-concordance--analysis-context ()
+  "What grouping by analysis needs, as (MAP LANG DIMS), or nil.
+MAP the search\\='s lemma\\='s forms and parses, from the table the forms panel
+groups by; DIMS the features the panel groups by, or all of them where the
+panel shows forms."
+  (let* ((form (and (buffer-live-p classicist-search-concordance--source)
+                    (classicist-search-tab--owner classicist-search-concordance--source)))
+         (state (and (buffer-live-p form)
+                     (buffer-local-value 'classicist-search-tab--state form)))
+         (row (and state
+                   (seq-find (lambda (r) (eq (plist-get r :kind) 'lemma))
+                             (mapcar (lambda (i) (nth i (plist-get state :rows)))
+                                     (plist-get state :positive))))))
+    (when row
+      (let ((lang (with-current-buffer form (classicist-search-tab--language))))
+        (list (car (classicist-search-tab--lemma-analyses (plist-get row :value) lang))
+              lang
+              (or (classicist-search-tab--group-dims state)
+                  (mapcar #'car classicist-search-tab--features)))))))
+
+(defun classicist-search-concordance--group-label (record &optional context)
+  "RECORD\\='s group under the concordance\\='s grouping, as its heading says it.
+A list of labels for an analysis, a form with several being in each group;
+CONTEXT is `classicist-search-concordance--analysis-context\\='."
   (let ((work (and classicist-search-concordance--works
                    (gethash record classicist-search-concordance--works))))
     (pcase classicist-search-concordance--group
       ('form (nth 3 record))
       ('author (or (nth 1 work) "(unknown)"))
       ('work (if work (format "%s, %s" (nth 1 work) (nth 2 work)) "(unknown)"))
+      ('date (or (and work classicist-search-concordance--dates
+                      (gethash (nth 1 work) classicist-search-concordance--dates))
+                 "(undated)"))
+      ('genre (classicist-search-concordance--epithet (nth 1 work)))
+      ('analysis
+       (pcase-let* ((`(,map ,lang ,dims) context)
+                    (key (and map (classicist-query--fold
+                                   (classicist-query--as-typed (nth 3 record) lang)
+                                   lang)))
+                    (parses (and key (cdr (gethash key map)))))
+         (or (seq-uniq (mapcar (lambda (parse)
+                                 (classicist-search-tab--parse-label parse dims))
+                               parses))
+             (list "(no analysis)"))))
       (_ nil))))
 
 (defun classicist-search-concordance--grouped (records)
@@ -3940,18 +4010,22 @@ first record, a form\\='s group under its first spelling, the folded form
 deciding which records are one form."
   (let ((lang (if (equal (bound-and-true-p diogenes--search-language) "latin")
                   "latin" "greek"))
+        (context (and (eq classicist-search-concordance--group 'analysis)
+                      (classicist-search-concordance--analysis-context)))
         (groups nil) (index (make-hash-table :test #'equal)))
     (dolist (record records)
-      (let* ((label (classicist-search-concordance--group-label record))
-             (key (if (eq classicist-search-concordance--group 'form)
-                      (classicist-query--fold label lang)
-                    label))
-             (group (gethash key index)))
-        (if group
-            (setcdr group (cons record (cdr group)))
-          (setq group (list label record))
-          (puthash key group index)
-          (push group groups))))
+      ;; A LIST OF LABELS, for a hit with several analyses: under each.
+      (let ((labels (classicist-search-concordance--group-label record context)))
+        (dolist (label (if (listp labels) labels (list labels)))
+          (let* ((key (if (eq classicist-search-concordance--group 'form)
+                          (classicist-query--fold label lang)
+                        label))
+                 (group (gethash key index)))
+            (if group
+                (setcdr group (cons record (cdr group)))
+              (setq group (list label record))
+              (puthash key group index)
+              (push group groups))))))
     (let ((groups (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
                           (nreverse groups))))
       ;; LARGEST FIRST where asked, ties in the order of their first line.
@@ -4634,10 +4708,35 @@ something: not those `classicist-search-tab-warnings-ignore\\=' names."
 ;;;; The forms panel
 
 (defvar-keymap classicist-search-panel-mode-map
-  :doc "The forms panel: the widgets' keys, and two of its own."
+  :doc "The forms panel: the widgets' keys, and its own."
   :parent widget-keymap
+  "SPC" #'classicist-search-tab-panel-toggle-line
   "g" #'classicist-search-tab-panel-group
   "u" #'classicist-search-tab-untick-shared)
+
+(defun classicist-search-tab--panel-box (on action help)
+  "A checkbox of the forms panel, as text: ☑ where ON, ☐ where not.
+ACTION is called with the new state on a click, `RET\\=' or `SPC\\='.
+
+TEXT AND NOT A WIDGET.  The panel is drawn whole at each count while a search
+runs, and a widget made for each of several hundred forms was most of what
+that cost; a button of text is an insertion like the rest of the line."
+  (insert-text-button (if on "☑" "☐")
+                      'action (lambda (_button) (funcall action (not on)))
+                      'follow-link t
+                      'face (if on 'default 'shadow)
+                      'mouse-face 'highlight
+                      'help-echo help
+                      'classicist-panel-box t))
+
+(defun classicist-search-tab-panel-toggle-line ()
+  "Toggle the checkbox on this line of the forms panel."
+  (interactive)
+  (let ((button (next-button (line-beginning-position) t)))
+    (if (and button (< (button-start button) (line-end-position))
+             (button-get button 'classicist-panel-box))
+        (button-activate button)
+      (message "No form on this line"))))
 
 (define-derived-mode classicist-search-panel-mode nil "Search forms"
   "The forms the results contain, with their counts.
@@ -4648,15 +4747,15 @@ No mode line, as in the form: its header line says what is counted."
               classicist-search-tab--transient-action)
   (classicist-search-tab-nav-mode 1))
 
-(defcustom classicist-search-tab-panel-unfound 'while-searching
+(defcustom classicist-search-tab-panel-unfound 'show
   "Whether the forms panel shows a lemma\\='s forms that have not occurred.
 
+`show\\=', the default: always shown, at 0 until they occur, so that those
+still at 0 at the end are the forms the corpus searched does not contain.
 `while-searching\\=': folded under one line while the search runs and
-something has been counted, so that the panel, redrawn as the passages
-arrive, draws only what is there; shown at the start, at 0, and at the end,
-when those still at 0 are the forms the corpus searched does not contain.
-`show\\=': always shown.  `fold\\=': always folded.  The line opens and closes
-them whichever is chosen."
+something has been counted, and shown at the start and at the end.
+`fold\\=': always folded.  The line opens and closes them whichever is chosen.
+The panel\\='s checkboxes are text, so drawing every form costs little."
   :type '(choice (const :tag "Folded while the search runs" while-searching)
                  (const :tag "Always shown" show)
                  (const :tag "Always folded" fold))
@@ -4824,15 +4923,14 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                (pcase-let ((`(,key ,shown ,count) form-entry))
                  (if (eq (plist-get row :kind) 'lemma)
                      (progn
-                       (widget-insert " ")
-                       (widget-create
-                        'checkbox
-                        :notify (let ((key key) (index index))
-                                  (lambda (widget &rest _)
-                                    (classicist-search-tab--toggle-form
-                                     form index key (widget-value widget))))
-                        (not (member key (plist-get row :exclude)))))
-                   (widget-insert "    "))
+                       (insert " ")
+                       (classicist-search-tab--panel-box
+                        (not (member key (plist-get row :exclude)))
+                        (let ((key key) (index index))
+                          (lambda (on)
+                            (classicist-search-tab--toggle-form form index key on)))
+                        "Show or hide this form's passages (RET, SPC)"))
+                   (widget-insert "  "))
                  (widget-insert
                   (format " %s%5d %s\n"
                           (let ((shown (truncate-string-to-width
@@ -5287,12 +5385,11 @@ filtering once."
     (dolist (group groups)
       (pcase-let ((`(,label ,count ,members) group))
         (let ((keys (mapcar #'car members)))
-          (widget-insert " ")
-          (widget-create 'checkbox
-                         :notify (lambda (widget &rest _)
-                                   (classicist-search-tab--set-forms
-                                    form index keys (widget-value widget)))
-                         (not (seq-every-p (lambda (k) (member k exclude)) keys)))
+          (insert " ")
+          (classicist-search-tab--panel-box
+           (not (seq-every-p (lambda (k) (member k exclude)) keys))
+           (lambda (on) (classicist-search-tab--set-forms form index keys on))
+           "Show or hide this group's passages (RET, SPC)")
           (widget-insert
            (format " %s%5d %s\n" (truncate-string-to-width label 10 nil ?\s) count
                    (propertize (make-string (if (> count 0)

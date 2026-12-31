@@ -715,6 +715,67 @@ unless asked not to."
     (fundamental-mode)
     (should-not (classicist-choices--ours-p 'widget-button-click (current-buffer)))))
 
+(ert-deftest classicist-search-test-panel-text-boxes ()
+  "The forms panel's checkboxes are text: a click or SPC on the line calls the
+action with the new state."
+  (with-temp-buffer
+    (classicist-search-panel-mode)
+    (let ((got 'none))
+      (insert " ")
+      (classicist-search-tab--panel-box t (lambda (on) (setq got on)) "help")
+      (insert " λέγει   12\n")
+      (goto-char (point-min))
+      (should (equal (buffer-substring-no-properties (point-min) (line-end-position))
+                     " ☑ λέγει   12"))
+      ;; SPC ANYWHERE ON THE LINE, the checkbox being on it.
+      (end-of-line)
+      (classicist-search-tab-panel-toggle-line)
+      (should (eq got nil))
+      ;; AND A BOX THAT IS OFF TURNS ON.
+      (erase-buffer)
+      (classicist-search-tab--panel-box nil (lambda (on) (setq got on)) "help")
+      (goto-char (point-min))
+      (push-button)
+      (should (eq got t)))))
+
+(ert-deftest classicist-search-test-concordance-date-genre-analysis ()
+  "The date from an author's first header, the epithet from the name, and a hit
+with two analyses under both."
+  (with-temp-buffer
+    (insert "\nHomerus Epic. (c. 8 B.C.), Ilias (0012: 001)\nBook 1\n")
+    (should (equal (classicist-search-tab--entry-date (point-min)) "c. 8 B.C."))
+    (erase-buffer)
+    (insert "\nHomerus Epic., Ilias\nBook 1\n")
+    (should-not (classicist-search-tab--entry-date (point-min))))
+  (should (equal (classicist-search-concordance--epithet "Homerus Epic.") "Epic."))
+  (should (equal (classicist-search-concordance--epithet "Plutarchus Biogr. et Phil.")
+                 "Biogr. et Phil."))
+  (should (equal (classicist-search-concordance--epithet "Novum Testamentum New Testament")
+                 "(no epithet)"))
+  (with-temp-buffer
+    (let* ((a (list nil "c1" "" "λέγει" "")) (b (list nil "c2" "" "ἔλεγον" ""))
+           (map (make-hash-table :test #'equal)))
+      (setq-local classicist-search-concordance--works (make-hash-table :test #'eq))
+      (setq-local classicist-search-concordance--dates (make-hash-table :test #'equal))
+      (puthash a '("k" "Homerus Epic." "Ilias") classicist-search-concordance--works)
+      (puthash b '("k" "Plato Phil." "Sophista") classicist-search-concordance--works)
+      (puthash "Homerus Epic." "c. 8 B.C." classicist-search-concordance--dates)
+      (setq-local classicist-search-concordance--group 'date)
+      (should (equal (mapcar #'car (classicist-search-concordance--grouped (list a b)))
+                     '("c. 8 B.C." "(undated)")))
+      (setq-local classicist-search-concordance--group 'genre)
+      (should (equal (mapcar #'car (classicist-search-concordance--grouped (list a b)))
+                     '("Epic." "Phil.")))
+      ;; BY ANALYSIS: λέγει under both its analyses.
+      (puthash (classicist-query--fold (classicist-query--as-typed "λέγει" "greek") "greek")
+               '("le/gei" "pres ind act 3rd sg" "pres ind mp 2nd sg") map)
+      (setq-local classicist-search-concordance--group 'analysis)
+      (cl-letf (((symbol-function 'classicist-search-concordance--analysis-context)
+                 (lambda () (list map "greek" '(tense mood voice)))))
+        (should (equal (mapcar (lambda (g) (cons (car g) (length (cdr g))))
+                               (classicist-search-concordance--grouped (list a b)))
+                       '(("pres ind act" . 1) ("pres ind mp" . 1) ("(no analysis)" . 1))))))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()
