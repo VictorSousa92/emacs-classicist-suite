@@ -3739,7 +3739,8 @@ holding two forms belongs under each."
   (classicist-search-concordance--render (current-buffer)))
 
 (defun classicist-search-concordance-by-size ()
-  "Put the concordance\\='s groups largest first, or back in the order of their first line."
+  "Put the concordance\\='s groups largest first.
+Again, back in the order of their first lines."
   (interactive)
   (setq classicist-search-concordance--by-size (not classicist-search-concordance--by-size))
   (classicist-search-concordance--render (current-buffer)))
