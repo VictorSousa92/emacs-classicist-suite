@@ -2189,6 +2189,31 @@
     </select>
     <input id="p-tabshare" placeholder="55">
   </div>
+  <div class="field">
+    <span>How the forms panel writes the analyses under a form shared with
+      another lemma <em><code>classicist-search-tab-panel-analyses</code></em></span>
+    <select id="p-tabanalyses">
+      <option value="abbreviated">abbreviated, as in the grammars: m./n. gen. pl.</option>
+      <option value="as-written">as Perseus writes them: masc/neut gen pl</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>The tab&rsquo;s buttons and fields
+      <em><code>classicist-search-tab-own-buttons</code> and
+      <code>classicist-search-tab-own-fields</code></em></span>
+    <select id="p-tablook">
+      <option value="t">outlined, in the theme&rsquo;s own colours, alike in every theme</option>
+      <option value="nil">as the theme draws buttons and fields</option>
+    </select>
+  </div>
+  <div class="field">
+    <span>The choices of the suite&rsquo;s prompts: an author, a work, a lemma
+      <em><code>classicist-clickable-choices</code></em></span>
+    <select id="p-clickable">
+      <option value="t">clickable: Vertico&rsquo;s mouse support, or Emacs&rsquo;s list shown at once</option>
+      <option value="nil">as the completion interface has them</option>
+    </select>
+  </div>
   <p class="note">Every pane is reached from the keyboard: <code>C-c TAB</code>
      goes round them in the order they stand, and <code>C-c C-f</code>,
      <code>C-c C-r</code>, <code>C-c C-p</code> and <code>C-c C-a</code> go
@@ -3475,6 +3500,10 @@ const PRESET_SIMPLE = {
   'classicist-search-tab-authors-side': 'p-tabauthors',
   'classicist-search-tab-results-position': 'p-tabresults',
   'classicist-search-tab-results-share': 'p-tabshare',
+  'classicist-search-tab-panel-analyses': 'p-tabanalyses',
+  'classicist-search-tab-own-buttons': 'p-tablook',
+  'classicist-search-tab-own-fields': null,
+  'classicist-clickable-choices': 'p-clickable',
   'classicist-split-direction': 'splitdir',
   'classicist-split-size': 'splitsize',
   'classicist-lookup-show-analysis': null,
@@ -3515,7 +3544,10 @@ function readPresetFile(text) {
    ['classicist-search-tab-panel-width', 'p-tabpanelw', /([0-9]+)/],
    ['classicist-search-tab-authors-side', 'p-tabauthors', /('([a-z-]+)|nil)/],
    ['classicist-search-tab-results-position', 'p-tabresults', /'([a-z-]+)/],
-   ['classicist-search-tab-results-share', 'p-tabshare', /([0-9.]+)/]
+   ['classicist-search-tab-results-share', 'p-tabshare', /([0-9.]+)/],
+   ['classicist-search-tab-panel-analyses', 'p-tabanalyses', /'([a-z-]+)/],
+   ['classicist-search-tab-own-buttons', 'p-tablook', /(nil|t)/],
+   ['classicist-clickable-choices', 'p-clickable', /(nil|t)/]
   ].forEach(([name, id, value]) => {
     const line = text.match(new RegExp('\\(setq\\s+' + name + '\\s+([^)]*)\\)'));
     const box = el(id);
@@ -3873,6 +3905,15 @@ function preset() {
   const tw = el('p-tabwidth') && el('p-tabwidth').value.trim();
   if (/^[0-9]+$/.test(tw || '') && tw !== '44')
     tabBits.push(`(setq classicist-search-tab-authors-width ${tw})`);
+  // AND HOW THE TAB LOOKS, each only where it differs from the default.
+  if (pv('p-tabanalyses') === 'as-written')
+    tabBits.push("(setq classicist-search-tab-panel-analyses 'as-written)");
+  if (pv('p-tablook') === 'nil') {
+    tabBits.push('(setq classicist-search-tab-own-buttons nil)');
+    tabBits.push('(setq classicist-search-tab-own-fields nil)');
+  }
+  if (pv('p-clickable') === 'nil')
+    tabBits.push('(setq classicist-clickable-choices nil)');
   if (tabBits.length) { out.push(''); out.push(';; The search tab.'); out.push(...tabBits); }
   out.push('');
   out.push(';; Reading.');

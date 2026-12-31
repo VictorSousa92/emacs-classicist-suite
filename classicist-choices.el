@@ -22,6 +22,10 @@
 
 (require 'seq)
 
+;; VERTICO IS NO DEPENDENCY OF THE SUITE, and is declared as the suite declares
+;; Evil's and pdf-tools' functions: the check ignores a package not installed.
+(declare-function vertico-mouse-mode "vertico-mouse" (&optional arg))
+
 (defcustom classicist-clickable-choices t
   "Whether the choices of the suite's prompts can be clicked.
 With Vertico, `vertico-mouse-mode' is on for such a prompt; with Emacs\\='s own
@@ -48,7 +52,7 @@ left as they are."
 (defun classicist-choices--done ()
   "Turn off what this prompt turned on."
   (when (fboundp 'vertico-mouse-mode)
-    (funcall 'vertico-mouse-mode -1)))
+    (vertico-mouse-mode -1)))
 
 ;;;###autoload
 (defun classicist-choices--setup ()
@@ -64,9 +68,7 @@ left as they are."
      ((bound-and-true-p vertico-mode)
       (when (and (not (bound-and-true-p vertico-mouse-mode))
                  (require 'vertico-mouse nil t))
-        ;; THROUGH THE SYMBOL: Vertico is no dependency of the suite, and the
-        ;; compiler, which does not know it, is told so.
-        (funcall 'vertico-mouse-mode 1)
+        (vertico-mouse-mode 1)
         (add-hook 'minibuffer-exit-hook #'classicist-choices--done nil t)))
      ;; EMACS'S OWN COMPLETION: the list shown at once, not after TAB.  Not
      ;; under another completion interface, which draws its own.
