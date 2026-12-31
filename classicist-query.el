@@ -2070,7 +2070,10 @@ for when Advanced is not enough, so it reads as the next step along.
 IDEMPOTENT: `run-hooks\=' may call this twice and two appends give two
 identical lines."
   (when (and classicist-query-add-to-diogenes-menu
-             (fboundp 'transient-append-suffix))
+             (fboundp 'transient-append-suffix)
+             ;; THE MENU THERE FIRST, asked of its symbol, so that asking
+             ;; Transient about an entry prints nothing when it is not.
+             (get 'diogenes--search--select-mode 'transient--prefix))
     (ignore-errors
       (unless (ignore-errors
                 (transient-get-suffix 'diogenes--search--select-mode "q"))

@@ -346,6 +346,7 @@ alone wants every token analysed, which only Diorisis has."
   "C-c C-v" #'classicist-search-tab-choose-corpus
   "C-c C-h" #'classicist-search-tab-history
   "C-c C-u" #'classicist-search-tab-discard
+  "C-c C-g" #'classicist-search-tab-stop
   "M-p" #'classicist-search-tab-history-previous
   "M-n" #'classicist-search-tab-history-next
   "C-c C-n" #'classicist-search-tab-new
@@ -1484,6 +1485,10 @@ SEARCH STANDS OUT, being the one action here that runs anything."
   (classicist-search-tab--button
    "Search" (lambda (_) (classicist-search-tab-run)) "C-c C-c"
    'classicist-search-tab-primary)
+  (widget-insert " ")
+  (classicist-search-tab--button
+   "Stop" (lambda (_) (classicist-search-tab-stop))
+   "Stop the search, keeping what it has found (C-c C-g)")
   (widget-insert "  ")
   (classicist-search-tab--button
    "Clear" (lambda (_) (classicist-search-tab-clear)) "Empty the form (C-c C-k)")
@@ -2207,6 +2212,7 @@ and a count belonging to an earlier number does nothing."
     (classicist-search-tab--stop)
     ;; THE AUTHORS SEARCHED WITH, against which a later tick shows as a change.
     (classicist-search-tab--put :searched t)
+    (classicist-search-tab--put :stopped nil)
     (classicist-search-tab--remember)
     (classicist-search-tab--put :started (float-time))
     (classicist-search-tab--put :warn-start (classicist-search-tab--warnings-size))
@@ -2640,7 +2646,7 @@ has finished, and draws the results\\=' header line."
                            :pane-view)
                 'found)
         (classicist-search-tab--render-authors form))
-      (classicist-search-tab--refresh-panel form)
+      (classicist-search-tab--maybe-refresh-panel form final)
       (classicist-search-tab--results-header form results))))
 
 ;;;; Filtering the results by the forms panel
@@ -2792,9 +2798,17 @@ While the search runs as well, `so far' saying that it is not done."
                                           passages (if (= passages 1) "" "s")
                                           (if (> hidden 0)
                                               (format ", %d shown" shown) ""))))
-                              (if (plist-get state :searching)
-                                  (classicist-search-tab--progress state)
-                                "")
+                              (cond ((plist-get state :searching)
+                                     (classicist-search-tab--progress state))
+                                    ;; STOPPED BY THE READER: the results are
+                                    ;; what had arrived, not the corpus's all.
+                                    ((plist-get state :stopped)
+                                     (concat ", stopped"
+                                             (let ((latest (car (last (plist-get state :found)))))
+                                               (if latest
+                                                   (format " at %s, %s" (nth 1 latest) (nth 2 latest))
+                                                 ""))))
+                                    (t ""))
                               authors within)
                       'face 'shadow)
                      ;; WHAT PERL SAID, where it said anything: a link to it.
@@ -3571,6 +3585,7 @@ WHOLE where what is hidden has changed."
   "C-c C-w" #'classicist-search-copy-citation
   "x" #'classicist-search-export
   "C-c C-x" #'classicist-search-export
+  "C-c C-g" #'classicist-search-tab-stop
   "C-c C-v" #'classicist-search-concordance-passages)
 
 (define-derived-mode classicist-search-concordance-mode special-mode "Concordance"
@@ -4061,6 +4076,78 @@ No mode line, as in the form: its header line says what is counted."
               classicist-search-tab--transient-action)
   (classicist-search-tab-nav-mode 1))
 
+(defcustom classicist-search-tab-panel-unfound 'while-searching
+  "Whether the forms panel shows a lemma\\='s forms that have not occurred.
+
+`while-searching\\=': folded under one line while the search runs and
+something has been counted, so that the panel, redrawn as the passages
+arrive, draws only what is there; shown at the start, at 0, and at the end,
+when those still at 0 are the forms the corpus searched does not contain.
+`show\\=': always shown.  `fold\\=': always folded.  The line opens and closes
+them whichever is chosen."
+  :type '(choice (const :tag "Folded while the search runs" while-searching)
+                 (const :tag "Always shown" show)
+                 (const :tag "Always folded" fold))
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--unfound-folded-p (state)
+  "Whether STATE\\='s panel folds the forms not found."
+  (and (not (plist-get state :show-unfound))
+       (pcase classicist-search-tab-panel-unfound
+         ('show nil)
+         ('fold t)
+         (_ (and (plist-get state :searching) (plist-get state :counts) t)))))
+
+(defun classicist-search-tab--panel-shown (forms state)
+  "FORMS as STATE\\='s panel shows them: without those at 0 where it folds them."
+  (if (classicist-search-tab--unfound-folded-p state)
+      (seq-filter (lambda (entry) (> (nth 2 entry) 0)) forms)
+    forms))
+
+(defun classicist-search-tab--draw-unfound-line (form state forms)
+  "The line under a lemma\\='s forms that opens or closes those not found."
+  (let ((unfound (seq-count (lambda (entry) (= (nth 2 entry) 0)) forms))
+        (folded (classicist-search-tab--unfound-folded-p state)))
+    (when (and (> unfound 0)
+               (or folded (plist-get state :show-unfound)))
+      (widget-insert " ")
+      (classicist-search-tab--button
+       (if folded
+           (format "%d form%s not found%s ▸" unfound (if (= unfound 1) "" "s")
+                   (if (plist-get state :searching) " yet" ""))
+         "▾ fold the forms not found")
+       (lambda (_)
+         (with-current-buffer form
+           (classicist-search-tab--put :show-unfound (not (plist-get state :show-unfound))))
+         (classicist-search-tab--refresh-panel form))
+       (if folded "Show them" "Fold them"))
+      (widget-insert "\n"))))
+
+(defun classicist-search-tab--maybe-refresh-panel (form final)
+  "Redraw FORM\\='s forms panel where it is needed: always when FINAL; else only
+if the counts have changed since it was drawn, it is on screen, and it has
+not been drawn for a time that grows with the results.
+
+REDRAWN AT EVERY COUNT, the panel -- a widget for each of 365 forms of a
+lemma -- held Emacs for most of each second of a large search, and scrolling
+the results waited for it."
+  (let* ((state (buffer-local-value 'classicist-search-tab--state form))
+         (panel (plist-get state :panel))
+         (passages (or (plist-get state :passages) 0))
+         (stamp (list passages (plist-get state :hidden)
+                      (cl-loop for (_ . forms) in (plist-get state :counts)
+                               sum (cl-loop for entry in forms sum (nth 2 entry)))))
+         (gap (cond ((< passages 1000) 1) ((< passages 10000) 3) (t 5))))
+    (when (or final
+              (and (buffer-live-p panel)
+                   (get-buffer-window panel t)
+                   (not (equal stamp (plist-get state :panel-stamp)))
+                   (>= (- (float-time) (or (plist-get state :panel-drawn) 0)) gap)))
+      (with-current-buffer form
+        (classicist-search-tab--put :panel-stamp stamp)
+        (classicist-search-tab--put :panel-drawn (float-time)))
+      (classicist-search-tab--refresh-panel form))))
+
 (defun classicist-search-tab--panel-forms (counted searched)
   "COUNTED, the panel\\='s (KEY SHOWN COUNT) so far, with every form of SEARCHED,
 \(KEY . SHOWN) pairs, not yet among them at 0.  The counted first, the most
@@ -4133,7 +4220,7 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                                         'face 'classicist-search-tab-heading))
              (if (and (eq (plist-get row :kind) 'lemma) dims)
                  (classicist-search-tab--draw-groups form index row forms lang)
-             (dolist (form-entry forms)
+             (dolist (form-entry (classicist-search-tab--panel-shown forms state))
                (pcase-let ((`(,key ,shown ,count) form-entry))
                  (if (eq (plist-get row :kind) 'lemma)
                      (progn
@@ -4150,8 +4237,14 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                   (format " %s%5d %s\n"
                           (let ((shown (truncate-string-to-width
                                         (concat shown
-                                                (if (classicist-search-tab--row-others
-                                                     row key lang)
+                                                ;; ONLY A FORM THAT HAS OCCURRED is
+                                                ;; looked up for another lemma: at
+                                                ;; a search's start every form is
+                                                ;; at 0, and checking them all at
+                                                ;; once was the first drawing's cost.
+                                                (if (and (> count 0)
+                                                         (classicist-search-tab--row-others
+                                                          row key lang))
                                                     "‡" ""))
                                         10 nil ?\s)))
                             ;; GREY WHERE UNTICKED, OR NOT FOUND YET.
@@ -4168,12 +4261,15 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                                                    ?▇)
                                       'face 'classicist-search-tab-bar)))
                  ;; ‡ AND WHOSE ELSE IT IS, on the line below.
-                 (let ((others (classicist-search-tab--row-others row key lang)))
+                 (let ((others (and (> count 0)
+                                    (classicist-search-tab--row-others row key lang))))
                    (when others
                      (widget-insert
                       (propertize (classicist-search-tab--could-also-be
                                    others (max 16 (1- classicist-search-tab-panel-width)))
                                   'face 'shadow)))))))
+             (unless (and (eq (plist-get row :kind) 'lemma) dims)
+               (classicist-search-tab--draw-unfound-line form state forms))
              (widget-insert
               (propertize (format "      total %d\n\n"
                                   (apply #'+ (mapcar (lambda (e) (nth 2 e))
@@ -4302,6 +4398,11 @@ several groups counts in each."
               (push (list label (nth 2 entry) (list entry)) groups))))))
     (sort groups (lambda (a b) (> (cadr a) (cadr b))))))
 
+(defconst classicist-search-tab-analysis-block-max (* 4 1024 1024)
+  "The most of the analyses file read for one three-letter beginning, in bytes.
+No beginning comes near it; a larger stretch means the index is not what it
+should be, and is not read.")
+
 (defvar classicist-search-tab--analysis-blocks (make-hash-table :test #'equal)
   "Blocks of the analyses file already read, by language and prefix: a hash
 from each form in the block to its line.")
@@ -4311,13 +4412,23 @@ from each form in the block to its line.")
 file\\='s index is keyed.  The tab\\='s own: the base defines no function for it."
   (downcase (replace-regexp-in-string "[^A-Za-z]" "" beta)))
 
+(defun classicist-search-tab--index-form (beta)
+  "BETA as the analyses file\\='s index keys it: lower case, a grave made acute,
+accents and breathings kept.  Its first three characters are the key.
+
+AS THE MORPHOLOGY\\='S OWN LOOKUP MAKES IT, whose keys are found: `le/\\=' for
+le/gw, `i(/\\=' for i(/hmi, `h(\\=' for the article.  The form\\='s bare letters
+were looked up before, `leg\\=' and `ihm\\=', which the index has not, and every
+miss read the whole file."
+  (downcase (replace-regexp-in-string "\\\\" "/" beta)))
+
 (defun classicist-search-tab--analysis-line (beta lang)
   "The line of the analyses file for the form BETA, or nil.
 Read through the file\\='s index, the block of its first three letters at a
 time, and kept."
   (when (fboundp 'classicist--get-analyses-index)
-    (let* ((letters (classicist-search-tab--letters beta))
-           (prefix (substring letters 0 (min 3 (length letters))))
+    (let* ((written (classicist-search-tab--index-form beta))
+           (prefix (substring written 0 (min 3 (length written))))
            (block-key (concat lang "\0" prefix))
            (block (gethash block-key classicist-search-tab--analysis-blocks)))
       (unless block
@@ -4325,11 +4436,18 @@ time, and kept."
         (let* ((index (ignore-errors (classicist--get-analyses-index lang)))
                (file (file-name-concat (diogenes--perseus-path)
                                        (concat lang "-analyses.txt")))
-               (start (let ((s (cdr (assoc prefix (plist-get index :index-start)))))
-                        (if s (max 0 (- s 2)) 0)))
-               (end (or (cdr (assoc prefix (plist-get index :index-end)))
-                        (plist-get index :index-max))))
-          (when (and index end (file-readable-p file))
+               ;; NEVER THE WHOLE FILE.  A beginning the index does not have
+               ;; has no form in the file, and its block is empty: falling
+               ;; back to the file's start and end read it all, in C where
+               ;; neither C-g nor a signal reached it, once for every such
+               ;; beginning, and froze Emacs at a search's first drawing.
+               (begins (cdr (assoc prefix (plist-get index :index-start))))
+               (start (and begins (max 0 (- begins 2))))
+               (end (and begins
+                         (or (cdr (assoc prefix (plist-get index :index-end)))
+                             (plist-get index :index-max)))))
+          (when (and index start end (file-readable-p file)
+                     (< (- end start) classicist-search-tab-analysis-block-max))
             (with-temp-buffer
               (set-buffer-multibyte nil)
               (insert-file-contents-literally file nil start end)
@@ -4763,6 +4881,24 @@ In a tab-bar tab, or in a workspace: see `classicist-search-tab-container\\='."
   "Open another search tab, with its own query, results and forms panel."
   (interactive)
   (classicist-search-tab t))
+
+(defun classicist-search-tab-stop ()
+  "Stop this tab\\='s search where it is, keeping what it has found.
+
+THE PROCESS ENDED, and nothing else: its sentinel counts what has arrived as
+a search that ends of itself does, draws the forms panel whole and the
+header, which then says `stopped\\=' where it said `so far\\=', with the author
+reached.  Discard results stops it too, and throws the results away."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (results (buffer-local-value 'classicist-search-tab--state form))
+         (results (plist-get results :results))
+         (process (and (buffer-live-p results) (get-buffer-process results))))
+    (if (not (and process (process-live-p process)))
+        (message "No search is running in this tab")
+      (with-current-buffer form (classicist-search-tab--put :stopped t))
+      (delete-process process)
+      (message "Search stopped; what it found is kept"))))
 
 (defun classicist-search-tab-discard ()
   "Discard this tab\\='s results: stop the search, empty the results window, the

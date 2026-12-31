@@ -736,7 +736,11 @@ of this one, and this one adds itself."
   "Put our entry in Diogenes' menu.  Idempotent."
   (when (and (classicist-feature-p 'tei-corpora)
              tei-add-to-diogenes-menu
-             (fboundp 'transient-append-suffix))
+             (fboundp 'transient-append-suffix)
+             ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+             ;; about an entry of a menu not yet defined printed `Not a
+             ;; legacy group definition' at every start of Emacs.
+             (get 'diogenes 'transient--prefix))
     (ignore-errors
       (transient-append-suffix 'diogenes "bm"
         '("bt" "Browse other corpora (TEI)" tei-open-work)))))
@@ -765,7 +769,11 @@ of this one, and this one adds itself."
                (if (boundp 'tei-add-to-diogenes-menu)
                    tei-add-to-diogenes-menu
                  t)
-               (fboundp 'transient-append-suffix))
+               (fboundp 'transient-append-suffix)
+               ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+               ;; about an entry of a menu not yet defined printed `Not a
+               ;; legacy group definition' at every start of Emacs.
+               (get 'diogenes 'transient--prefix))
       (ignore-errors
         (unless (ignore-errors (transient-get-suffix 'diogenes "bt"))
           (transient-append-suffix 'diogenes "bm"
@@ -786,7 +794,11 @@ of this one, and this one adds itself."
                (if (boundp 'tei-add-to-diogenes-menu)
                    tei-add-to-diogenes-menu
                  t)
-               (fboundp 'transient-append-suffix))
+               (fboundp 'transient-append-suffix)
+               ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+               ;; about an entry of a menu not yet defined printed `Not a
+               ;; legacy group definition' at every start of Emacs.
+               (get 'diogenes 'transient--prefix))
       (ignore-errors
         (unless (ignore-errors (transient-get-suffix 'diogenes "bt"))
           (transient-append-suffix 'diogenes "bm"

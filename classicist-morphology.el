@@ -342,31 +342,58 @@ the analyses are listed."
          (file (file-name-concat (diogenes--perseus-path)
                                  (concat lang "-analyses.txt")))
          (index (ignore-errors (classicist--get-analyses-index lang)))
-         (key (if (> (length normalized) 3)
-                  (substring normalized 0 3)
-                normalized))
-         (start (let ((s (cdr (assoc key (plist-get index :index-start)))))
-                  (if s (max 0 (- s 2)) 0)))
-         (end (or (cdr (assoc key (plist-get index :index-end)))
-                  (plist-get index :index-max)))
+         (stretches (and index (classicist--analyses-stretches normalized index)))
          (out nil))
-    (when (and index end (file-readable-p file))
+    (when (and stretches (file-readable-p file))
       (with-temp-buffer
         (set-buffer-multibyte nil)
-        (insert-file-contents-literally file nil start end)
-        (goto-char (point-min))
-        (while (not (eobp))
-          (let* ((line (buffer-substring-no-properties
-                        (line-beginning-position) (line-end-position)))
-                 (tab (string-match "\t" line))
-                 (found (and tab (substring line 0 tab))))
-            (when (and found
-                       (equal normalized
-                              (downcase
-                               (diogenes--ascii-alpha-only found))))
-              (push found out)))
-          (forward-line 1))))
+        (dolist (stretch stretches)
+          (erase-buffer)
+          (insert-file-contents-literally file nil (car stretch) (cdr stretch))
+          (goto-char (point-min))
+          (while (not (eobp))
+            (let* ((line (buffer-substring-no-properties
+                          (line-beginning-position) (line-end-position)))
+                   (tab (string-match "\t" line))
+                   (found (and tab (substring line 0 tab))))
+              (when (and found
+                         (equal normalized
+                                (downcase
+                                 (diogenes--ascii-alpha-only found))))
+                (push found out)))
+            (forward-line 1)))))
     (nreverse out)))
+
+(defconst classicist--analyses-stretch-max (* 4 1024 1024)
+  "The most of the analyses file read for one key\='s stretch, in bytes.
+No key\='s stretch comes near it; a larger one means the index is not what
+it should be, and is not read.")
+
+(defun classicist--analyses-stretches (normalized index)
+  "Where in the analyses file a form whose letters are NORMALIZED can stand.
+A list of (START . END), the stretches of every key of INDEX whose own
+letters begin NORMALIZED\='s, in the file\='s order.
+
+NOT THE WHOLE FILE.  The index is keyed by the first three characters of
+each form as the file writes it, accents and breathings kept -- `le/\=' for
+le/gw -- so the bare letters of a word typed without accents, `leg\=', are
+seldom a key; this looked them up and, missing, read the whole file and went
+through every line of it in Lisp, which froze Emacs.  A line whose letters
+are NORMALIZED begins with three characters whose letters begin
+NORMALIZED\='s, so these stretches hold every line the whole file would have
+given."
+  (let ((ends (plist-get index :index-end))
+        (whole (plist-get index :index-max))
+        (out nil))
+    (dolist (entry (plist-get index :index-start))
+      (let ((letters (downcase (diogenes--ascii-alpha-only (car entry)))))
+        (when (and (> (length letters) 0)
+                   (string-prefix-p letters normalized))
+          (let ((start (max 0 (- (cdr entry) 2)))
+                (end (or (cdr (assoc (car entry) ends)) whole)))
+            (when (and end (< (- end start) classicist--analyses-stretch-max))
+              (push (cons start end) out))))))
+    (sort out (lambda (a b) (< (car a) (car b))))))
 
 (defun classicist--parse-word-keys (normalized lang)
   "The keys to try for NORMALIZED, in order.

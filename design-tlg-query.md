@@ -345,7 +345,14 @@ looks for, that is all the lemma's forms or those that its morphology or a
 choice by hand leaves, each at 0; the forms that occur rise to the top as
 they are counted, the most frequent first, and the others remain below in the
 order of their Greek, without a bar. When the search ends, the forms still at
-0 are those that the corpus searched does not contain.
+0 are those that the corpus searched does not contain. While the search runs
+and something has been counted, the forms not yet found are folded under one
+line that opens them (`classicist-search-tab-panel-unfound`), and the panel is
+redrawn only when its counts have changed, when it is on screen, and at most
+once a second below a thousand passages, every three seconds below ten
+thousand and every five beyond; it is always drawn at the end. Redrawn at
+every count, a panel of several hundred forms held Emacs for most of each
+second of a large search, and scrolling the results waited for it.
 Clearing a form's tick hides, at once and without a new search, each passage
 in which every marked word of some element is an unticked form; ticking it
 again shows those passages. The panel and the header line of the results give
@@ -358,7 +365,11 @@ own order, by date or by author number, so the latest passage shows how far
 through the corpus the search has got. The line is refreshed once a second,
 including the intervals in which Diogenes reads without finding anything.
 
-Clear empties the form; Discard results (`C-c C-u`) stops the search and
+Stop (`C-c C-g`, in the form and in the results) ends the search where it is
+and keeps what it has found: the process is ended, and its sentinel counts
+what has arrived as at the end of any search, so that the forms panel and the
+header are complete, the header saying that the search was stopped and at
+which author. Clear empties the form; Discard results (`C-c C-u`) stops the search and
 empties the results window, the counts of the forms panel and the authors
 found, and closes the concordance, leaving the form as it is. A new search in a tab stops the previous one: its process is ended, its
 results buffer is removed, and the counting that belonged to it no longer
