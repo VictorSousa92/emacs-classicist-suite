@@ -441,6 +441,42 @@ SKIPPED WHERE THE COMPLETION CANNOT LOAD in batch."
             "ἕτερον\n\n___\n")
     (should (null (classicist-search-concordance--record (point-min) (point-max))))))
 
+(ert-deftest classicist-search-test-concordance-occurrences ()
+  "A line for every occurrence where the search has one element; one word broken
+across a line, one occurrence; the old single line otherwise."
+  (with-temp-buffer
+    (insert (propertize "\nPlato Phil., Sophista\nStephanus page 237, section c, line 1\n\n"
+                        'header t)
+            "ὅτι " (propertize "λέγει" 'match t) " καὶ "
+            (propertize "ἔλε" 'match t) "-\n" (propertize "γεν" 'match t)
+            " οὕτως\n\n______________________________\n")
+    (let ((lines (classicist-search-concordance--records (point-min) (point-max) t)))
+      (should (= (length lines) 2))
+      (should (equal (mapcar (lambda (r) (nth 3 r)) lines) '("λέγει" "ἔλεγεν")))
+      (should (equal (nth 2 (car lines)) "ὅτι"))
+      (should (equal (nth 4 (car lines)) "καὶ ἔλεγεν οὕτως")))
+    (should (= (length (classicist-search-concordance--records (point-min) (point-max) nil))
+               1))))
+
+(ert-deftest classicist-search-test-concordance-groups ()
+  "Lines grouped by form, one form under one heading whatever its accent's mark,
+the groups in the order of their first line."
+  (with-temp-buffer
+    (let* ((a (list nil "c1" "" "λέγει" "")) (b (list nil "c2" "" "ἔλεγον" ""))
+           (c (list nil "c3" "" "λέγει" "")))
+      (setq-local classicist-search-concordance--group 'form)
+      (should (equal (mapcar (lambda (g) (cons (car g) (length (cdr g))))
+                             (classicist-search-concordance--grouped (list a b c)))
+                     '(("λέγει" . 2) ("ἔλεγον" . 1))))
+      ;; BY AUTHOR, from the works read with the passages.
+      (setq-local classicist-search-concordance--group 'author)
+      (setq-local classicist-search-concordance--works (make-hash-table :test #'eq))
+      (puthash a '("0059" "Plato" "Sophista") classicist-search-concordance--works)
+      (puthash b '("0012" "Homerus" "Ilias") classicist-search-concordance--works)
+      (puthash c '("0059" "Plato" "Respublica") classicist-search-concordance--works)
+      (should (equal (mapcar #'car (classicist-search-concordance--grouped (list a b c)))
+                     '("Plato" "Homerus"))))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()

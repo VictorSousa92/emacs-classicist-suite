@@ -482,6 +482,18 @@ found. `RET` or a click on a citation opens the passage, and a click on a word
 looks it up. The widths of the context and of the margin are
 `classicist-search-concordance-context` and `classicist-search-concordance-margin`.
 
+For a search of one element there is a line for every word marked, each with
+its own context, so that a passage holding two forms of a lemma gives two
+lines, as it gives two occurrences; a word divided at the end of a line, whose
+pieces are marked apart, is one occurrence. For a search of several elements
+there is a line for each passage, from the first marked word to the last,
+which shows the words found together. `G` groups the lines by form, by author
+or by work, or not at all: each group under a heading with its count, in the
+order of its first line, the lines within it in the order chosen with `s`,
+and the forms of a group being those whose folded spelling is the same. `TAB`
+or `RET` on a heading folds or unfolds the group, and a folded group stays
+folded as new passages arrive.
+
 ### Diorisis as a TLG query
 
 A search of Diorisis from the tab is placed as a search of the TLG is. Every
