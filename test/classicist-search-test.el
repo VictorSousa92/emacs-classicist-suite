@@ -700,6 +700,48 @@ for a beginning the index lacks, nor a stretch beyond the limit."
           (should (= reads 1)))
       (delete-directory dir t))))
 
+(ert-deftest classicist-search-test-morphology-stretches ()
+  "Every spelling with the word's letters found by the morphology, reading only
+the stretches where one can stand, never the whole file.
+SKIPPED WHERE THE MORPHOLOGY OR THE BASE'S HELPER CANNOT LOAD in batch."
+  (skip-unless (and (ignore-errors (require 'classicist-morphology) t)
+                    (fboundp 'classicist--analyses-keys-matching)
+                    (fboundp 'diogenes--ascii-alpha-only)))
+  (let* ((dir (make-temp-file "analyses" t))
+         (file (expand-file-name "greek-analyses.txt" dir))
+         (one "le/gw\t{x}\nle/gei\t{x}\n")
+         (two "legw/\t{x}\n")
+         (three "lo/gos\t{x}\n")
+         (reads 0)
+         ;; KEYED AS DIOGENES KEYS THEM, each start two bytes on, which the
+         ;; lookups take back.
+         (index (list :index-start (list (cons "le/" 2)
+                                         (cons "leg" (+ 2 (length one)))
+                                         (cons "lo/" (+ 2 (length one) (length two))))
+                      :index-end (list (cons "le/" (length one))
+                                       (cons "leg" (+ (length one) (length two)))
+                                       (cons "lo/" (+ (length one) (length two) (length three))))
+                      :index-max (+ (length one) (length two) (length three)))))
+    (with-temp-file file (insert one two three))
+    (unwind-protect
+        (cl-letf* (((symbol-function 'classicist--get-analyses-index) (lambda (_lang) index))
+                   ((symbol-function 'diogenes--perseus-path) (lambda () dir))
+                   (real (symbol-function 'insert-file-contents-literally))
+                   ((symbol-function 'insert-file-contents-literally)
+                    (lambda (&rest args) (setq reads (1+ reads)) (apply real args))))
+          ;; BOTH SPELLINGS, from the two stretches their letters can begin.
+          (should (equal (classicist--analyses-keys-matching "legw" "greek")
+                         '("le/gw" "legw/")))
+          (should (= reads 2))
+          (setq reads 0)
+          (should (equal (classicist--analyses-keys-matching "logos" "greek") '("lo/gos")))
+          (should (= reads 1))
+          ;; LETTERS NO KEY BEGINS: nothing found, and nothing read.
+          (setq reads 0)
+          (should-not (classicist--analyses-keys-matching "xyzw" "greek"))
+          (should (= reads 0)))
+      (delete-directory dir t))))
+
 (ert-deftest classicist-search-test-letters ()
   "A form's letters as the analyses file's index is keyed: no diacritics, lower case."
   (should (equal (classicist-search-tab--letters "le/gw") "legw"))

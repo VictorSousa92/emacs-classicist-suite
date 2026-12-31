@@ -4546,7 +4546,11 @@ where it is not there already."
   (when (and (or (not (fboundp 'classicist-feature-p))
                  (classicist-feature-p 'diorisis))
              diorisis-add-to-diogenes-menu
-             (fboundp 'transient-append-suffix))
+             (fboundp 'transient-append-suffix)
+             ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+             ;; about an entry of a menu not yet defined printed `Not a
+             ;; legacy group definition' at every start of Emacs.
+             (get 'diogenes 'transient--prefix))
     (ignore-errors
       (unless (ignore-errors (transient-get-suffix 'diogenes "bD"))
         (transient-append-suffix 'diogenes "bm"
@@ -4580,7 +4584,11 @@ two identical lines under SEARCH."
   (when (and (or (not (fboundp 'classicist-feature-p))
                  (classicist-feature-p 'diorisis))
              diorisis-add-to-diogenes-menu
-             (fboundp 'transient-append-suffix))
+             (fboundp 'transient-append-suffix)
+             ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+             ;; about an entry of a menu not yet defined printed `Not a
+             ;; legacy group definition' at every start of Emacs.
+             (get 'diogenes 'transient--prefix))
     (ignore-errors
       (unless (ignore-errors (transient-get-suffix 'diogenes "sD"))
         (transient-append-suffix 'diogenes "sm"
@@ -4606,7 +4614,11 @@ two identical lines under SEARCH."
                (if (boundp 'diorisis-add-to-diogenes-menu)
                    diorisis-add-to-diogenes-menu
                  t)
-               (fboundp 'transient-append-suffix))
+               (fboundp 'transient-append-suffix)
+               ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+               ;; about an entry of a menu not yet defined printed `Not a
+               ;; legacy group definition' at every start of Emacs.
+               (get 'diogenes 'transient--prefix))
       (ignore-errors
         (unless (ignore-errors (transient-get-suffix 'diogenes "sD"))
           (transient-append-suffix 'diogenes "sm"
@@ -4649,7 +4661,11 @@ two identical lines under SEARCH."
                (if (boundp 'diorisis-add-to-diogenes-menu)
                    diorisis-add-to-diogenes-menu
                  t)
-               (fboundp 'transient-append-suffix))
+               (fboundp 'transient-append-suffix)
+               ;; THE MENU THERE FIRST, asked of its symbol: asking Transient
+               ;; about an entry of a menu not yet defined printed `Not a
+               ;; legacy group definition' at every start of Emacs.
+               (get 'diogenes 'transient--prefix))
       (ignore-errors
         (unless (ignore-errors (transient-get-suffix 'diogenes "sD"))
           (transient-append-suffix 'diogenes "sm"

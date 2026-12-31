@@ -6,7 +6,18 @@ PYTHON  ?= python3
 ## carrying the nine load-bearing patches -- VictorSousa92/diogenes.el branch
 ## classicist-base, or ~/.emacs.d/elpa/diogenes-* once they are merged.
 ## `M-x classicist-check-base' says whether a given installation will do.
-DIOGENES ?= $(HOME)/diogenes-folder/diogenes-prs
+##
+## THE BASE ACTUALLY RUN, FIRST: where a straight-based configuration keeps
+## it, Doom's or plain straight's, before the copy in diogenes-prs.  That copy
+## went out of date, and `make declare' then reported as missing functions the
+## base being run does have.  `make check' says which one it read.
+DIOGENES_CANDIDATES = \
+  $(HOME)/.config/doom-emacs/.local/straight/repos/diogenes.el \
+  $(HOME)/.config/emacs/.local/straight/repos/diogenes.el \
+  $(HOME)/.emacs.d/.local/straight/repos/diogenes.el \
+  $(HOME)/.emacs.d/straight/repos/diogenes.el \
+  $(HOME)/diogenes-folder/diogenes-prs
+DIOGENES ?= $(firstword $(foreach d,$(DIOGENES_CANDIDATES),$(if $(wildcard $(d)/diogenes-search.el),$(d))) $(lastword $(DIOGENES_CANDIDATES)))
 
 ## AND THE PASSAGE-NOTES PACKAGE, which the builder configures and this suite
 ## does not carry -- thirteen of its names are emitted there, and without this
@@ -17,7 +28,7 @@ EMACSL    = -L . -L $(DIOGENES)
 ELS = $(wildcard *.el)
 BASELINE = per-file-baseline.txt
 
-.PHONY: all check compile declare baseline balance duplicates builder sql pairing fixture forms ert perl clean help
+.PHONY: base all check compile declare baseline balance duplicates builder sql pairing fixture forms ert perl clean help
 
 all: check
 
@@ -91,7 +102,10 @@ perl:
 fixture:
 	@$(PYTHON) tools/make-diorisis-fixture.py /tmp/diorisis-fixture.db
 
-check: autoloads compile declare duplicates builder sql pairing ert perl
+check: base autoloads compile declare duplicates builder sql pairing ert perl
+
+base:
+	@echo "   the base checked against: $(DIOGENES)"
 
 ## THE RATCHET, AND NOT A ZERO.  tei-browser fails on a single warning
 ## because that file is at zero and can stay there.  This package is at 59
