@@ -139,6 +139,12 @@ of its results.")
 ;; source is read by the export, which this file defines first; and three
 ;; functions of the base and the completion are called where they are loaded.
 (defvar classicist-search-concordance--source)
+;; AND THE CONCORDANCE'S ORDER, GROUPING AND VIEW, which the form's line of the
+;; results sets before the concordance's part of this file defines them.
+(defvar classicist-search-concordance--orders)
+(defvar classicist-search-concordance--order)
+(defvar classicist-search-concordance--group)
+(defvar classicist-search-concordance--whole)
 (defvar classicist-search-tab-nav-mode-map)
 (defvar classicist-search-tab-origin-mode-map)
 (defvar diogenes-perl-executable)
@@ -1584,7 +1590,125 @@ SEARCH STANDS OUT, being the one action here that runs anything."
    "Search in new tab" (lambda (_) (classicist-search-tab-run-new)) "C-c C-t")
   (widget-insert "    ")
   (classicist-search-tab--button
-   "New tab" (lambda (_) (classicist-search-tab-new)) "C-c C-n"))
+   "New tab" (lambda (_) (classicist-search-tab-new)) "C-c C-n")
+  (classicist-search-tab--draw-view-line))
+
+;;;; The results' order, from the form
+
+;; THE CONCORDANCE IS THE RESULTS REORDERED, and its order and grouping are
+;; chosen here, above the results, where one looks for them: `as found' is the
+;; results as Diogenes sent them, and an order or a grouping shows the
+;; concordance in their window, in it, following the search as it runs.
+
+(defconst classicist-search-tab--group-labels
+  '((nil . "none") (form . "by form") (author . "by author") (work . "by work"))
+  "The concordance\\='s groupings, as the form\\='s line of the results says them.")
+
+(defun classicist-search-tab--view (form)
+  "What FORM\\='s results window shows: as (CONCORDANCE SHOWN ORDER GROUP WHOLE)."
+  (let* ((state (buffer-local-value 'classicist-search-tab--state form))
+         (concordance (plist-get state :concordance))
+         (live (buffer-live-p concordance)))
+    (list concordance
+          (and live (get-buffer-window concordance t) t)
+          (if live (buffer-local-value 'classicist-search-concordance--order concordance) 'corpus)
+          (and live (buffer-local-value 'classicist-search-concordance--group concordance))
+          (and live (buffer-local-value 'classicist-search-concordance--whole concordance)))))
+
+(defun classicist-search-tab--set-view (form setup)
+  "Show FORM\\='s results as its concordance, SETUP called in it first, and
+redraw the form\\='s line of the results.  The concordance opened from the
+results where it is not on show, and only then: opened again, it would look
+for the results\\=' window, which shows it."
+  (let* ((state (buffer-local-value 'classicist-search-tab--state form))
+         (results (plist-get state :results)))
+    (unless (and (buffer-live-p results) (classicist-search-tab--results-p results))
+      (user-error "No results to order yet"))
+    (unless (nth 1 (classicist-search-tab--view form))
+      (with-current-buffer results (classicist-search-concordance--show)))
+    (let ((concordance (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                                  :concordance)))
+      (with-current-buffer concordance
+        (funcall setup)
+        (classicist-search-concordance--render concordance)))
+    (with-current-buffer form
+      (classicist-search-tab--sync)
+      (classicist-search-tab--render))))
+
+(defun classicist-search-tab-results-as-found ()
+  "Show this tab\\='s results as Diogenes sent them, not reordered."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (state (buffer-local-value 'classicist-search-tab--state form))
+         (results (plist-get state :results))
+         (concordance (plist-get state :concordance))
+         (window (and (buffer-live-p concordance) (get-buffer-window concordance t))))
+    (when (and (window-live-p window) (buffer-live-p results))
+      (set-window-buffer window results))
+    (with-current-buffer form
+      (classicist-search-tab--sync)
+      (classicist-search-tab--render))))
+
+(defun classicist-search-tab-results-order ()
+  "Order this tab\\='s results: by author, work, form, or the word before or after."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (choice (completing-read "Order the results: "
+                                  (mapcar #'cdr classicist-search-concordance--orders) nil t)))
+    (classicist-search-tab--set-view
+     form (lambda ()
+            (setq classicist-search-concordance--order
+                  (car (rassoc choice classicist-search-concordance--orders)))))))
+
+(defun classicist-search-tab-results-group ()
+  "Group this tab\\='s results by form, author or work, or not at all."
+  (interactive)
+  (let* ((form (classicist-search-tab--this-form))
+         (choice (completing-read "Group the results: "
+                                  (mapcar #'cdr classicist-search-tab--group-labels) nil t)))
+    (classicist-search-tab--set-view
+     form (lambda ()
+            (setq classicist-search-concordance--group
+                  (car (rassoc choice classicist-search-tab--group-labels)))))))
+
+(defun classicist-search-tab-results-whole ()
+  "Show this tab\\='s reordered results as whole passages, or a line to a hit."
+  (interactive)
+  (let ((form (classicist-search-tab--this-form)))
+    (classicist-search-tab--set-view
+     form (lambda ()
+            (setq classicist-search-concordance--whole
+                  (not classicist-search-concordance--whole))))))
+
+(defun classicist-search-tab--draw-view-line ()
+  "The form\\='s line of the results: as found, their order, their grouping."
+  (pcase-let ((`(,_ ,shown ,order ,group ,whole)
+               (classicist-search-tab--view (current-buffer))))
+    (widget-insert "\n\n" (propertize "Results  " 'face 'shadow))
+    (classicist-search-tab--button
+     "as found" (lambda (_) (classicist-search-tab-results-as-found))
+     "The results as Diogenes sent them"
+     (unless shown 'classicist-search-tab-active))
+    (widget-insert "  ")
+    (classicist-search-tab--button
+     (format "Order: %s ▾" (if shown
+                               (alist-get order classicist-search-concordance--orders)
+                             "as found"))
+     (lambda (_) (classicist-search-tab-results-order))
+     "Order the results, during the search or after it"
+     (when (and shown (not (eq order 'corpus))) 'classicist-search-tab-active))
+    (widget-insert "  ")
+    (classicist-search-tab--button
+     (format "Group: %s ▾" (alist-get (and shown group) classicist-search-tab--group-labels))
+     (lambda (_) (classicist-search-tab-results-group))
+     "Group the results by form, author or work"
+     (when (and shown group) 'classicist-search-tab-active))
+    (widget-insert "  ")
+    (classicist-search-tab--button
+     (if (and shown whole) "whole passages" "a line per hit")
+     (lambda (_) (classicist-search-tab-results-whole))
+     "Whole passages, or a line for each occurrence"
+     (when shown 'classicist-search-tab-active))))
 
 ;;;; A click in a field
 
@@ -3631,13 +3755,20 @@ the authors pane."
   "Add to concordance BUFFER the passages of its source that have arrived whole."
   (with-current-buffer buffer
     (let ((source classicist-search-concordance--source)
+          ;; HOW FAR IT HAS READ, TAKEN HERE, in the concordance whose variable
+          ;; it is: looked up in the results below, where it has no value, it
+          ;; was always nothing, and every update read the results again from
+          ;; the start, adding every line again -- three of each after three
+          ;; updates, without end, and a concordance that grew until Emacs
+          ;; spent all its time drawing it.
+          (done classicist-search-concordance--read-to)
           (new nil))
       (when (buffer-live-p source)
         (with-current-buffer source
           (let* ((separate (classicist-search-concordance--separate-p source))
                  (works nil)
-                 (from (if (markerp classicist-search-concordance--read-to)
-                           (marker-position classicist-search-concordance--read-to)
+                 (from (if (and (markerp done) (eq (marker-buffer done) source))
+                           (marker-position done)
                          (point-min)))
                  (read-to from))
             (dolist (entry (classicist-search-tab--entries from (point-max)))
@@ -3660,8 +3791,16 @@ the authors pane."
               (dolist (entry works)
                 (puthash (car entry) (nth 1 entry) classicist-search-concordance--works)
                 (puthash (car entry) (nth 2 entry) classicist-search-concordance--ends))
+              ;; THE OLD MARKER LET GO, or one would be left in the results
+              ;; for every update, slowing every insertion into them.
+              (when (markerp done) (set-marker done nil))
+              ;; IN THE RESULTS, which `set-marker' takes as its third
+              ;; argument: `copy-marker' takes an insertion type there, and
+              ;; `(copy-marker read-to source)' made the marker in the
+              ;; concordance, where the next reading rightly distrusted it and
+              ;; started again from the top.
               (setq classicist-search-concordance--read-to
-                    (copy-marker read-to source))))))
+                    (set-marker (make-marker) read-to source))))))
       (setq classicist-search-concordance--records
             (append classicist-search-concordance--records (nreverse new))))))
 
@@ -3775,6 +3914,11 @@ Again, back in the order of their first lines."
   (with-current-buffer buffer
     (let* ((inhibit-read-only t)
            (line (line-number-at-pos))
+           ;; THE WINDOW'S FIRST LINE KEPT, so that a redraw while the search
+           ;; runs does not move what one is reading.
+           (window (get-buffer-window buffer t))
+           (top (and window (with-current-buffer buffer
+                              (line-number-at-pos (window-start window)))))
            (width classicist-search-concordance-context)
            (shown (seq-remove (lambda (r) (classicist-search-concordance--hidden-p
                                            (car r)))
@@ -3852,7 +3996,13 @@ Again, back in the order of their first lines."
                      (if classicist-search-concordance--whole "lines" "passages"))
              'face 'shadow))
       (goto-char (point-min))
-      (forward-line (1- line)))))
+      (forward-line (1- line))
+      (when (and window top)
+        (set-window-start window (save-excursion (goto-char (point-min))
+                                                 (forward-line (1- top))
+                                                 (point))
+                          t)
+        (set-window-point window (point))))))
 
 (defun classicist-search-concordance--update (form &optional whole)
   "Bring FORM\\='s concordance up to date: new passages read, and drawn again
@@ -3872,12 +4022,20 @@ WHOLE where what is hidden has changed."
           ;; is: a concordance of whole passages, redrawn at every count, would
           ;; hold Emacs as the panel did.  At once where what is hidden has
           ;; changed, and always when the search has ended.
-          (when (or whole
-                    (and (/= before after)
-                         (or (not searching)
-                             (>= (- (float-time) drawn)
-                                 (cond ((< after 1000) 1) ((< after 10000) 3) (t 5))))))
-            (classicist-search-concordance--render buffer)))))))
+          (cond
+           ;; WHAT THE READER DID, and the end of the search: at once.
+           ((or whole (and (/= before after) (not searching)))
+            (classicist-search-concordance--render buffer))
+           ;; NEW PASSAGES WHILE THE SEARCH RUNS: when the reader pauses.
+           ((and (/= before after)
+                 (>= (- (float-time) drawn)
+                     (cond ((< after 1000) 1) ((< after 10000) 3) (t 5))))
+            (with-current-buffer buffer
+              (setq classicist-search-concordance--drawn (float-time)))
+            (classicist-search-tab--when-idle
+             (list 'concordance buffer)
+             (lambda () (when (buffer-live-p buffer)
+                          (classicist-search-concordance--render buffer)))))))))))
 
 (defvar-keymap classicist-search-concordance-mode-map
   :doc "The concordance of a search\\='s results."
@@ -4435,6 +4593,28 @@ them whichever is chosen."
        (if folded "Show them" "Fold them"))
       (widget-insert "\n"))))
 
+(defvar classicist-search-tab--pending (make-hash-table :test #'equal)
+  "The redraws waiting for Emacs to be idle, by what they redraw.")
+
+(defun classicist-search-tab--when-idle (key fn)
+  "Call FN now if Emacs has been idle half a second, else once it has.
+KEY names the redraw, so that one waiting is not asked for twice.
+
+A REDRAW WHILE THE READER SCROLLS stopped the scrolling until it was done:
+the concordance and the forms panel, redrawn every few seconds of a large
+search, made it stutter.  Now they wait for a pause in the reader\\='s input,
+and catch up then."
+  (let ((idle (current-idle-time)))
+    (if (and idle (>= (float-time idle) 0.5))
+        (funcall fn)
+      (unless (gethash key classicist-search-tab--pending)
+        (puthash key
+                 (run-with-idle-timer 0.5 nil
+                                      (lambda ()
+                                        (remhash key classicist-search-tab--pending)
+                                        (funcall fn)))
+                 classicist-search-tab--pending)))))
+
 (defun classicist-search-tab--maybe-refresh-panel (form final)
   "Redraw FORM\\='s forms panel where it is needed: always when FINAL; else only
 if the counts have changed since it was drawn, it is on screen, and it has
@@ -4458,7 +4638,13 @@ the results waited for it."
       (with-current-buffer form
         (classicist-search-tab--put :panel-stamp stamp)
         (classicist-search-tab--put :panel-drawn (float-time)))
-      (classicist-search-tab--refresh-panel form))))
+      ;; AT ONCE AT THE END; while the search runs, when the reader pauses.
+      (if final
+          (classicist-search-tab--refresh-panel form)
+        (classicist-search-tab--when-idle
+         (list 'panel form)
+         (lambda () (when (buffer-live-p form)
+                      (classicist-search-tab--refresh-panel form))))))))
 
 (defun classicist-search-tab--panel-forms (counted searched)
   "COUNTED, the panel\\='s (KEY SHOWN COUNT) so far, with every form of SEARCHED,

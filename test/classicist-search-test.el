@@ -506,6 +506,85 @@ but under each form a passage holds when grouped by form."
       (setq-local classicist-search-concordance--group nil)
       (should (equal (classicist-search-concordance--passages (list a b c)) (list a b))))))
 
+(ert-deftest classicist-search-test-results-view-line ()
+  "The form's line of the results: as found until an order or grouping is
+chosen; ordering with no results yet is refused plainly."
+  (with-temp-buffer
+    (setq-local classicist-search-tab--state (list :results nil))
+    (should (equal (classicist-search-tab--view (current-buffer))
+                   '(nil nil corpus nil nil)))
+    (classicist-search-tab--draw-view-line)
+    (let ((line (buffer-string)))
+      (should (string-search "as found" line))
+      (should (string-search "Order: as found ▾" line))
+      (should (string-search "Group: none ▾" line)))
+    (should-error (classicist-search-tab--set-view (current-buffer) #'ignore)
+                  :type 'user-error)))
+
+(ert-deftest classicist-search-test-concordance-reads-once ()
+  "Each passage read once: an update with nothing new adds nothing, and a new
+passage adds only its own lines."
+  (let ((source (generate-new-buffer " *test results*"))
+        (concordance (generate-new-buffer " *test concordance*"))
+        (passage (lambda (word line)
+                   (concat (propertize (format "\nPlato Phil., Sophista\nline %d\n\n" line) 'header t)
+                           "ὅτι " (propertize word 'match t) " οὕτως\n\n______________________________\n"))))
+    (unwind-protect
+        (progn
+          (with-current-buffer source
+            (insert (funcall passage "λέγει" 1) (funcall passage "ἔλεγον" 2)))
+          (with-current-buffer concordance
+            (setq-local classicist-search-concordance--source source))
+          ;; THE LINES COMPARED WHOLE, so that a failure says what was read.
+          (classicist-search-concordance--read concordance)
+          (should (equal (mapcar (lambda (r) (nth 3 r))
+                                 (buffer-local-value 'classicist-search-concordance--records concordance))
+                         '("λέγει" "ἔλεγον")))
+          ;; NOTHING NEW: nothing added, where every update used to add all again.
+          (classicist-search-concordance--read concordance)
+          (should (equal (mapcar (lambda (r) (nth 3 r))
+                                 (buffer-local-value 'classicist-search-concordance--records concordance))
+                         '("λέγει" "ἔλεγον")))
+          (should (equal (marker-position
+                          (buffer-local-value 'classicist-search-concordance--read-to concordance))
+                         (with-current-buffer source (point-max))))
+          (classicist-search-concordance--read concordance)
+          (should (equal (mapcar (lambda (r) (nth 3 r))
+                                 (buffer-local-value 'classicist-search-concordance--records concordance))
+                         '("λέγει" "ἔλεγον")))
+          ;; A NEW PASSAGE: its line alone.
+          (with-current-buffer source
+            (goto-char (point-max))
+            (insert (funcall passage "λέξον" 3)))
+          (classicist-search-concordance--read concordance)
+          (should (equal (mapcar (lambda (r) (nth 3 r))
+                                 (buffer-local-value 'classicist-search-concordance--records concordance))
+                         '("λέγει" "ἔλεγον" "λέξον"))))
+      (kill-buffer source) (kill-buffer concordance))))
+
+(ert-deftest classicist-search-test-redraw-when-idle ()
+  "A redraw at once when the reader has paused; otherwise once, when they do."
+  (let ((classicist-search-tab--pending (make-hash-table :test #'equal))
+        (drawn 0) (scheduled nil) (idle nil))
+    (cl-letf (((symbol-function 'current-idle-time) (lambda () idle))
+              ((symbol-function 'run-with-idle-timer)
+               (lambda (_secs _repeat fn) (push fn scheduled) 'a-timer)))
+      ;; THE READER PAUSED: at once.
+      (setq idle (seconds-to-time 2))
+      (classicist-search-tab--when-idle 'x (lambda () (setq drawn (1+ drawn))))
+      (should (= drawn 1))
+      (should-not scheduled)
+      ;; THE READER SCROLLING: not now, and asked twice, waiting once.
+      (setq idle nil)
+      (classicist-search-tab--when-idle 'x (lambda () (setq drawn (1+ drawn))))
+      (classicist-search-tab--when-idle 'x (lambda () (setq drawn (1+ drawn))))
+      (should (= drawn 1))
+      (should (= (length scheduled) 1))
+      ;; THE PAUSE COMES: drawn, and free to wait again.
+      (funcall (car scheduled))
+      (should (= drawn 2))
+      (should-not (gethash 'x classicist-search-tab--pending)))))
+
 ;;;; History and the kept tabs
 
 (ert-deftest classicist-search-test-history ()
@@ -678,7 +757,10 @@ often than the size of the results allows, and always at the end."
     (unwind-protect
         (cl-letf (((symbol-function 'classicist-search-tab--refresh-panel)
                    (lambda (_form) (setq drawn (1+ drawn))))
-                  ((symbol-function 'get-buffer-window) (lambda (&rest _) t)))
+                  ((symbol-function 'get-buffer-window) (lambda (&rest _) t))
+                  ;; THE READER IDLE: a redraw while they are busy waits for a
+                  ;; pause, which batch Emacs never has.
+                  ((symbol-function 'current-idle-time) (lambda () (seconds-to-time 2))))
           (with-current-buffer form
             (setq-local classicist-search-tab--state
                         (list :panel panel :passages 5000 :hidden 0
