@@ -4894,7 +4894,15 @@ for the word list.  Nothing is written, and Emacs does not wait for it."
   "The Perl that reads the TLG\\='s word-index files once and drops what it reads.
 DIOGENES FINDS THEM, as for a search: its own directory for the TLG, and the
 names in lower or upper case as the disc has them."
-  (diogenes--perl-script
+  ;; A PLAIN STRING AND NOT THE BASE'S MACRO: this file is compiled without the
+  ;; base loaded, and `diogenes--perl-script', taken for a function, was
+  ;; compiled as a call to one that does not exist -- the warming then failed
+  ;; at every start, out of sight behind `ignore-errors'.  The opening lines
+  ;; are the ones the macro gives every program.
+  (string-join
+   (list
+   "use strict;"
+   "use warnings;"
    "use Diogenes::Indexed;"
    "my $q = Diogenes::Indexed->new(type => 'tlg');"
    "my $dir = $q->{cdrom_dir} // '';"
@@ -4907,7 +4915,8 @@ names in lower or upper case as the disc has them."
    "    close $fh;"
    "    last;"
    "  }"
-   "}"))
+   "}")
+   "\n"))
 
 ;;;###autoload
 (defun classicist-search-tab-warm-index ()
