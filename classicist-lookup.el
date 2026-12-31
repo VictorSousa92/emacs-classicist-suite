@@ -1801,10 +1801,13 @@ Called at load, and again after changing either option."
               (keymap-global-set (car cell)
                                  (classicist-browser--at-click (cdr cell)))
             (error (push (car cell) taken))))))
+    ;; REVERSED FIRST, then counted: `nreverse' leaves the variable on what
+    ;; is now the last cell, and asked afterwards, one key seemed one.
     (when taken
+      (setq taken (nreverse taken))
       (message "Classicist: %s not bound, a key before %s being a command already; \
 `classicist-global-keys' chooses others"
-               (string-join (nreverse taken) ", ")
+               (string-join taken ", ")
                (if (cdr taken) "them" "it"))))
   (classicist--install-leader-keys))
 
