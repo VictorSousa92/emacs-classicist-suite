@@ -86,8 +86,11 @@ pairing:
 ## their own: how a word is folded and matched, which words of a passage are
 ## marked, how a result's header is read, how authors become a corpus, what a
 ## word's settings send.  The passages are Plato's, as Diogenes printed them.
+## THE NEWER FILE LOADED, source or compiled: a `make check' interrupted
+## while compiling left .elc files older than their sources here, and plain
+## batch Emacs, preferring any compiled file, tested the old code.
 ert:
-	@$(EMACS) -Q --batch $(EMACSL) -L test -l ert \
+	@$(EMACS) -Q --batch --eval '(setq load-prefer-newer t)' $(EMACSL) -L test -l ert \
 	   -l test/classicist-search-test.el -f ert-run-tests-batch-and-exit
 
 ## THE QUERY'S PERL, READ OUT OF THE ELISP.  classicist-query.el carries the
