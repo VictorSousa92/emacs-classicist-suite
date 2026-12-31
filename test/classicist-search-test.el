@@ -742,11 +742,15 @@ SKIPPED WHERE THE MORPHOLOGY OR THE BASE'S HELPER CANNOT LOAD in batch."
           (should (= reads 0)))
       (delete-directory dir t))))
 
-(ert-deftest classicist-search-test-letters ()
-  "A form's letters as the analyses file's index is keyed: no diacritics, lower case."
-  (should (equal (classicist-search-tab--letters "le/gw") "legw"))
-  (should (equal (classicist-search-tab--letters "'LE/GON") "legon"))
-  (should (equal (classicist-search-tab--letters "W)=") "w")))
+(ert-deftest classicist-search-test-warm-index-script ()
+  "The Perl that warms the index reads the five files, in either case, and writes nothing.
+SKIPPED WHERE THE BASE'S PERL INTERFACE CANNOT LOAD in batch."
+  (skip-unless (ignore-errors (require 'diogenes-perl-interface) t))
+  (let ((script (classicist-search-tab--warm-index-script)))
+    (dolist (name '("tlgwlist.inx" "tlgwlinx.inx" "tlgwcnts.inx" "tlgwcinx.inx" "tlgawlst.inx"))
+      (should (string-search name script)))
+    (should (string-search "uc $name" script))
+    (should-not (string-match-p "open my \\$fh, '>" script))))
 
 (ert-deftest classicist-search-test-other-lemmata ()
   "A form's other lemmata: its analyses' lemmata that are not the row's own."

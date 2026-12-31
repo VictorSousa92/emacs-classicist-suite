@@ -139,6 +139,9 @@ of its results.")
 ;; source is read by the export, which this file defines first; and three
 ;; functions of the base and the completion are called where they are loaded.
 (defvar classicist-search-concordance--source)
+(defvar diogenes-perl-executable)
+(declare-function diogenes--include-cpan "diogenes-perl-interface" ())
+(declare-function diogenes--include-server "diogenes-perl-interface" ())
 (declare-function diogenes--perseus-path "classicist" ())
 (declare-function diogenes-complete-prepare "diogenes-complete" (&optional lang))
 (declare-function diogenes-search-browse-passage "diogenes-search" (pos))
@@ -4407,11 +4410,6 @@ should be, and is not read.")
   "Blocks of the analyses file already read, by language and prefix: a hash
 from each form in the block to its line.")
 
-(defun classicist-search-tab--letters (beta)
-  "BETA\\='s letters, without its diacritics and in lower case, as the analyses
-file\\='s index is keyed.  The tab\\='s own: the base defines no function for it."
-  (downcase (replace-regexp-in-string "[^A-Za-z]" "" beta)))
-
 (defun classicist-search-tab--index-form (beta)
   "BETA as the analyses file\\='s index keys it: lower case, a grave made acute,
 accents and breathings kept.  Its first three characters are the key.
@@ -4881,6 +4879,65 @@ In a tab-bar tab, or in a workspace: see `classicist-search-tab-container\\='."
   "Open another search tab, with its own query, results and forms panel."
   (interactive)
   (classicist-search-tab t))
+
+(defcustom classicist-search-tab-warm-index-at-startup t
+  "Whether the TLG\\='s word index is read once, in the background, after start-up.
+
+A few seconds after Emacs starts, while it is idle, a Perl process reads the
+index\\='s five files and does nothing with them: the system then keeps them in
+memory, and the first lemma search of a session does not wait on the disk
+for the word list.  Nothing is written, and Emacs does not wait for it."
+  :type 'boolean
+  :group 'classicist-search-tab)
+
+(defun classicist-search-tab--warm-index-script ()
+  "The Perl that reads the TLG\\='s word-index files once and drops what it reads.
+DIOGENES FINDS THEM, as for a search: its own directory for the TLG, and the
+names in lower or upper case as the disc has them."
+  (diogenes--perl-script
+   "use Diogenes::Indexed;"
+   "my $q = Diogenes::Indexed->new(type => 'tlg');"
+   "my $dir = $q->{cdrom_dir} // '';"
+   "for my $name (qw(tlgwlist.inx tlgwlinx.inx tlgwcnts.inx tlgwcinx.inx tlgawlst.inx)) {"
+   "  for my $file ($dir . $name, $dir . uc $name) {"
+   "    next unless -e $file;"
+   "    open my $fh, '<:raw', $file or next;"
+   "    my $buf;"
+   "    1 while read $fh, $buf, 1 << 20;"
+   "    close $fh;"
+   "    last;"
+   "  }"
+   "}"))
+
+;;;###autoload
+(defun classicist-search-tab-warm-index ()
+  "Read the TLG\\='s word index once, in the background, so that the system keeps
+it in memory and a lemma search does not wait on the disk for it."
+  (interactive)
+  (when (and (require 'diogenes-perl-interface nil t)
+             (fboundp 'diogenes--include-server)
+             (or (not (boundp 'classicist-search-tab-warm-index-at-startup))
+                 classicist-search-tab-warm-index-at-startup
+                 (called-interactively-p 'any)))
+    (ignore-errors
+      (make-process :name "classicist-warm-index"
+                    :buffer nil
+                    :noquery t
+                    :command (list diogenes-perl-executable
+                                   (diogenes--include-server)
+                                   (diogenes--include-cpan)
+                                   "-e" (classicist-search-tab--warm-index-script))))))
+
+;;;###autoload
+(defun classicist-search-tab-warm-index-soon ()
+  "Read the TLG\\='s word index when Emacs has been idle a few seconds."
+  (run-with-idle-timer 5 nil #'classicist-search-tab-warm-index))
+
+;; AFTER START-UP, IN IDLE TIME, as the lemma list is prepared: the form must
+;; ask nothing of this file, which has not loaded when it runs, and a hook is
+;; a list; the one name in it is autoloaded above.
+;;;###autoload
+(add-to-list 'emacs-startup-hook #'classicist-search-tab-warm-index-soon)
 
 (defun classicist-search-tab-stop ()
   "Stop this tab\\='s search where it is, keeping what it has found.
