@@ -32,7 +32,8 @@ of the tab.
     C-c C-d   delete a row              C-c C-v   the corpus (in the form)
     C-c C-s   save the search           C-c C-l   load one
     C-c C-t   search in a new tab       C-c C-n   a new tab
-    C-c C-h   the history               C-c C-q   quit the tab
+    C-c C-h   the history               C-c C-o   what a term looks for
+    C-c C-q   quit the tab
 
 In the results, `C-c C-v` shows the concordance, `C-c C-w` copies a citation,
 `C-c C-x` exports and `C-c C-b` returns to the form. The concordance's own

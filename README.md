@@ -17,7 +17,7 @@ what `diogenes.el` itself does.
 
 | | |
 |---|---|
-| Diogenes' corpora | browsing and searching the TLG, the PHI, the papyri and the inscriptions, in a [search tab](docs/searching.md#the-search-tab) whose results can be reordered, grouped and shown as a concordance while the search runs, and with [queries of several elements](docs/searching.md#a-query-of-several-elements) |
+| Diogenes' corpora | browsing and searching the TLG, the PHI, the papyri and the inscriptions, in a [search tab](docs/searching.md#the-search-tab) whose results can be reordered, grouped and shown as a concordance while the search runs, and with [queries of several terms](docs/searching.md#the-terms) |
 | The LSJ and Lewis & Short | a word looked up, parsed, and every form in which it is attested |
 | Lemma completion | a lemma prompt completing on the word list (63,718 Greek lemmata with their frequencies), matched by beta code or by Greek with the diacritics optional |
 | The printed dictionaries | Bailly, the OLD, the TLL, Montanari, the DGE, the Cambridge, BDAG, Passow, the TGL, Gaffiot, Georges, Pape |
@@ -145,7 +145,7 @@ and Windows.
 | | |
 |---|---|
 | [Choosing what is awake](docs/modularity.md) | which of the eleven features are wanted, and what each needs in turn |
-| [Searching the corpora](docs/searching.md) | the search tab and its concordance, a query of several elements, and what a result does |
+| [Searching the corpora](docs/searching.md) | the search tab, its queries of several terms and its concordance, and what a result does |
 | [Reading a text](docs/reading.md) | the browser, `C-c C-c` on anything, the TEI editions |
 | [Looking a word up](docs/dictionaries.md) | the dictionaries, the scans, and what to do when an analysis is wrong |
 | [The Diorisis corpus and the treebank](docs/diorisis.md) | ten million parsed words, and a sentence as a tree |

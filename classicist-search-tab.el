@@ -369,6 +369,7 @@ alone wants every token analysed, which only Diorisis has."
   "C-c C-k" #'classicist-search-tab-clear
   "C-c C-s" #'classicist-search-tab-save
   "C-c C-l" #'classicist-search-tab-load
+  "C-c C-o" #'classicist-search-tab-show-forms
   "C-c C-q" #'classicist-search-tab-quit
   "C-c ?" #'classicist-search-tab-toggle-keys)
 
@@ -442,7 +443,7 @@ suffix, and a boxed chip is already a button by its look."
      (classicist-search-tab-authors . "authors"))
     ("Edit" (classicist-search-tab-add-term . "add term") (classicist-search-tab-delete-row . "delete row")
      (classicist-search-tab-choose-corpus . "corpus") (classicist-search-tab-save . "save")
-     (classicist-search-tab-load . "load"))
+     (classicist-search-tab-load . "load") (classicist-search-tab-show-forms . "what a term looks for"))
     ("Results" (classicist-search-concordance . "concordance") (classicist-search-copy-citation . "cite")
      (classicist-search-export . "export") (classicist-search-tab-back . "back to the search"))
     ("Tabs" (classicist-search-tab-run-new . "search in a new tab") (classicist-search-tab-new . "new tab")
@@ -3253,6 +3254,62 @@ is followed; no colour is written here."
                (list (classicist-search-tab--row))))
     (classicist-search-tab--render (max 0 (1- index)))))
 
+(defun classicist-search-tab-show-forms ()
+  "Show what the term point is on is searched for as.
+
+A lemma\\='s forms, each with its beta code beside it, all of them or those of
+the morphology chosen or picked; a word, as it is given to Diogenes, where a
+space at either end is the edge of a word.  And by which route the query
+goes: the TLG\\='s word index, or a reading of the texts."
+  (interactive)
+  (classicist-search-tab--sync)
+  (let* ((corpus (classicist-search-tab--get :corpus))
+         (lang (classicist-search-tab--language))
+         (rows (classicist-search-tab--get :rows))
+         (row (nth (classicist-search-tab--row-at-point) rows)))
+    (when (equal corpus "diorisis")
+      (user-error "Diorisis is searched by its own analyses, and by no list of forms"))
+    (when (null (classicist-search-tab--filled (list row)))
+      (user-error "This term is empty"))
+    (let* ((element (classicist-search-tab--element row lang))
+           (forms (plist-get element :forms))
+           (elements (mapcar (lambda (row) (classicist-search-tab--element row lang))
+                             (classicist-search-tab--filled rows)))
+           (index (and (equal corpus "tlg")
+                       (if (cdr elements)
+                           (let ((classicist-query--elements elements)
+                                 (classicist-query--corpus corpus))
+                             (classicist-query--index-route-p))
+                         forms)))
+           (buffer (get-buffer-create "*This term*")))
+      (with-current-buffer buffer
+        (special-mode)
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert (propertize (concat (classicist-query--as-typed (plist-get row :value) lang)
+                                      (if (plist-get row :morph)
+                                          (format "  (%s)" (plist-get row :morph))
+                                        ""))
+                              'face 'bold)
+                  "\n\n")
+          (if (not forms)
+              (insert (format "  given to Diogenes as \"%s\"\n" (plist-get element :value)))
+            (insert (format "  %d form%s%s\n\n" (length forms)
+                            (if (= (length forms) 1) "" "s")
+                            (if (plist-get row :picked) ", picked by hand" "")))
+            (dolist (form forms)
+              (insert (format "    %-24s %s\n" (classicist-query--as-typed form lang)
+                              (propertize (if (equal lang "greek")
+                                              (classicist-query--as-beta form)
+                                            "")
+                                          'face 'shadow)))))
+          (insert (propertize (if index
+                                  "\n  The query goes by the TLG's word index.\n"
+                                "\n  The query reads the texts chosen.\n")
+                              'face 'shadow)))
+        (goto-char (point-min)))
+      (pop-to-buffer buffer '(display-buffer-below-selected (window-height . 0.5))))))
+
 (defun classicist-search-tab-choose-corpus ()
   "Search another corpus from this form, chosen by name."
   (interactive)
@@ -5910,11 +5967,10 @@ search: `classicist-search-tab\\=' opens a place for it again."
 
 ;;;; Saving
 
-;; WITH THE OTHER SAVED SEARCHES, in the format `classicist-query-save' and
-;; Diorisis use, so that the three are one list.  A spec from here carries
-;; `:rows', which is the form exactly -- whole words, unticked forms and all --
-;; and, for a Diogenes corpus, `:elements' too, so that `classicist-query-open'
-;; can open it as well.
+;; WITH DIORISIS' SAVED SEARCHES, in its format, so that the two are one list.
+;; A spec from here carries `:rows', which is the form exactly -- whole words,
+;; unticked forms and all -- and, for a Diogenes corpus, `:elements' too, which
+;; an older version of the suite reads.
 
 (defun classicist-search-tab-save (name)
   "Save this form\\='s query as NAME."
@@ -5961,7 +6017,11 @@ search: `classicist-search-tab\\=' opens a place for it again."
                                  (trail 'end)
                                  (t 'anywhere)))
                   :diacritics 'typed)
-          (list :kind 'lemma :value value :morph (plist-get element :morph)
+          (list :kind 'lemma
+                ;; IN GREEK, the older query buffer having kept beta code.
+                :value (classicist-query--as-typed
+                        value (or (plist-get element :lang) "greek"))
+                :morph (plist-get element :morph)
                 :picked (and (eq (plist-get element :kind) 'lemma-pick)
                              (plist-get element :forms))))
         (list :negate (plist-get element :negate)
@@ -5996,8 +6056,9 @@ search: `classicist-search-tab\\=' opens a place for it again."
 (defun classicist-search-tab--load-spec (spec)
   "Put SPEC into this form, and draw it."
   (classicist-search-tab--put :corpus (or (plist-get spec :corpus) "tlg"))
-  (classicist-search-tab--put :context (or (plist-get spec :context)
-                                           "sentence"))
+  ;; AS DIOGENES TAKES IT, an older query having `sent' or a bare number.
+  (classicist-search-tab--put :context (classicist-query--engine-context
+                                        (or (plist-get spec :context) "sentence")))
   (classicist-search-tab--put :count (or (plist-get spec :count) 'words))
   (classicist-search-tab--put :order (or (plist-get spec :order)
                                          classicist-search-tab-default-order))
@@ -6010,16 +6071,41 @@ search: `classicist-search-tab\\=' opens a place for it again."
   (classicist-search-tab--put :fields nil)
   (classicist-search-tab--render))
 
+(defun classicist-search-tab--empty-form ()
+  "Show a search tab with nothing in it yet, and return its form.
+The newest, where nothing has been typed or searched there; otherwise a new
+one, so that no query being written and no results are replaced."
+  (cl-flet ((empty (form)
+              (and (buffer-live-p form)
+                   (with-current-buffer form
+                     (classicist-search-tab--sync)
+                     (and (not (classicist-search-tab--get :searched))
+                          (null (classicist-search-tab--filled
+                                 (classicist-search-tab--get :rows))))))))
+    (setq classicist-search-tab--forms
+          (seq-filter #'buffer-live-p classicist-search-tab--forms))
+    ;; WITH NO TAB YET, as the command does it, which offers the last session's.
+    (when (or (null classicist-search-tab--forms)
+              (empty (car classicist-search-tab--forms)))
+      (classicist-search-tab))
+    (unless (empty (car classicist-search-tab--forms))
+      (classicist-search-tab-new))
+    (car classicist-search-tab--forms)))
+
+;;;###autoload
+(defun classicist-search-tab-open-corpus (corpus)
+  "Open a search tab for CORPUS, a Diogenes type or \"diorisis\"."
+  (with-current-buffer (classicist-search-tab--empty-form)
+    (unless (equal corpus (classicist-search-tab--get :corpus))
+      (classicist-search-tab-switch corpus))))
+
 ;;;###autoload
 (defun classicist-search-tab-open-spec (spec)
-  "Open SPEC, a search saved from a search tab, in a search tab.
+  "Open SPEC, a saved search, in a search tab of its own.
 For `classicist-query-open\\=' and Diorisis\\=' opener, which hand such a
 search here."
-  (classicist-search-tab)
-  (let ((form (classicist-search-tab--visible-form)))
-    (when form
-      (with-current-buffer form
-        (classicist-search-tab--load-spec spec)))))
+  (with-current-buffer (classicist-search-tab--empty-form)
+    (classicist-search-tab--load-spec spec)))
 
 
 ;;;; Evil

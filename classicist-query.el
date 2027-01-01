@@ -34,11 +34,10 @@
 ;; measure distance in syntactic nodes besides.  The two are complements: the
 ;; TLG has the scale, Diorisis has the parse.
 ;;
-;; THIS FILE IS THE FIRST HALF: reading an element, and filtering a lemma's
-;; forms by morphology.  It answers with a list of forms, which is what
-;; `diogenes--do-wordlist-search' already takes for a single element -- so it
-;; is useful and testable before the proximity assembly exists.  See
-;; `design-tlg-query.md' for the rest.
+;; THIS FILE IS WHAT RUNS A QUERY, and the search tab is where one is
+;; written: `classicist-search-tab.el' fills a hidden buffer of this mode with
+;; the elements and runs them from here.  A buffer of its own for composing a
+;; query, older than the tab, is gone; its commands open a search tab.
 
 ;;; Code:
 
@@ -51,45 +50,11 @@
 ;; asks and filters and builds nothing of its own.
 (declare-function diogenes--get-all-forms "diogenes-lemmata" (lemma lang))
 (declare-function diogenes--get-all-lemmata "diogenes-lemmata" (lang))
-;; THE SUITE'S OWN LEMMA READER, and the reason this file has none: a whole
-;; file answers this question already.  `diogenes-complete.el' registers a
-;; completion style of its own -- diacritic-insensitive, so `elpis' finds
-;; `e)lpi/s' -- shows the candidates in Greek, affixes them with what they
-;; mean, caches the table, and returns the lemma SPELLED AS THE WORD LIST
-;; SPELLS IT, which is what an expansion wants and not what a reader typed.
-;;
-;; It also falls back on a plain prompt where the list cannot be read, so it
-;; may be called unconditionally.  Which is why the version this file had --
-;; `completing-read' over the raw beta keys, no Greek, no diacritic rule --
-;; is gone: it was a worse answer to a solved question.
-(declare-function diogenes-read-lemma "diogenes-complete"
-                  (lang &optional prompt))
-;; THE FORMS BUFFER, which is the base's and is the third way of naming what
-;; to look for: a lemma's forms listed with their analyses and a box beside
-;; each.  The same shape as the corpus picker in an advanced search, so it is
-;; a buffer a reader of this suite has met before.
-;;
-;; IT ANSWERS WHAT A FILTER CANNOT.  The analyses carry more than the nine
-;; postag places -- `(epic)' on a dialect form, an elision mark on
-;; `e)/lec'' -- and a reader who wants exactly those forms and not their
-;; fellows can only say so by pointing at them.
-(declare-function diogenes--select-forms "diogenes-forms"
-                  (query lang callback &optional header))
 (declare-function diogenes--utf8-to-beta "diogenes-utils" (str))
 (declare-function diogenes--beta-to-utf8 "diogenes-utils" (str))
 (declare-function diogenes--strip-diacritics "diogenes-utils" (str))
 (declare-function diogenes--probable-corpus-language "diogenes-search"
                   (type))
-;; AND THE SUITE'S: the feature vocabulary the Diorisis prompt reads, which
-;; asks one feature at a time and drops what cannot go with what has been
-;; chosen already.  Reused rather than written again -- the morphological
-;; vocabulary of Greek is the same whichever corpus is being asked.
-;; AND THE SAVING, which is Diorisis' and is REUSED rather than repeated: one
-;; directory, one format, one list a reader looks in.  See
-;; `classicist-query-save'.
-(declare-function diorisis--saved-file "diorisis" (name))
-(declare-function diorisis--saved-searches "diorisis" ())
-(defvar diorisis-saved-directory)
 (declare-function classicist-feature-p "classicist-groups" (feature))
 ;; TRANSIENT'S, WITH AN UNSPECIFIED ARGLIST -- t t.  `transient-append-suffix'
 ;; takes an optional fourth argument, and writing three declared three
@@ -104,13 +69,6 @@
 ;; `diogenes--probable-corpus-language', which is in search.  The lesson is
 ;; to look, not to reason about which file a function belongs in.
 (declare-function diogenes--tr--type "diogenes-lisp-utils" ())
-;; THE ONE PLACE THAT DECIDES WHERE A BUFFER GOES, and the reason this file
-;; does not call `pop-to-buffer': that made a window or a frame of its own
-;; even from a startup screen, which is the one buffer that should always
-;; yield its window -- `classicist-startup-screen-buffers' names them and
-;; `classicist-display-buffer' takes the window rather than splitting away
-;; from a page holding nothing.
-(declare-function classicist-display-buffer "classicist-windows" t t)
 ;; AND THE SEARCH ITSELF, which is the base's: this file composes a plist and
 ;; hands it over, and writes no Perl and no search of its own.
 (declare-function diogenes--list->perl "diogenes-perl-interface"
@@ -123,6 +81,8 @@
                   (options word-list &optional authors-plist))
 (declare-function diogenes--search-whole-p "diogenes-search" (type))
 (declare-function classicist-search-tab-open-spec "classicist-search-tab" (spec))
+(declare-function classicist-search-tab-open-corpus "classicist-search-tab" (corpus))
+(declare-function classicist-search-tab-load "classicist-search-tab" ())
 (declare-function diogenes--search-select-authors "diogenes-search"
                   (type &optional simple callback))
 
@@ -133,45 +93,18 @@
   "A query of several elements over the Diogenes corpora."
   :group 'classicist)
 
-(defcustom classicist-query-form-warning 500
-  "How many forms an element may expand to before a reader is warned.
-
-A COMMON VERB HAS THOUSANDS.  A lemma becomes a pattern by joining its forms
-into one alternation, and an alternation of four thousand branches may cost
-more than the corpus read it was meant to save.  So a reader is told the
-count and asked, rather than finding out by waiting.
-
-Nil asks nothing, for a reader who would rather wait than be asked."
-  :type '(choice (const :tag "Never ask" nil) integer)
-  :group 'classicist-query)
-
-(defcustom classicist-query-context "sentence"
+(defvar classicist-query-context "sentence"
   "How near the elements must be to one another.
 
-`sentence\\=', `paragraph\\=', `clause\\=' or `phrase\\=', or a NUMBER OF
-LINES.  These are what the search engine counts, and BY THESE NAMES:
-`Base.pm\\=' accepts nothing else and stops on `sent\\=', which this used to
-send -- `Illegal value for context\\=' before a line was read, so a query of
-several elements found nothing at all.  `sent\\=' and `para\\=' from an older
-setting or a saved query are read as the full names.
-
-A CLAUSE OR A PHRASE is nearer than a sentence, and the nearest the engine
-offers: Diogenes divides them by punctuation.  Words are not among them.
-
-THE TLG\\='S OWN INTERFACE SAYS `within 5 words\\=', and this cannot: a reader
-who wants words wants `diorisis-query\\=', which measures them, and measures
-distance in syntactic nodes besides."
-  :type '(choice (const :tag "The same sentence" "sentence")
-                 (const :tag "The same paragraph" "paragraph")
-                 (const :tag "The same clause" "clause")
-                 (const :tag "The same phrase" "phrase")
-                 (integer :tag "Lines"))
-  :group 'classicist-query)
+`sentence\\=', `paragraph\\=', `clause\\=' or `phrase\\=', or a number of lines.
+SET BY THE SEARCH TAB for each search, from its own Within; what a new tab
+begins with is `classicist-search-tab-default-context\\='.")
 
 (defun classicist-query--engine-context (&optional context)
   "CONTEXT, or `classicist-query-context\\=', as `Base.pm\\=' takes it.
 
-THE FULL NAME, and a number of lines as `3 lines\\='.  `sent\\=' and `para\\=' are
+THE FULL NAME, and a number of lines as `3 lines\\=', which is also how the
+search tab keeps one.  `sent\\=' and `para\\=' are
 this file\\='s old names, still in a reader\\='s customisation or a saved query:
 `Base.pm\\=' matches its context against `sentence|paragraph|clause|phrase|
 level|N lines\\=' and dies on anything else."
@@ -181,7 +114,7 @@ level|N lines\\=' and dies on anything else."
       ((or "para" "paragraph") "paragraph")
       ((or "clause" "phrase" "level") context)
       ((pred integerp) (format "%d line%s" context (if (= context 1) "" "s")))
-      ((and (pred stringp) (pred (string-match-p "\\`[0-9]+\\'")))
+      ((and (pred stringp) (pred (string-match-p "\\`[0-9]+\\(?: lines?\\)?\\'")))
        (classicist-query--engine-context (string-to-number context)))
       (_ "sentence"))))
 ;;;; An element
@@ -198,68 +131,6 @@ level|N lines\\=' and dies on anything else."
 ;;   :negate  non-nil for an element that must NOT appear
 ;;   :forms   what the lemma expanded to, kept so that it is expanded once
 ;;   :lang    "greek" or "latin", the corpus's
-
-(defun classicist-query--read-element (&optional lang)
-  "Ask for one element of a query.  LANG is the corpus's language.
-
-FOUR KINDS, AND THE FOURTH IS MORE THAN THE TLG OFFERS: a word that must not
-appear is `reject_pattern\\=' to the engine, and no web interface for the TLG
-has it."
-  (let* ((lang (or lang "greek"))
-         ;; A LEMMA WANTS A WORD LIST, and only Greek and Latin have one.
-         ;; Offering the kind for a corpus that cannot answer it would be a
-         ;; question whose answer is an error.
-         (lemmata (member lang '("greek" "latin")))
-         (kinds (append
-                 '(("a word, or a pattern" . word))
-                 (when lemmata
-                   '(("every form of a lemma" . lemma)
-                     ("a lemma, narrowed by morphology" . lemma-morph)
-                     ;; AND BY HAND, which is the third way and the one that
-                     ;; can say what the other two cannot: a dialect form, an
-                     ;; elision, this aorist and not that one.
-                     ("a lemma, picking the forms by hand" . lemma-pick)))
-                 '(("a word that must NOT appear" . reject))))
-         (kind (cdr (assoc (completing-read "Element: " kinds nil t) kinds))))
-    (pcase kind
-      ((or 'word 'reject)
-       (list :kind 'word
-             :value (read-string (if (eq kind 'reject)
-                                     "A word that must not appear: "
-                                   "The word, or a pattern: "))
-             :negate (eq kind 'reject)
-             :lang lang))
-      ('lemma
-       (classicist-query--lemma-element lang nil))
-      ('lemma-morph
-       (classicist-query--lemma-element lang t))
-      ;; NIL, AND THE ELEMENT ARRIVES LATER.  The forms buffer is
-      ;; callback-driven -- a reader ticks boxes and presses a key, which may
-      ;; be a minute later -- so this kind cannot answer here.  It opens the
-      ;; buffer and `classicist-query-add' adds nothing; the callback adds
-      ;; the element and redraws when the forms come back.
-      ('lemma-pick
-       (classicist-query--pick-forms lang)
-       nil))))
-
-(defun classicist-query--lemma-element (lang narrow)
-  "An element for a lemma in LANG, its forms NARROWed by morphology when set."
-  (let* ((lemma (if (fboundp 'diogenes-read-lemma)
-                    (diogenes-read-lemma lang)
-                  (read-string (format "%s lemma: " (capitalize lang)))))
-         (entries (classicist-query--entries lemma lang))
-         (morph (and narrow (classicist-query-read-morphology)))
-         (forms (classicist-query--forms entries morph)))
-    (unless forms
-      (user-error "No forms of %s%s" lemma
-                  (if morph (format " with %s" morph) "")))
-    (classicist-query--warn-if-many forms lemma)
-    (list :kind (if narrow 'lemma-morph 'lemma)
-          :value lemma
-          :morph morph
-          :forms forms
-          :lang lang)))
-
 
 ;;;; Choosing the morphology
 
@@ -544,20 +415,6 @@ values."
                     (concat "\\_<" (regexp-quote feature) "\\_>") text))
                  wanted)))
 
-(defun classicist-query--warn-if-many (forms lemma)
-  "Say how many FORMS LEMMA expanded to, and ask where that is a great many."
-  (let ((n (length forms)))
-    (if (and classicist-query-form-warning
-             (> n classicist-query-form-warning))
-        (unless (y-or-n-p
-                 (format "%s expands to %d forms, which may be slow.  Go on? "
-                         lemma n))
-          (user-error "Left at %d forms" n))
-      (message "%s: %d form%s" lemma n (if (= n 1) "" "s")))))
-
-
-;;;; What an element becomes
-
 (defun classicist-query--as-typed (word lang)
   "WORD as Diogenes\\=' Unicode input wants it, for a corpus in LANG.
 
@@ -627,49 +484,17 @@ beside a word typed in Greek."
 
 ;;;; The query buffer
 
-;; THE DIORISIS BUFFER'S SHAPE, deliberately.  `diorisis--render-query' lists
-;; the elements numbered, puts the index on each line as a text property so
-;; that `d' knows which one point is on, and prints the keys at the foot.
-;; This does the same with the same keys, because a reader who has built one
-;; query should not have to learn a second set for the other corpus.
+;; HIDDEN, one to each search tab, and nothing but the two variables a search
+;; reads: the tab is where a query is written and shown.
 
 (defvar-local classicist-query--elements nil
-  "The elements of the query this buffer is composing.")
+  "The elements of this buffer\\='s query.")
 
 (defvar-local classicist-query--corpus "tlg"
-  "The corpus being asked: a Diogenes type, `tlg\=' or `phi\='.")
-
-(defvar-keymap classicist-query-mode-map
-  :doc "Keys in the query buffer."
-  "a"       #'classicist-query-add
-  "d"       #'classicist-query-delete
-  "k"       #'classicist-query-clear
-  "n"       #'classicist-query-set-context
-  "o"       #'classicist-query-set-place
-  "RET"     #'classicist-query-run
-  "D"       #'classicist-query-to-diorisis
-  "S"       #'classicist-query-save
-  "l"       #'classicist-query-open
-  "q"       #'quit-window
-  "C-c a"   #'classicist-query-add
-  "C-c C-d" #'classicist-query-delete
-  "C-c C-k" #'classicist-query-clear
-  "C-c C-n" #'classicist-query-set-context
-  "C-c C-o" #'classicist-query-set-place
-  "C-c RET" #'classicist-query-run
-  ;; AND A WAY OUT THAT EVERY STATE LEAVES ALONE.  `q' is `quit-window' and
-  ;; is right, and in evil's NORMAL state `q' records a macro instead -- which
-  ;; is why `classicist-query-mode' is in `diogenes-evil-emacs-state-modes'.
-  ;; A reader whose configuration does not use that list should still be able
-  ;; to leave: evil binds no `C-c' of its own.
-  "C-c C-q" #'quit-window
-  "C-c C-s" #'classicist-query-save
-  "C-c C-l" #'classicist-query-open
-  "f"       #'classicist-query-show-forms
-  "C-c C-f" #'classicist-query-show-forms)
+  "The corpus being asked: a Diogenes type, `tlg\\=' or `phi\\='.")
 
 (define-derived-mode classicist-query-mode special-mode "Classicist Query"
-  "A query of several elements, composed a line at a time.")
+  "The hidden buffer a search tab\\='s query is run from.")
 
 (defcustom classicist-query-corpora
   '(("the TLG -- Greek literature" . "tlg")
@@ -692,39 +517,13 @@ and patterns.  See `classicist-query--language\='."
   :group 'classicist-query)
 
 ;;;###autoload
-(defun classicist-query (&optional corpus)
-  "Compose a query of several elements over CORPUS.
-
-ASKED AND NOT ASSUMED.  This took the TLG unless called with an argument,
-which is right for a reader of Greek and wrong for everyone else -- and the
-machinery is the same for every corpus Diogenes has."
+(defun classicist-query (corpus)
+  "Open a search tab for a query over CORPUS, asked for by name."
   (interactive
    (list (cdr (assoc (completing-read "Search which corpus? "
                                       classicist-query-corpora nil t)
                      classicist-query-corpora))))
-  (let ((buffer (get-buffer-create "*A query*")))
-    (with-current-buffer buffer
-      (classicist-query-mode)
-      (setq classicist-query--corpus (or corpus "tlg"))
-      (unless classicist-query--elements
-        (setq classicist-query--elements nil))
-      (classicist-query--render))
-    (classicist-query--show buffer)))
-
-(defun classicist-query--show (buffer)
-  "Show BUFFER where the suite says a buffer of ours should go.
-
-NOT `pop-to-buffer\=', which made a window or a frame of its own even from a
-startup screen -- and a startup page is the one buffer that should always
-give up its window, there being nothing in it to keep.
-`classicist-display-buffer\=' knows that, and answers to
-`classicist-window-behaviour\=' and to a preset besides.
-
-Falls back where the windows feature is asleep, in which case Emacs decides
-as it would for any other buffer."
-  (if (fboundp 'classicist-display-buffer)
-      (classicist-display-buffer buffer :kind 'search)
-    (pop-to-buffer buffer)))
+  (classicist-search-tab-open-corpus (or corpus "tlg")))
 
 (defun classicist-query--language ()
   "The language of the corpus this buffer is asking."
@@ -732,251 +531,6 @@ as it would for any other buffer."
       (diogenes--probable-corpus-language classicist-query--corpus)
     "greek"))
 
-(defun classicist-query--render ()
-  "Print the query this buffer is composing."
-  (let ((inhibit-read-only t)
-        (elements classicist-query--elements))
-    (erase-buffer)
-    (insert (propertize (format "A query over the %s\n\n"
-                                (upcase classicist-query--corpus))
-                        'face 'bold))
-    (if (null elements)
-        (insert "  (nothing yet)\n")
-      (let ((index 0))
-        (dolist (element elements)
-          (setq index (1+ index))
-          (let ((start (point)))
-            (insert (format "  %d. %s\n" index
-                            (classicist-query-element-describe element)))
-            (put-text-property start (point)
-                              'classicist-query-element index)))))
-    (insert "\n")
-    (insert (propertize
-             (format "  all of them within %s\n\n"
-                     (classicist-query--context-said))
-             'face 'font-lock-comment-face))
-    ;; DIORISIS IS GREEK, so the hand-over is offered for a Greek corpus and
-    ;; for no other.  It was offered always, and offering it under the PHI
-    ;; invited a reader to take a Latin query to a corpus that holds no
-    ;; Latin.
-    ;;
-    ;; AND IT IS WORTH OFFERING FOR GREEK whatever the query: the Diorisis
-    ;; corpus answers what this one cannot -- a morphology needing no lemma
-    ;; to hang on, and distance counted in syntactic nodes -- at the price of
-    ;; ten million words against a hundred.
-    (let ((greek (equal (classicist-query--language) "greek")))
-      (insert (propertize
-               (concat "a adds an element, d deletes the one at point, "
-                       "f shows its forms, k clears them all\n"
-                       "n says how near they must be, "
-                       "o where the one at point stands from the first\n"
-                       "RET searches"
-                       (if greek
-                           ", D takes it to the Diorisis corpus\n"
-                         "\n")
-                       "S saves, l loads a saved one, q quits\n"
-                       "each is also under C-c, which evil leaves alone:\n"
-                       "C-c a, C-c C-d, C-c C-k, C-c C-n, C-c C-o, C-c RET,"
-                       " C-c C-q\n")
-               'face 'shadow)))
-    (goto-char (point-min))))
-
-(defun classicist-query--context-said ()
-  "How near the elements must be, in words."
-  (pcase (classicist-query--engine-context)
-    ("sentence" "one sentence")
-    ("paragraph" "one paragraph")
-    ("clause" "one clause")
-    ("phrase" "one phrase")
-    (other other)))
-;;;; Building it
-
-(defun classicist-query--pick-forms (lang)
-  "Open the forms buffer for a lemma of LANG, and add what comes back.
-
-THE BUFFER IS THE BASE\='S and so is the picking; what this adds is where the
-answer goes.  A reader may also narrow by morphology FIRST and pick from
-what is left, which is the two routes used together and the shortest way to
-a precise element: choose `aor part\=', then untick the epic forms."
-  (let* ((lemma (if (fboundp 'diogenes-read-lemma)
-                    (diogenes-read-lemma lang)
-                  (read-string (format "%s lemma: " (capitalize lang)))))
-         (buffer (current-buffer)))
-    (unless (fboundp 'diogenes--select-forms)
-      (user-error "The base\='s forms buffer is not loaded"))
-    (diogenes--select-forms
-     lemma lang
-     (lambda (forms)
-       (if (not forms)
-           (message "No forms picked, so nothing was added")
-         (when (buffer-live-p buffer)
-           (with-current-buffer buffer
-             (classicist-query--append (list :kind 'lemma-pick
-                                             :value lemma
-                                             :forms forms
-                                             :lang lang)))
-           ;; SHOWN AGAIN, the forms buffer having taken the window: a
-           ;; reader who has finished picking wants the query back.
-           (classicist-query--show buffer))))
-     (format "Pick the forms of %s to search for:" lemma))))
-
-(defun classicist-query-add ()
-  "Add an element to the query.
-
-SOME ELEMENTS ARRIVE LATER.  The forms buffer answers by callback, so
-`classicist-query--read-element\=' gives nil for that kind and the element is
-appended when the reader has finished ticking.  Hence the `when\=': appending
-nil would put an empty line in the query."
-  (interactive)
-  ;; THE QUERY BUFFER IS HELD, and every change made inside it.  This drew
-  ;; into `current-buffer' -- and picking forms by hand leaves
-  ;; `*diogenes-select-forms*' current, so the render ERASED THE FORMS BUFFER
-  ;; and drew the query where the forms had been.  A reader asked to pick
-  ;; forms was shown the query instead, in a buffer named for the forms.
-  ;;
-  ;; AND NOTHING IS DRAWN FOR AN ELEMENT THAT HAS NOT ARRIVED: the forms
-  ;; buffer answers by callback and redraws for itself when it does.
-  (let* ((buffer (current-buffer))
-         (element (classicist-query--read-element
-                   (classicist-query--language))))
-    (when (and element (buffer-live-p buffer))
-      (with-current-buffer buffer
-        (classicist-query--append element)))))
-
-(defun classicist-query--append (element)
-  "Append ELEMENT to this buffer\='s query, asking where it stands, and redraw.
-
-WHERE IT STANDS FROM THE FIRST, as the TLG\='s own interface asks it: near
-the first element, after it or before it, and within how many words.  Asked
-only where there is a first element to stand from -- the first that must
-appear -- and not of that one itself."
-  (when (seq-some (lambda (e) (not (plist-get e :negate)))
-                  classicist-query--elements)
-    (setq element (classicist-query--read-place element)))
-  (setq classicist-query--elements
-        (append classicist-query--elements (list element)))
-  (classicist-query--render))
-
-(defun classicist-query--read-place (element)
-  "ELEMENT with where it stands from the first element, as the reader says.
-
-`:relation\=' is `near\=', `after\=' or `before\=', and `:within\=' a number of
-words or nil, which is anywhere in the passage -- so `after\=' with no number
-is order alone.  For an element that must NOT appear, the same read the
-other way: not within so many words of the first, or not after it."
-  (let* ((negate (plist-get element :negate))
-         (choices (if negate
-                      '(("anywhere in the passage" . near)
-                        ("after the first" . after)
-                        ("before the first" . before))
-                    '(("either side of the first" . near)
-                      ("after the first" . after)
-                      ("before the first" . before))))
-         (relation (cdr (assoc (completing-read
-                                (if negate "It must not be: " "It stands: ")
-                                choices nil t nil nil (caar choices))
-                               choices)))
-         (said (read-string
-                "Within how many words of the first (empty: anywhere in the passage): "))
-         (within (and (string-match-p "\\`[0-9]+\\'" (string-trim said))
-                      (string-to-number (string-trim said)))))
-    (plist-put (plist-put (copy-sequence element) :relation relation)
-               :within within)))
-
-(defun classicist-query-set-place ()
-  "Say again where the element at point stands from the first."
-  (interactive)
-  (let* ((index (get-text-property (point) 'classicist-query-element))
-         (first (seq-position classicist-query--elements nil
-                              (lambda (e _) (not (plist-get e :negate))))))
-    (unless index (user-error "No element here"))
-    (when (eql index first)
-      (user-error "This is the first: the others stand from it"))
-    (setf (nth index classicist-query--elements)
-          (classicist-query--read-place (nth index classicist-query--elements)))
-    (classicist-query--render)))
-
-(defun classicist-query-delete ()
-  "Delete the element at point."
-  (interactive)
-  (let ((index (get-text-property (point) 'classicist-query-element)))
-    (unless index (user-error "No element here"))
-    (setq classicist-query--elements
-          (append (seq-take classicist-query--elements (1- index))
-                  (seq-drop classicist-query--elements index)))
-    (classicist-query--render)))
-
-(defun classicist-query-show-forms ()
-  "List the forms the element at point expanded to.
-
-BECAUSE A COUNT IS NOT AN ANSWER.  An element says `447 forms\=' and a reader
-building a query of four has no way to see what the second of them will
-actually look for -- and a lemma picked wrongly, or a feature that narrowed
-to something unintended, is invisible until the search comes back strange.
-
-THE PATTERN IS SHOWN TOO, which is what the engine is given: a reader who
-knows a regexp can see precisely what will be matched, and a reader who does
-not can ignore the last line."
-  (interactive)
-  (let* ((index (get-text-property (point) 'classicist-query-element))
-         (element (and index (nth (1- index) classicist-query--elements))))
-    (unless element (user-error "No element here"))
-    (let ((forms (plist-get element :forms))
-          (buffer (get-buffer-create "*This element*")))
-      (with-current-buffer buffer
-        (let ((inhibit-read-only t))
-          (erase-buffer)
-          (insert (propertize
-                   (format "%s\n\n"
-                           (classicist-query-element-describe element))
-                   'face 'bold))
-          (if (not forms)
-              (insert "  A word or a pattern, expanded from nothing.\n")
-            (insert (format "  %d form%s:\n\n" (length forms)
-                            (if (= (length forms) 1) "" "s")))
-            (dolist (form forms)
-              (insert (format "    %s%s\n" form
-                              ;; THE GREEK BESIDE THE BETA, where the
-                              ;; converter is to hand: the list is beta and a
-                              ;; reader reads Greek.
-                              (if (fboundp 'diogenes--beta-to-utf8)
-                                  (format "    %s"
-                                          (ignore-errors
-                                            (diogenes--beta-to-utf8 form)))
-                                "")))))
-          ;; HOW IT IS ASKED: each form spelt by Diogenes as if typed, and
-          ;; the forms one choice -- or the word index, alone in the TLG.
-          (insert (propertize
-                   (format (concat "\n  asked as one choice of %d form%s, each"
-                                   " spelt by Diogenes as if typed;\n  alone"
-                                   " in the TLG, by the word index.\n")
-                           (length forms)
-                           (if (= (length forms) 1) "" "s"))
-                   'face 'font-lock-comment-face))
-          (goto-char (point-min))
-          (special-mode)))
-      (classicist-query--show buffer))))
-
-(defun classicist-query-clear ()
-  "Take every element off the query."
-  (interactive)
-  (setq classicist-query--elements nil)
-  (classicist-query--render))
-
-(defun classicist-query-set-context ()
-  "Say how near the elements must be to one another.
-Drawn in the query buffer and not in whatever is current, for the reason
-`classicist-query-add\\=' records."
-  (interactive)
-  (let* ((choices (append '(("the same sentence" . "sentence")
-                            ("the same paragraph" . "paragraph")
-                            ("the same clause" . "clause")
-                            ("the same phrase" . "phrase"))
-                          (cl-loop for i from 1 upto 20
-                                   collect (cons (format "%d lines" i) i))))
-         (said (completing-read "Within: " choices nil t)))
-    (setq classicist-query-context (cdr (assoc said choices))))
-  (classicist-query--render))
 ;;;; Running it
 
 (defun classicist-query--element-strings (element)
@@ -1914,7 +1468,7 @@ another buffer and answer a minute later, and the elements are this
 buffer\\'s."
   (interactive)
   (unless classicist-query--elements
-    (user-error "Nothing in the query yet: press a"))
+    (user-error "Nothing in the query"))
   (classicist-query--load-base)
   (let* (;; THE SAME SEARCH, THE SAME ANSWER.  Of two terms as frequent as each
          ;; other in a work, Diogenes searches first whichever Perl's hash
@@ -2364,151 +1918,36 @@ gives it, so there the question is still asked here first."
       (diogenes--search-select-authors corpus nil #'then*))
      (t (funcall then nil)))))
 
-(defun classicist-query-to-diorisis ()
-  "Take this query to the Diorisis corpus.
+;;;; A saved one
 
-WHICH ANSWERS WHAT THIS CORPUS CANNOT: every token there carries its lemma
-and its parse, so a morphology needs no lemma to hang on -- and distance can
-be counted in syntactic nodes and not only in lines.
-
-TEN MILLION WORDS AGAINST A HUNDRED, which is the trade and is worth saying
-before a reader wonders why the hits are fewer."
-  (interactive)
-  (unless (fboundp 'diorisis-query)
-    (user-error "The Diorisis feature is not loaded"))
-  ;; GREEK ONLY, AND SAID RATHER THAN HIDDEN.  The footer offers this for a
-  ;; Greek corpus alone, but a reader may press `D' anyway -- from muscle
-  ;; memory, or under the PHI where the line is absent -- and an answer is
-  ;; better than nothing happening.
-  (unless (equal (classicist-query--language) "greek")
-    (user-error
-     (concat "The Diorisis corpus is Greek: there is nothing there"
-             " for a %s query")
-     (upcase classicist-query--corpus)))
-  (message "%s" (concat "Diorisis: ten million words, every one parsed"
-                        " -- against the TLG\='s hundred million"))
-  (call-interactively 'diorisis-query))
-
-;;;; Saving one
-
-;; THE SAME DIRECTORY AND THE SAME FORMAT AS DIORISIS', deliberately.  Its
-;; own `diorisis-query-file' docstring says why: a query of elements and a
-;; plain search "are both searches and were kept apart for no better reason
-;; than that they were written at different times; a reader who saved one and
-;; looked for it among the other was right to be annoyed."  A THIRD place
-;; would be the same mistake again.
-;;
-;; SO THE SPEC CARRIES `:corpus', and each opener declines what is not its
-;; own: `diorisis-open-search' hands a TLG query here, and this hands a
-;; Diorisis query there.  Without that key a TLG query would open in the
-;; Diorisis builder, whose describer would render its elements as something
-;; they are not.
-;;
-;; WHAT IS SAVED IS THE QUESTION AND NOT THE ANSWER, as there: the elements,
-;; not the hits.  A query opened next year asks the corpus again, and a set
-;; of hits kept as hits would be citations going quietly out of date.  Here
-;; there is a second reason: a lemma's forms come from the word list, which a
-;; reader may rebuild, so the forms are saved as a convenience and re-expanded
-;; where the lemma is still known.
-
-(defun classicist-query--spec ()
-  "This buffer\='s query, as a spec to save."
-  (unless classicist-query--elements
-    (user-error "Nothing in the query to save"))
-  (list :corpus classicist-query--corpus
-        :context classicist-query-context
-        :elements classicist-query--elements))
-
-(defun classicist-query--said (spec)
-  "SPEC in a line, for the list of saved searches."
-  (let ((elements (plist-get spec :elements)))
-    (string-join (mapcar #'classicist-query-element-describe elements)
-                 ", ")))
-
-(defun classicist-query-save (name)
-  "Save this query under NAME, among the saved searches."
-  (interactive (list (read-string "Save this query as: ")))
-  (unless (fboundp 'diorisis--saved-file)
-    (user-error "The Diorisis feature holds the saved searches"))
-  (let ((spec (classicist-query--spec)))
-    (make-directory diorisis-saved-directory t)
-    (with-temp-file (diorisis--saved-file name)
-      (let ((print-length nil) (print-level nil))
-        (prin1 (list :name name
-                     :saved (format-time-string "%F %R")
-                     :said (classicist-query--said spec)
-                     :spec spec)
-               (current-buffer))))
-    (message "Saved as %s" name)))
+;; IN ONE DIRECTORY AND ONE FORMAT WITH DIORISIS', a spec saying by its
+;; `:corpus' whose it is: `diorisis-open-search' hands one of ours here.  A
+;; query saved by the older query buffer has `:elements' and no `:rows', and
+;; the tab makes its rows from them.
 
 ;;;###autoload
 (defun classicist-query-open (&optional spec)
-  "Open a query saved before, or SPEC where one is given.
-
-ONLY THE ONES THAT ARE THIS CORPUS\='S are offered: a spec with no `:corpus\='
-is Diorisis\=' and belongs to `diorisis-open-search\='."
+  "Open a saved search in a search tab, or SPEC where one is given."
   (interactive)
-  (cond
-   ;; A SEARCH SAVED FROM A SEARCH TAB carries its form as `:rows\\=', and
-   ;; opens in a tab, where those mean something.
-   ((and spec (plist-get spec :rows) (fboundp 'classicist-search-tab-open-spec))
-    (classicist-search-tab-open-spec spec))
-   (spec
-    (classicist-query--from-spec spec))
-   (t
-    (unless (fboundp 'diorisis--saved-searches)
-      (user-error "The Diorisis feature holds the saved searches"))
-    (let* ((mine (seq-filter
-                  (lambda (one)
-                    ;; A CORPUS THIS BUILDER ASKS: the search tab saves its
-                    ;; Diorisis searches with `:corpus "diorisis"\\=', which
-                    ;; are not for it.
-                    (member (plist-get (plist-get one :spec) :corpus)
-                            (mapcar #'cdr classicist-query-corpora)))
-                  (diorisis--saved-searches)))
-           (labels (mapcar (lambda (one)
-                             (cons (format "%-24s %s   %s"
-                                           (or (plist-get one :name) "?")
-                                           (or (plist-get one :saved) "")
-                                           (or (plist-get one :said) ""))
-                                   one))
-                           mine)))
-      (unless labels
-        (user-error "No queries saved in %s" diorisis-saved-directory))
-      (classicist-query-open
-       (plist-get (cdr (assoc (completing-read "Open which query? "
-                                               labels nil t)
-                              labels))
-                  :spec))))))
-
-(defun classicist-query--from-spec (spec)
-  "Put SPEC into a query buffer."
-  (let ((buffer (get-buffer-create "*A query*")))
-    (with-current-buffer buffer
-      (unless (derived-mode-p 'classicist-query-mode)
-        (classicist-query-mode))
-      (setq classicist-query--corpus (or (plist-get spec :corpus) "tlg"))
-      (setq classicist-query--elements (plist-get spec :elements))
-      (when (plist-get spec :context)
-        (setq classicist-query-context (plist-get spec :context)))
-      (classicist-query--render))
-    (classicist-query--show buffer)))
+  (if spec
+      (classicist-search-tab-open-spec spec)
+    (classicist-search-tab-open-corpus "tlg")
+    (classicist-search-tab-load)))
 
 ;;;; In Diogenes\' menu
 
 (defcustom classicist-query-add-to-diogenes-menu t
-  "Whether to put the query builder in Diogenes\=' menu.
+  "Whether to put the search tab in Diogenes\=' menus of each corpus.
 
 INSIDE `sg\=' AND `sl\=', and not beside them.  Those two do not run a
 search: they open `diogenes--search--select-mode\=', a menu of the WAYS of
 searching the corpus they carry in their scope -- Simple, Lemma, Advanced,
-Wordlist.  A query of several elements is another way of searching the same
-corpus, so it belongs there as `q\=', under whichever corpus a reader has
-already chosen.
+Wordlist.  The search tab is another, for a query of any number of terms, so
+it is there as `q\=', under whichever corpus a reader has already chosen.
 
 WHICH ALSO MEANS NO PROMPT.  The corpus is `(diogenes--tr--type)\=', the
 scope of the menu the reader is standing in.  Being asked again which corpus
-to search, having just pressed `sg\=', would be the builder not listening.
+to search, having just pressed `sg\=', would be the menu not listening.
 
 Nil leaves the menu alone."
   :type 'boolean
@@ -2516,32 +1955,13 @@ Nil leaves the menu alone."
 
 ;;;###autoload
 (defun classicist-query-here ()
-  "Build a query over the corpus of the menu this was called from.
+  "Open a search tab for the corpus of the menu this was called from.
 
 FOR `diogenes--search--select-mode\=', whose scope holds the corpus: `sg\='
 sets it to the TLG and `sl\=' to the PHI, so this asks nothing."
   (interactive)
-  (classicist-query
+  (classicist-search-tab-open-corpus
    (or (ignore-errors (diogenes--tr--type)) "tlg")))
-
-(defun classicist-query--add-to-diogenes-menu ()
-  "Put `q\=' in Diogenes\=' search-mode menu.
-
-AFTER `a\=', which is Advanced: a query of elements is what a reader reaches
-for when Advanced is not enough, so it reads as the next step along.
-
-IDEMPOTENT: `run-hooks\=' may call this twice and two appends give two
-identical lines."
-  (when (and classicist-query-add-to-diogenes-menu
-             (fboundp 'transient-append-suffix)
-             ;; THE MENU THERE FIRST, asked of its symbol, so that asking
-             ;; Transient about an entry prints nothing when it is not.
-             (get 'diogenes--search--select-mode 'transient--prefix))
-    (ignore-errors
-      (unless (ignore-errors
-                (transient-get-suffix 'diogenes--search--select-mode "q"))
-        (transient-append-suffix 'diogenes--search--select-mode "a"
-          '("q" "Query of several elements" classicist-query-here))))))
 
 ;; AFTER THE BASE\='S SEARCH FILE, whose menu is being added to -- and not
 ;; after `diogenes\=', which defines the outer menu and not this one.
@@ -2553,12 +1973,16 @@ identical lines."
 ;; suite has now learnt three times.
 ;;;###autoload
 (with-eval-after-load 'diogenes-search
-  (when (fboundp 'transient-append-suffix)
+  (when (and (fboundp 'transient-append-suffix)
+             ;; THE OPTION, which a configuration may have set already though
+             ;; this file is not loaded.
+             (or (not (boundp 'classicist-query-add-to-diogenes-menu))
+                 classicist-query-add-to-diogenes-menu))
     (ignore-errors
       (unless (ignore-errors
                 (transient-get-suffix 'diogenes--search--select-mode "q"))
         (transient-append-suffix 'diogenes--search--select-mode "a"
-          '("q" "Query of several elements" classicist-query-here))))))
+          '("q" "In a search tab" classicist-query-here))))))
 
 (provide 'classicist-query)
 

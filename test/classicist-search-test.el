@@ -1420,6 +1420,31 @@ each passage they have as often as they have it, and its own report."
                            "kept\n\nA\n\none\n~~\n\nB\n\ntwo\n~~\n\nINCOMPLETE: x\n"))))
       (kill-buffer results))))
 
+(ert-deftest classicist-search-test-context ()
+  "What a query must fall within, as Diogenes takes it, however it was kept."
+  (pcase-dolist (`(,kept . ,taken) '(("sent" . "sentence") ("para" . "paragraph")
+                                     ("clause" . "clause") (3 . "3 lines") (1 . "1 line")
+                                     ("3" . "3 lines") ("3 lines" . "3 lines")
+                                     ("1 line" . "1 line")))
+    (should (equal (classicist-query--engine-context kept) taken))))
+
+(ert-deftest classicist-search-test-older-query ()
+  "A query the older query buffer saved becomes rows of the form."
+  (cl-letf (((symbol-function 'classicist-query--as-typed)
+             (lambda (word _) (if (equal word "le/gw") "λέγω" word))))
+    (let ((rows (classicist-search-tab--rows-of
+                 '((:kind lemma-morph :value "le/gw" :morph "aor part" :forms ("a") :lang "greek")
+                   (:kind lemma-pick :value "le/gw" :forms ("b" "c") :lang "greek"
+                          :relation after :within 3)
+                   (:kind word :value " καί " :negate t :lang "greek")))))
+      (should (equal (mapcar (lambda (row) (plist-get row :value)) rows) '("λέγω" "λέγω" "καί")))
+      (should (equal (plist-get (nth 0 rows) :morph) "aor part"))
+      (should-not (plist-get (nth 0 rows) :picked))
+      (should (equal (plist-get (nth 1 rows) :picked) '("b" "c")))
+      (should (equal (plist-get (nth 1 rows) :within) 3))
+      (should (eq (plist-get (nth 2 rows) :match) 'whole))
+      (should (plist-get (nth 2 rows) :negate)))))
+
 (ert-deftest classicist-search-test-processes ()
   "The number of processes follows the computer, within its bounds, and a
 number given is taken as it is."

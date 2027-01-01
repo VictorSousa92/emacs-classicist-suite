@@ -20,9 +20,44 @@ Below them come the corpus (the TLG, the PHI, the papyri, the inscriptions,
 the Christian, Coptic and miscellaneous texts, or the Diorisis corpus), the
 terms of the query, how near the terms must stand, the order in which the
 corpus is searched (by the TLG's chronology or by author number) and the
-authors. A term is a word (`W`) or a lemma (`L`); a lemma is expanded into its attested forms as for the queries of several
-elements described below, and its prompt completes on the lemmata of the word
-lists, in Greek with the beta code after it.
+authors.
+
+`q`, inside any SEARCH entry of the Diogenes menu, opens a search tab for that
+entry's corpus.
+
+### The terms
+
+A query has any number of terms, where the TLG's own advanced proximity search
+takes three. A term is a word (`W`) or a lemma (`L`), it can be one that must
+not appear, and every term after the first can be placed before it, after it
+or on either side, within a number of words. The terms must all stand within a
+sentence, a clause, a phrase, a paragraph or a number of lines.
+
+A lemma needs no lemmatised text. It is expanded into its attested forms out
+of the Perseus word lists, and the corpus is searched for those, so that the
+TLG's hundred million words are searchable by lemma although none of them is
+tagged. The prompt completes on the lemmata of the word lists, in Greek with
+the beta code after it. `C-c C-o` shows what the term at point is searched for
+as, the forms of a lemma with their beta code, and whether the query goes by
+the TLG's word index or reads the texts.
+
+A lemma can stand for every form; for its forms of a given morphology, asked
+as a hierarchy (part of speech, then for a verb whether it is finite, a
+participle or an infinitive, and only then the categories that can still
+apply, a participle having no person and an infinitive neither person nor
+case); or for forms chosen by hand, in the checkbox buffer the base uses,
+which can express what a filter cannot, such as a dialect form, an elision, or
+one aorist and not another. No step of the hierarchy is required, so the
+plurals of a word, whether participle or finite, take three answers.
+
+A morphology with no lemma (any aorist participle) needs every token of the
+corpus parsed, which the Diorisis corpus provides and the TLG does not.
+Choosing Diorisis as the corpus of the form searches there, over ten million
+words instead of a hundred million.
+
+Searches are saved with `C-c C-s` beside the Diorisis ones, one `.eld` file to
+a search in `diorisis-saved-directory`, and `C-c C-l` lists them. A query
+saved by an earlier version opens in a search tab.
 
 ### Searching, stopping and resuming
 
@@ -144,45 +179,6 @@ as raised boxes, or `widget-field` near their own background, and the tab's
 own look keeps it the same in all of them. `classicist-search-tab-own-buttons`
 and `classicist-search-tab-own-fields` set to nil keep the theme's drawing.
 Spaces at the ends of lines are not marked in the tab's buffers.
-
-## A query of several elements
-
-`q`, inside any SEARCH entry, builds what the TLG's own interface calls an
-advanced proximity search, without its limit of three terms. An element is a
-word, a lemma, a lemma narrowed by morphology, a lemma whose forms are picked
-by hand, or a word that must not appear, and the elements must stand within a
-sentence, a paragraph or a given number of lines.
-
-    a   add an element        f   show what it expanded to
-    d   delete the one at point
-    n   how near they must be
-    RET search                D   take it to the Diorisis corpus
-    S   save                  l   load a saved one
-
-A lemma needs no lemmatised text. It is expanded into its attested forms out
-of the Perseus word lists, and the corpus is searched for those, so that the
-TLG's hundred million words are searchable by lemma although none of them is
-tagged. `f` shows what an element became: the forms, the Greek beside the
-beta code, and the pattern the search engine is given.
-
-A lemma can be narrowed in three ways, which compose. It can stand for every
-form; for its forms of a given morphology, asked as a hierarchy (part of
-speech, then for a verb whether it is finite, a participle or an infinitive,
-and only then the categories that can still apply, a participle having no
-person and an infinitive neither person nor case); or for forms chosen by
-hand, in the same checkbox buffer the base uses, which can express what a
-filter cannot, such as a dialect form, an elision, or one aorist and not
-another. No step is required, so the plurals of a word, whether participle or
-finite, take three answers.
-
-A morphology with no lemma (any aorist participle) needs every token of the
-corpus parsed, which the Diorisis corpus provides and the TLG does not. `D`
-hands the query there, where every token carries its parse and distance can be
-counted in syntactic nodes, over ten million words instead of a hundred
-million.
-
-Queries are saved beside the other searches, one `.eld` file to a search in
-`diorisis-saved-directory`, and `l` lists them.
 
 ## In a search result
 
