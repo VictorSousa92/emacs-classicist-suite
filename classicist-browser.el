@@ -1281,7 +1281,115 @@ a Perl process on every page."
   "Major mode to browse Diogenes' databases."
   ;; A line of its own, above the text: see
   ;; `classicist-browser-header-line'.
-  (setq header-line-format '(:eval (classicist-browser-header-line))))
+  (setq header-line-format '(:eval (classicist-browser-header-line)))
+  ;; TEXT THAT CAME BEFORE THE WINDOW could not be measured: see
+  ;; `classicist-browser-fit-lines'.
+  (add-hook 'window-buffer-change-functions
+            #'classicist-browser--fit-shown nil t)
+  ;; AND A WIDTH THAT IS A PART OF THE WINDOW is less where the window is
+  ;; less, and holds fewer letters where they are larger.
+  (add-hook 'window-size-change-functions
+            #'classicist-browser--fit-shown nil t)
+  (add-hook 'text-scale-mode-hook #'classicist-browser-fit-lines nil t))
+
+
+;;;; The lines whole, under olivetti
+
+;; OLIVETTI SETS A BODY SO MANY COLUMNS WIDE, a column being a letter of the
+;; frame's font.  Greek in another font is wider than that, and a line with its
+;; citation in front is longer than the eighty a reader sets for prose: so the
+;; printed line was broken and its last word stood alone below it.  Here the
+;; lines are measured as they are drawn, and the body is made to hold the
+;; longest.
+
+(declare-function olivetti-scale-width "olivetti" (width))
+(declare-function olivetti-set-buffer-windows "olivetti" ())
+(defvar olivetti-mode)
+(defvar olivetti-body-width)
+
+(defcustom classicist-browser-fit-lines t
+  "Whether olivetti\='s text is widened until no line of the browser is broken.
+It is never made narrower than olivetti has it, nor wider than the window; and
+a width set by hand in a browser, as with `olivetti-set-width\=', is left as it
+is.  Nothing is done where `olivetti-mode\=' is off."
+  :type 'boolean
+  :group 'diogenes-browser)
+
+(defvar-local classicist-browser--widths nil
+  "Olivetti\='s width in this buffer, as (ITS-OWN . OURS).
+OURS is what was last put there, so that any other is a reader\='s doing.")
+
+(defun classicist-browser--longest-line (window from to)
+  "The pixels the longest line between FROM and TO wants in WINDOW."
+  (let ((truncate-lines t)
+        (word-wrap nil))
+    (car (window-text-pixel-size window from to 100000))))
+
+(defun classicist-browser--text-start ()
+  "Where the text begins, after the heading with the edition.
+The heading may be broken: it is not the edition\='s line."
+  (if (get-text-property (point-min) 'diogenes-header)
+      (next-single-property-change (point-min) 'diogenes-header nil (point-max))
+    (point-min)))
+
+(defvar-local classicist-browser--longest nil
+  "The columns the longest line measured in this buffer wants, or nil.")
+
+(defun classicist-browser--measure (window from to)
+  "Take the lines between FROM and TO into `classicist-browser--longest\='."
+  (let ((column (* (frame-char-width (window-frame window))
+                   ;; OLIVETTI SCALES ITS COLUMNS with the text, so the size
+                   ;; the text is shown at is taken out again.
+                   (/ (olivetti-scale-width 1000) 1000.0))))
+    (setq classicist-browser--longest
+          (max (or classicist-browser--longest 0)
+               ;; TWO MORE: a line that fills its window to the last pixel is
+               ;; continued all the same, and two margins are rounded.
+               (+ 2 (ceiling (classicist-browser--longest-line window from to)
+                             column))))))
+
+(defun classicist-browser--too-narrow-p (width window)
+  "Whether WIDTH, as olivetti has it, is too little for the longest line."
+  (if (floatp width)
+      (> (* (olivetti-scale-width classicist-browser--longest)
+            (frame-char-width (window-frame window)))
+         ;; A PART OF THE WHOLE WINDOW, with the margins olivetti has given it.
+         (* width (- (window-pixel-width window)
+                     (window-scroll-bar-width window))))
+    (> classicist-browser--longest width)))
+
+(defun classicist-browser-fit-lines (&optional from to)
+  "Widen olivetti\='s text to the longest line in the buffer.
+FROM and TO are where new text is, and only that is measured.  The text is not
+made narrower again, so that it does not move from side to side as pages are
+turned."
+  (when (eq major-mode 'classicist-browser-mode)
+    (if (not (bound-and-true-p olivetti-mode))
+        (setq classicist-browser--widths nil)
+      (let ((window (get-buffer-window nil t))
+            (width (or olivetti-body-width (+ fill-column 2)))
+            (start (classicist-browser--text-start)))
+        (unless classicist-browser--widths
+          (setq classicist-browser--widths (cons width width)))
+        (when (and classicist-browser-fit-lines window
+                   (< start (point-max)))
+          (cond ((null classicist-browser--longest)
+                 (classicist-browser--measure window start (point-max)))
+                ((and from to (< from to))
+                 (classicist-browser--measure window from to)))
+          (when (and (equal width (cdr classicist-browser--widths))
+                     (classicist-browser--too-narrow-p width window))
+            (setcdr classicist-browser--widths classicist-browser--longest)
+            (setq olivetti-body-width classicist-browser--longest)
+            (olivetti-set-buffer-windows)))))))
+
+(defun classicist-browser--fit-shown (window)
+  "Fit the lines of the browser in WINDOW, which is new to it or has changed."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (classicist-browser-fit-lines))))
+
+(add-hook 'olivetti-mode-hook #'classicist-browser-fit-lines)
 
 
 ;;; Browser process filter
@@ -1414,6 +1522,7 @@ labels are not known, it is left as it came."
 	     (insert (propertize (format "%s\n" (cdr alist))
 				 'cit (car alist))))
 	  (set-marker (process-mark proc) (point-max))
+	  (classicist-browser-fit-lines pos (point))
 	  (cond (;; A page TURNED, which is tested FIRST: the paging buttons set
 		 ;; `classicist--browser-first-insertion' as well, so a turned page
 		 ;; would take that branch and leave this flag standing -- to

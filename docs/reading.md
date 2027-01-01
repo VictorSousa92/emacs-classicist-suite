@@ -13,6 +13,12 @@ not, so the *Republic*, the *Laws* and the *Letters* are declared explicitly.
 Other authors have not been tried, and a work for which nothing is found gives
 no book, never a wrong one.
 
+With `olivetti-mode` on in the browser, the text is widened until its longest
+line is whole, whatever width olivetti is set to. The lines are measured in the
+font they are shown in. The text is never wider than the window, and a width
+set by hand in a browser (`olivetti-set-width`) is kept. Setting
+`classicist-browser-fit-lines` to nil leaves the width to olivetti.
+
 ### `C-c C-c`, or `RET`, on anything
 
 The command moves through a text, and its action depends on what is under

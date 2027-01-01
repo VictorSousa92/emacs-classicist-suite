@@ -1273,12 +1273,17 @@
   </div>
 
   <h2 data-feature="texts">How it behaves</h2>
-  <p class="note">All seven are on. The first three change what you see the
+  <p class="note">All eight are on. The first three change what you see the
   moment you open a text; the rest are fixes, or are invisible until used.</p>
   <div class="row">
     <input type="checkbox" id="c-headerline" checked>
     <label for="c-headerline">A header line on the browser
       <em><code>classicist-browser-header-line</code> &mdash; on by default; off leaves an ordinary buffer.</em></label>
+  </div>
+  <div class="row">
+    <input type="checkbox" id="c-fitlines" checked>
+    <label for="c-fitlines">Widen olivetti to the longest line
+      <em><code>classicist-browser-fit-lines</code> &mdash; on by default, so that no line of a text is broken; off leaves the width to olivetti. Nothing changes where olivetti is not on.</em></label>
   </div>
   <div class="row">
     <input type="checkbox" id="c-citations" checked>
@@ -4701,6 +4706,8 @@ function configText() {
   const behave = [];
   if (!el('c-headerline').checked)
     behave.push('  (setq classicist-browser-header-line nil)');
+  if (!el('c-fitlines').checked)
+    behave.push('  (setq classicist-browser-fit-lines nil)');
   if (!el('c-citations').checked)
     behave.push('  (setq classicist-browser-show-citations nil)');
   if (!el('c-analysis').checked)
@@ -6771,7 +6778,7 @@ const START = {
     'c-useroam': false,
     // Nothing that changes how Diogenes looks.  Not the base -- the base
     // without its rough edges.
-    'c-headerline': false, 'c-citations': false, 'c-analysis': false,
+    'c-headerline': false, 'c-fitlines': true, 'c-citations': false, 'c-analysis': false,
     'c-joinwords': true, 'c-completelemmata': true, 'c-allentries': true,
     'c-claimbuffers': true, 'c-gotobylevel': true,
     preset: '', gesture: ''
@@ -6791,7 +6798,7 @@ const START = {
                'lemmata', 'apparatus'],
     'c-useroam': true,
     // The above, plus what the package is for.
-    'c-headerline': true, 'c-citations': true, 'c-analysis': true,
+    'c-headerline': true, 'c-fitlines': true, 'c-citations': true, 'c-analysis': true,
     'c-joinwords': true, 'c-completelemmata': true, 'c-allentries': true,
     'c-claimbuffers': true, 'c-gotobylevel': true,
     preset: 'split', gesture: '<mouse-1>'
