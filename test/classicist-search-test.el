@@ -599,35 +599,47 @@ passage adds only its own lines."
     buffer))
 
 (ert-deftest classicist-search-test-resume-split ()
-  "A stopped search keeps its passages before the author it stopped in, and
-counts the authors before that one as done."
+  "A stopped search ends at its last whole passage, counts the authors before
+the one it stopped in as done, and knows that one's passages again."
   (let ((results (classicist-search-test--stopped-results)))
     (unwind-protect
-        (pcase-let ((`(,text . ,done) (classicist-search-tab--resume-split results)))
+        (pcase-let ((`(,end ,done ,known) (classicist-search-tab--resume-split results)))
           (should (equal done '("0059")))
-          (should (string-search "Sophista" text))
-          (should (string-search "ἔλεγον" text))
-          (should-not (string-search "Metaphysica" text)))
+          (should (= end (with-current-buffer results (point-max))))
+          (should (= (hash-table-count known) 1))
+          (should (string-search "Metaphysica" (car (hash-table-keys known)))))
       (kill-buffer results))))
 
 (ert-deftest classicist-search-test-resume ()
-  "Resuming searches the authors not yet done, the passages kept for the top."
-  (let ((results (classicist-search-test--stopped-results))
-        (form (generate-new-buffer " *test form*"))
-        (ran nil))
+  "Resuming searches the authors not yet done, in the results there are, of
+which nothing goes but a passage cut short; a changed form is not resumed."
+  (let* ((results (classicist-search-test--stopped-results))
+         (text (with-current-buffer results (buffer-string)))
+         (form (generate-new-buffer " *test form*"))
+         (ran nil))
     (unwind-protect
-        (cl-letf (((symbol-function 'classicist-search-tab-run)
-                   (lambda () (setq ran (buffer-local-value 'classicist-search-tab--state form)))))
+        (cl-letf (((symbol-function 'classicist-search-tab--render) #'ignore)
+                  ((symbol-function 'classicist-search-tab--sync) #'ignore)
+                  ((symbol-function 'classicist-search-tab--watch) #'ignore)
+                  ((symbol-function 'classicist-search-tab--run-diogenes)
+                   (lambda (_)
+                     (setq ran (list (classicist-search-tab--get :resume-authors)
+                                     (car classicist-query--continue))))))
+          (with-current-buffer results
+            (insert (propertize "\nAristoteles Phil., Meta" 'header t)))
           (with-current-buffer form
             (classicist-search-form-mode)
             (setq-local classicist-search-tab--state
                         (list :results results :stopped t :corpus "tlg"
-                              :authors (list :type "tlg" :authors ["0059" "0086" "0012"])))
-            (classicist-search-tab-resume))
-          (should ran)
-          (should (equal (plist-get (plist-get ran :resume-authors) :authors) ["0086" "0012"]))
-          (should (string-search "ἔλεγον" (plist-get ran :resume-text)))
-          (should-not (string-search "Metaphysica" (plist-get ran :resume-text))))
+                              :searched-authors
+                              (list :type "tlg" :authors ["0059" "0086" "0012"])))
+            (should-error (classicist-search-tab-resume) :type 'user-error)
+            (classicist-search-tab--put :asked (classicist-search-tab--asked))
+            (classicist-search-tab-resume)
+            (should-not (classicist-search-tab--get :stopped)))
+          (should (equal (plist-get (car ran) :authors) ["0086" "0012"]))
+          (should (eq (cadr ran) results))
+          (should (equal (with-current-buffer results (buffer-string)) text)))
       (kill-buffer results) (kill-buffer form))))
 
 (ert-deftest classicist-search-test-analyses-abbreviated ()
@@ -1378,20 +1390,35 @@ each of its passages, and a full header is still found."
           (should (equal (classicist-search-tab--numbers-at (nth 3 starts) "Plato Phil.\0Sophista")
                          '("0059" . "007"))))))))
 
-(ert-deftest classicist-search-test-put-on-top ()
-  "What a resumed search kept stays above what it goes on to find, whether or
-not anything has arrived yet."
-  (dolist (arrived '("" "new 1\n"))
-    (with-temp-buffer
-      (let ((process (make-pipe-process :name "top" :buffer (current-buffer)
-                                        :noquery t :sentinel #'ignore)))
-        (unwind-protect
-            (progn
-              (internal-default-process-filter process arrived)
-              (classicist-search-tab--put-on-top (current-buffer) "kept\n")
-              (internal-default-process-filter process "new 2\n")
-              (should (equal (buffer-string) (concat "kept\n" arrived "new 2\n"))))
-          (delete-process process))))))
+(ert-deftest classicist-search-test-continue ()
+  "A search going on in results already there adds at their end, leaves out
+each passage they have as often as they have it, and its own report."
+  (let ((results (generate-new-buffer " *results*"))
+        (known (make-hash-table :test #'equal)))
+    (puthash (classicist-query--passage-key "\nA\n\none\n__\n") 1 known)
+    (should (equal (classicist-query--passage-key "<->one<->\n~~\n") "<one>\n__"))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((process (make-pipe-process :name "continue" :buffer (current-buffer)
+                                            :noquery t :sentinel #'ignore
+                                            :filter #'internal-default-process-filter))
+                (new (generate-new-buffer " *new*")))
+            (with-current-buffer results (insert "kept\n"))
+            (set-process-buffer process new)
+            (set-buffer new)
+            (classicist-query--continue-in results)
+            (should (eq (current-buffer) results))
+            (should-not (buffer-live-p new))
+            (classicist-query--attach-whole-passages known)
+            (let ((filter (process-filter process)))
+              (funcall filter process "\nA\n\n->o")
+              (funcall filter process "ne<-\n~~\n\nA\n\none\n~~\n\nB\n\ntwo\n~~\n")
+              (funcall filter process "\nPassages found: 3\nINCOMPLETE: x\n"))
+            (delete-process process)
+            (funcall (process-sentinel process) process "deleted\n")
+            (should (equal (buffer-string)
+                           "kept\n\nA\n\none\n~~\n\nB\n\ntwo\n~~\n\nINCOMPLETE: x\n"))))
+      (kill-buffer results))))
 
 (ert-deftest classicist-search-test-processes ()
   "The number of processes follows the computer, within its bounds, and a

@@ -2426,6 +2426,7 @@ and a count belonging to an earlier number does nothing."
                                 (copy-tree (classicist-search-tab--get :authors)))
     (classicist-search-tab--render)
     (setq rows (classicist-search-tab--at-places places))
+    (classicist-search-tab--put :asked (classicist-search-tab--asked))
     ;; THE LAYOUT AND THE RESULTS ALREADY THERE, so that the new results can
     ;; be told from the old and put back where they belong.
     (classicist-search-tab--put :layout (current-window-configuration))
@@ -2439,8 +2440,20 @@ and a count belonging to an earlier number does nothing."
         (classicist-search-tab--run-diorisis rows)
       (classicist-search-tab--run-diogenes rows))))
 
+(defun classicist-search-tab--asked ()
+  "What this form asks, to tell whether it has changed since it was searched.
+Not the forms unticked in the panel, which hide results and change no search."
+  (list (classicist-search-tab--get :corpus)
+        (classicist-search-tab--get :context)
+        (classicist-search-tab--get :order)
+        (mapcar (lambda (row) (plist-put (copy-tree row) :exclude nil))
+                (classicist-search-tab--filled
+                 (classicist-search-tab--get :rows)))))
+
 (defun classicist-search-tab--run-diogenes (rows)
-  "Search a Diogenes corpus for ROWS, through `classicist-query\\='."
+  "Search a Diogenes corpus for ROWS, through `classicist-query\\='.
+With `classicist-query--continue\\=', the results there are go on, where they
+are, and their counts stay."
   (let* ((corpus (classicist-search-tab--get :corpus))
          (lang (classicist-search-tab--language))
          (elements (mapcar (lambda (row)
@@ -2474,9 +2487,10 @@ and a count belonging to an earlier number does nothing."
                                 (plist-get element :forms)))))
     ;; THE LAST SEARCH'S COUNTS OUT FIRST: the watch clears them only once the
     ;; new results have appeared, after this first drawing.
-    (classicist-search-tab--put :counts nil)
-    (classicist-search-tab--put :passages 0)
-    (classicist-search-tab--put :hidden 0)
+    (unless classicist-query--continue
+      (classicist-search-tab--put :counts nil)
+      (classicist-search-tab--put :passages 0)
+      (classicist-search-tab--put :hidden 0))
     ;; THE PANEL ONCE THE SEARCH HAS STARTED, when Emacs is next free: drawn
     ;; here, every form with its check for another lemma, the first time in a
     ;; session reading the analyses file, held back the start of the search
@@ -2500,7 +2514,11 @@ and a count belonging to an earlier number does nothing."
         (let ((classicist-search-tab--displaying-for
                (buffer-local-value 'classicist-search-tab--form query))
               (display-buffer-overriding-action
-               (list #'classicist-search-tab--display-results-here)))
+               (if classicist-query--continue
+                   ;; NOT SHOWN: this buffer goes at once, its search going on
+                   ;; in the results there are.
+                   '(display-buffer-no-window (allow-no-window . t))
+                 (list #'classicist-search-tab--display-results-here))))
           (classicist-query-run))))))
 
 (defun classicist-search-tab--run-diorisis (rows)
@@ -2659,20 +2677,6 @@ redisplay that called this, since it changes the windows again."
 (add-hook 'window-buffer-change-functions
           #'classicist-search-tab--window-change)
 
-(defun classicist-search-tab--put-on-top (results text)
-  "Insert TEXT at the top of RESULTS, its process going on after it.
-
-THE PROCESS\='S MARK MOVED BY HAND: in results still empty it stands where TEXT
-goes, and a marker stays before what is inserted at it.  The passages of a
-resumed search then arrived above those it had kept, and were not counted."
-  (with-current-buffer results
-    (let* ((inhibit-read-only t)
-           (process (get-buffer-process results))
-           (mark (and process (process-mark process)))
-           (at (and mark (marker-position mark))))
-      (save-excursion (goto-char (point-min)) (insert text))
-      (when at (set-marker mark (+ at (length text)) results)))))
-
 (defun classicist-search-tab--adopt (form results)
   "Put RESULTS in FORM\\='s results window, and watch it for the panel.
 
@@ -2716,16 +2720,9 @@ opened for the results alone is closed."
                       classicist-search-tab--transient-action)
           (classicist-search-tab-nav-mode 1))
         (classicist-search-tab--dedicate form)
-        ;; WHAT A STOPPED SEARCH KEPT, at the top of its resumption's results,
-        ;; before the counting begins: the base and the marking only add at
-        ;; the end, and the watch counts from the top.
-        (let ((text (classicist-search-tab--get :resume-text)))
-          (when text
-            (classicist-search-tab--put :resume-text nil)
-            (classicist-search-tab--put-on-top results text)))
         (classicist-search-tab--watch form results)))))
 
-(defun classicist-search-tab--watch (form results)
+(defun classicist-search-tab--watch (form results &optional continued)
   "Count the forms of RESULTS for FORM\\='s panel as they arrive, and at the end.
 
 AS THEY ARRIVE, at most once a second, and from where the last count
@@ -2735,7 +2732,10 @@ of output would slow Emacs to a halt.
 
 AT THE END, after the search\\='s own sentinel, which marks the words of the
 last passage.  ONLY FOR THIS SEARCH: a search started since in the same tab
-has another number, and this one\\='s counting then does nothing."
+has another number, and this one\\='s counting then does nothing.
+
+CONTINUED, for a search resumed in the results it stopped in: what is there is
+counted again at once, from the top, and the works hidden stay so."
   (let ((generation (with-current-buffer form
                       (classicist-search-tab--get :generation))))
     (with-current-buffer form
@@ -2744,11 +2744,12 @@ has another number, and this one\\='s counting then does nothing."
       (classicist-search-tab--put :hidden 0)
       (classicist-search-tab--put :searching t)
       (classicist-search-tab--put :found nil)
-      (classicist-search-tab--put :hide-works nil)
+      (unless continued (classicist-search-tab--put :hide-works nil))
       (classicist-search-tab--put
        :counted (with-current-buffer results (copy-marker (point-min)))))
     (with-current-buffer results
       (add-to-invisibility-spec 'classicist-search-tab))
+    (when continued (classicist-search-tab--count form results nil))
     (classicist-search-tab--refresh-panel form)
     (let ((process (get-buffer-process results))
           (current (lambda ()
@@ -5743,7 +5744,11 @@ reached.  Discard results stops it too, and throws the results away."
          (process (and (buffer-live-p results) (get-buffer-process results))))
     (if (not (and process (process-live-p process)))
         (message "No search is running in this tab")
-      (with-current-buffer form (classicist-search-tab--put :stopped t))
+      (with-current-buffer form
+        (classicist-search-tab--put :stopped t)
+        ;; HOW LONG IT RAN, for the time shown to go on from if resumed.
+        (classicist-search-tab--put
+         :ran (- (float-time) (or (classicist-search-tab--get :started) (float-time)))))
       (delete-process process)
       ;; THE FORM REDRAWN, its Stop now Resume.
       (with-current-buffer form
@@ -5766,40 +5771,46 @@ reached.  Discard results stops it too, and throws the results away."
       (classicist-search-tab-stop))))
 
 (defun classicist-search-tab--resume-split (results)
-  "What a stopped search in RESULTS keeps and has done, as (TEXT . DONE).
-TEXT is its passages before the author it stopped in, whose own are
-searched again from that author\\='s start; DONE the numbers of the authors
-before it, whose passages are all there."
+  "How a stopped search in RESULTS stands, as (END DONE KNOWN).
+END is where its last whole passage ends; DONE, the numbers of the authors
+before the one it stopped in, whose passages are all there; KNOWN, the
+passages of the others, which a search begun again at that author finds
+again, as a table for `classicist-query--continue\\='."
   (with-current-buffer results
-    (let* ((entries (classicist-search-tab--entries (point-min) (point-max)))
+    (let* ((entries (seq-filter (lambda (entry) (classicist-query--body-closed-p (cdr entry)))
+                                (classicist-search-tab--entries (point-min) (point-max))))
            (author-of (lambda (entry)
                         (nth 1 (classicist-search-tab--entry-work (car entry)))))
            (last (and entries (funcall author-of (car (last entries)))))
-           (cut (point-max))
+           (known (make-hash-table :test #'equal))
+           (numbers-of (make-hash-table :test #'equal))
            (done nil))
-      ;; THE STOPPED AUTHOR'S PASSAGES, at the end, the search going author
-      ;; by author.
-      (let ((rest (reverse entries)))
-        (while (and rest (equal (funcall author-of (car rest)) last))
-          (setq cut (car (car rest))
-                rest (cdr rest))))
+      ;; EACH AUTHOR'S NUMBER, from any passage that gives it.
       (dolist (entry entries)
-        (when (< (car entry) cut)
-          (let* ((work (classicist-search-tab--entry-work (car entry)))
-                 (numbers (and work (classicist-search-tab--numbers-at (car entry) (car work)))))
-            (when numbers
-              (unless (member (car numbers) done) (push (car numbers) done))))))
-      (cons (buffer-substring (point-min) cut) (nreverse done)))))
+        (let* ((work (classicist-search-tab--entry-work (car entry)))
+               (numbers (and work (classicist-search-tab--numbers-at (car entry) (car work)))))
+          (when (and numbers (not (equal (nth 1 work) last)))
+            (puthash (nth 1 work) (car numbers) numbers-of)
+            (unless (member (car numbers) done) (push (car numbers) done)))))
+      (dolist (entry entries)
+        (unless (gethash (funcall author-of entry) numbers-of)
+          (let ((key (classicist-query--passage-key
+                      (buffer-substring-no-properties (car entry) (cdr entry)))))
+            (puthash key (1+ (gethash key known 0)) known))))
+      (list (if entries (cdr (car (last entries))) (point-min))
+            (nreverse done) known))))
 
 (defun classicist-search-tab-resume ()
-  "Go on with this tab\\='s stopped search, from the author it stopped in.
+  "Go on with this tab\\='s stopped search, in the results there are.
 
-WHAT IT FOUND IS KEPT, at the top of the new results, but for the passages of
-the author it stopped in: a search cannot begin within an author, so that
-author is searched again from its start.  THE AUTHORS NOT YET DONE are
-searched: the chosen ones, or the whole corpus\\='s, less those whose passages
-are all there.  An author before the stop with no passage is searched again,
-and finds none again; for a lemma, the index passes over it."
+NOTHING THERE IS TAKEN AWAY: what is found is added at the end, and the
+window, the concordance and what is hidden stay as they were.  A search
+cannot begin within an author, so the author it stopped in is searched again
+from its start, and the passages already there are passed over as they come.
+THE AUTHORS NOT YET DONE are searched: those of this search, or the whole
+corpus\\='s, less those whose passages are all there.  An author before the
+stop with no passage is searched again, and finds none again; for a lemma,
+the index passes over it."
   (interactive)
   (let ((form (classicist-search-tab--this-form)))
     (with-current-buffer form
@@ -5809,23 +5820,33 @@ and finds none again; for a lemma, the index passes over it."
           (user-error "No stopped search to resume in this tab"))
         (when (equal type "diorisis")
           (user-error "A Diorisis search is not stopped partway, and so not resumed"))
-        (pcase-let ((`(,text . ,done) (classicist-search-tab--resume-split results)))
+        (classicist-search-tab--sync)
+        (unless (equal (classicist-search-tab--asked) (classicist-search-tab--get :asked))
+          (user-error "The form has changed since this search: press Search for a new one"))
+        (pcase-let ((`(,end ,done ,known) (classicist-search-tab--resume-split results)))
           (let* ((pick (or (classicist-search-tab--corpus->pick
-                            (classicist-search-tab--get :authors))
+                            (classicist-search-tab--get :searched-authors))
                            (mapcar (lambda (author)
                                      (cons (classicist-search-tab--num (nth 1 author) 4) 'all))
                                    (classicist-search-tab--author-list type))))
                  (remaining (seq-remove (lambda (entry) (member (car entry) done)) pick)))
             (unless remaining (user-error "Nothing left to search"))
-            ;; THE OLD CONCORDANCE CLOSED: its lines point into results about
-            ;; to be replaced.
-            (let ((concordance (classicist-search-tab--get :concordance)))
-              (when (buffer-live-p concordance) (kill-buffer concordance))
-              (classicist-search-tab--put :concordance nil))
-            (classicist-search-tab--put :resume-text text)
+            ;; A PASSAGE CUT SHORT BY THE STOP goes, to come whole.
+            (with-current-buffer results
+              (let ((inhibit-read-only t))
+                (delete-region end (point-max))))
+            (classicist-search-tab--put :generation
+                                        (1+ (or (classicist-search-tab--get :generation) 0)))
+            (classicist-search-tab--put :stopped nil)
+            (classicist-search-tab--put :started
+                                        (- (float-time) (or (classicist-search-tab--get :ran) 0)))
             (classicist-search-tab--put :resume-authors
                                         (classicist-search-tab--pick->corpus remaining type))
-            (classicist-search-tab-run)))))))
+            (classicist-search-tab--render)
+            (let ((classicist-query--continue (cons results known)))
+              (classicist-search-tab--run-diogenes
+               (classicist-search-tab--filled (classicist-search-tab--get :rows))))
+            (classicist-search-tab--watch form results t)))))))
 
 (defun classicist-search-tab-discard ()
   "Discard this tab\\='s results: stop the search, empty the results window, the

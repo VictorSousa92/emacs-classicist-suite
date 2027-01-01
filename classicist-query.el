@@ -116,6 +116,7 @@
 (declare-function diogenes--list->perl "diogenes-perl-interface"
                   (lst &optional ref))
 (defvar diogenes-perl-min-version)
+(defvar diogenes--search-active-block)
 (declare-function diogenes--do-search "diogenes-search"
                   (options-or-pattern &optional authors-plist))
 (declare-function diogenes--do-wordlist-search "diogenes-search"
@@ -1758,8 +1759,52 @@ A passage ends in a line of tildes, which the base draws as underscores."
             end from))
     end))
 
-(defun classicist-query--attach-whole-passages ()
+(defvar classicist-query--continue nil
+  "Where a search goes on in results already there: (BUFFER . KNOWN), or nil.
+BUFFER is the results buffer, and KNOWN a table of the passages it holds that
+the search will find again, as `classicist-query--passage-key\\=' has them,
+with how many there are of each.  Bound by the search tab, for Resume.")
+
+(defun classicist-query--passage-key (text)
+  "TEXT of a passage, as printed or as shown, in the form the two share.
+THE ARROWS TAKEN OFF IN PAIRS, as the base takes them: a word marked within an
+editor\\='s angle brackets is printed with the two run together, and the arrows
+taken one by one took the bracket with them."
+  (string-trim
+   (replace-regexp-in-string
+    "->\\(.*?\\)<-\\|\0" "\\1"
+    (subst-char-in-string ?~ ?_ (substring-no-properties text)))))
+
+(defun classicist-query--new-passages (text known)
+  "The whole passages of TEXT, less those in KNOWN, each left out once."
+  (let ((from 0) (end nil) (kept nil))
+    (while (setq end (string-search "~\n" text from))
+      (let* ((passage (substring text from (+ end 2)))
+             (key (classicist-query--passage-key passage))
+             (left (gethash key known 0)))
+        (if (> left 0)
+            (puthash key (1- left) known)
+          (push passage kept))
+        (setq from (+ end 2))))
+    (apply #'concat (nreverse kept))))
+
+(defun classicist-query--continue-in (buffer)
+  "Make the search just started in this buffer go on in BUFFER, at its end.
+Nothing has arrived yet: Emacs has not waited for the process.  BUFFER is made
+current, and the one made for the search goes."
+  (let ((new (current-buffer))
+        (process (get-buffer-process (current-buffer))))
+    (when process
+      (set-buffer buffer)
+      (set-process-buffer process buffer)
+      (set-marker (process-mark process) (point-max) buffer)
+      (setq-local diogenes--search-active-block 'header)
+      (kill-buffer new))))
+
+(defun classicist-query--attach-whole-passages (&optional known)
   "Give this results buffer\='s filter whole passages only.
+Those in KNOWN, which the buffer has already, are left out, and so is the
+report at the end, which would count this part of the search alone.
 
 WHAT A PROCESS PRINTS ARRIVES IN PIECES, cut anywhere, and the base\='s filter
 reads each piece alone: a word Diogenes marked, cut between its arrows, kept
@@ -1786,13 +1831,20 @@ follows the last whole passage waits for the rest of it, or for the end."
                                    (nreverse (cons (substring string 0 end) kept)))))
                  (setq kept (and (< end (length string))
                                  (list (substring string end))))
-                 (funcall filter proc whole))))))
+                 (when known
+                   (setq whole (classicist-query--new-passages whole known)))
+                 (unless (string-empty-p whole)
+                   (funcall filter proc whole)))))))
         (set-process-sentinel
          process
          (lambda (proc event)
            (when (and kept (not (process-live-p proc)))
              (let ((rest (apply #'concat (nreverse kept))))
                (setq kept nil)
+               (when known
+                 (setq rest (replace-regexp-in-string
+                             "^\\(?:Incidence of\\|Passages \\(?:found\\|containing\\)\\).*\n?"
+                             "" rest)))
                (funcall filter proc rest)))
            (when sentinel (funcall sentinel proc event))))))))
 
@@ -1864,7 +1916,13 @@ buffer\\'s."
   (unless classicist-query--elements
     (user-error "Nothing in the query yet: press a"))
   (classicist-query--load-base)
-  (let* ((query (current-buffer))
+  (let* (;; THE SAME SEARCH, THE SAME ANSWER.  Of two terms as frequent as each
+         ;; other in a work, Diogenes searches first whichever Perl's hash
+         ;; gives first, at random in each run; the passages overlapping then
+         ;; differed in number and in the line cited, and a resumed search
+         ;; could not tell those it had.
+         (process-environment (cons "PERL_HASH_SEED=0" process-environment))
+         (query (current-buffer))
          (elements classicist-query--elements)
          (positive (seq-remove (lambda (e) (plist-get e :negate)) elements))
          (single (and positive (null (cdr elements))
@@ -1894,7 +1952,9 @@ buffer\\'s."
               authors)))
          (when (derived-mode-p 'diogenes-search-mode)
            (setq-local classicist-query--source query)
-           (classicist-query--attach-whole-passages)
+           (when classicist-query--continue
+             (classicist-query--continue-in (car classicist-query--continue)))
+           (classicist-query--attach-whole-passages (cdr classicist-query--continue))
            (classicist-query--attach-finish)))))
      (t
       (classicist-query--with-authors
@@ -1905,10 +1965,13 @@ buffer\\'s."
          ;; named inside, and the marks attached to it by name.
          (let ((results (with-current-buffer query
                           (classicist-query--run-in-perl authors)
+                          (when classicist-query--continue
+                            (classicist-query--continue-in
+                             (car classicist-query--continue)))
                           (current-buffer))))
            (with-current-buffer results
              (setq-local classicist-query--source query)
-             (classicist-query--attach-whole-passages)
+             (classicist-query--attach-whole-passages (cdr classicist-query--continue))
              (classicist-query--attach-marks marks)))))))))
 
 ;;;; Marking the words
@@ -2244,8 +2307,9 @@ search has finished."
 AFTER THE BASE\\='S FILTER, which inserts the text and lays out headers and
 bodies, and a passage only once it is whole (`classicist-query--mark-bodies\\=');
 the last when the search finishes, after the base\\='s sentinel."
-  (let ((process (get-buffer-process (current-buffer)))
-        (from (copy-marker (point-min))))
+  (let* ((process (get-buffer-process (current-buffer)))
+         ;; FROM WHERE THIS SEARCH BEGINS, the passages above being marked.
+         (from (copy-marker (if process (process-mark process) (point-min)))))
     (when (and process spec)
       (let ((filter (process-filter process))
             (sentinel (process-sentinel process)))

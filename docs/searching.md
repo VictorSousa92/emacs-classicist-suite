@@ -33,12 +33,11 @@ brackets, for a query of one term), how long it has taken and the author it
 has reached.
 
 `C-c C-g` stops a search and keeps what it found, and the Stop button then
-reads Resume. Resuming searches the authors not yet done, the chosen ones or
-the whole corpus's, and puts the passages already found at the top of the new
-results. A search cannot begin within an author, so the author in which it
-stopped is searched again from its start, and its passages from before the
-stop are not kept twice. An author before the stop that gave no passage is
-searched again and gives none; for a lemma the index passes over it. A
+reads Resume. Resuming goes on in the same list: what was found stays where
+it is, with the window, the concordance and the hidden passages, and what is
+found next is added at the end. The author the search stopped in is searched
+again from the start, and the passages already in the list are passed over. A
+form changed since the search was started cannot be resumed, only searched. A
 Diorisis search is not stopped partway and cannot be resumed.
 
 `C-c C-q` quits the tab as a whole. The search stops, the tab's buffers and
