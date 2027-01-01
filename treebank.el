@@ -3731,8 +3731,13 @@ will typeset."
             (insert "`c\=' on a hit collects it, `C\=' collects them all.\n")))))
     (message "The workbook is empty")))
 
+(defun treebank--workbook-link-type ()
+  "The link type the workbook writes: the one notes are written under.
+`classicist\\=' where `diogenes-org\\=' is not loaded to say."
+  (or (bound-and-true-p diogenes-org-link-type) "classicist"))
+
 (defun treebank--workbook-link (hit)
-  "A `diogenes:' link to HIT's passage, or plain text where there is none.
+  "A link to HIT's passage, or plain text where there is none.
 
 THE SAME STRING `diogenes-org--store-passage' WRITES: the type, then
 `passage', the corpus, the author, the work, and the citation with a stop
@@ -3749,7 +3754,8 @@ the TLG's."
                         (or (plist-get hit :work) "?")
                         (diorisis--citation-string hit))))
     (if key
-        (format "[[diogenes:passage:%s:%s:%s:%s][%s]]"
+        (format "[[%s:passage:%s:%s:%s:%s][%s]]"
+                (treebank--workbook-link-type)
                 diorisis-corpus
                 (plist-get hit :author-id)
                 (diorisis--work-number hit)
@@ -3757,11 +3763,12 @@ the TLG's."
       shown)))
 
 (defun treebank--workbook-lemma (hit)
-  "A `diogenes:' link to HIT's lemma in the dictionary."
+  "A link to HIT's lemma in the dictionary."
   (let ((lemma (diorisis--lemma-for-lookup (plist-get hit :lemma))))
     (if (string-empty-p lemma)
         ""
-      (format "[[diogenes:entry:greek:%s][%s]]"
+      (format "[[%s:entry:greek:%s][%s]]"
+              (treebank--workbook-link-type)
               lemma (diorisis--greek lemma)))))
 
 (defun treebank--workbook-sentence (hit)
@@ -3859,7 +3866,7 @@ handout."
    "  does all of them with nothing else installed.\n"
    "- LaTeX for a paper :: =C-c C-e l b= writes the body without a preamble.\n"
    "\n** The references are links\n"
-   "\nEach is a =diogenes:= link: =C-c C-o= on one opens the passage in\n"
+   "\nEach is a link: =C-c C-o= on one opens the passage in\n"
    "Diogenes' browser, at that line.  On export it flattens to its text, so\n"
    "a handout reads `Aelian, De natura animalium 1.19.5' and nothing of\n"
    "Emacs shows.\n"

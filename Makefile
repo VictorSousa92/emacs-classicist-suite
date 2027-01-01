@@ -110,7 +110,7 @@ oseo:
 ## batch Emacs, preferring any compiled file, tested the old code.
 ert:
 	@$(EMACS) -Q --batch --eval '(setq load-prefer-newer t)' $(EMACSL) -L test -l ert \
-	   -l test/classicist-search-test.el -f ert-run-tests-batch-and-exit
+	   $(foreach t,$(sort $(wildcard test/*-test.el)),-l $(t)) -f ert-run-tests-batch-and-exit
 
 ## THE QUERY'S PERL, READ OUT OF THE ELISP.  classicist-query.el carries the
 ## Perl that builds a query's patterns as a string, which no compiler sees;

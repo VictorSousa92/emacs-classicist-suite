@@ -114,11 +114,32 @@
 
 (defcustom diogenes-org-link-type "classicist"
   "The name of the link type, before the colon.
-One type for all three kinds, the kind being the field after it.  Changing this
-after links are written makes those links unfollowable, org resolving a link by
-its type."
+One type for all three kinds, the kind being the field after it.
+
+THE NAME NEW LINKS ARE WRITTEN UNDER, and not the only one read.  Links
+written as `classicist:\=' or as `diogenes:\=' are followed and found whichever
+of the two this is, so a collection may hold both.  Any third name is
+followed only while it is the one set here."
   :type 'string
   :group 'diogenes-org)
+
+(defconst diogenes-org-link-types-shipped '("classicist" "diogenes")
+  "The names this package has written its links under.
+It began with `diogenes:\=' and now writes `classicist:\=' unless told
+otherwise; notes made under either are still notes.")
+
+(defun diogenes-org-link-types ()
+  "Every link type read as one of ours, the one written first."
+  (delete-dups (cons diogenes-org-link-type
+                     (copy-sequence diogenes-org-link-types-shipped))))
+
+(defun diogenes-org-strip-type (ref)
+  "REF without the link type before it, where that type is one of ours.
+org-roam\='s database keeps a reference without its type, a note\='s own
+`ROAM_REFS\=' with it, and both come to the same path here."
+  (replace-regexp-in-string
+   (concat "\\`" (regexp-opt (diogenes-org-link-types)) ":")
+   "" (or ref "")))
 
 (defcustom diogenes-org-reuse-browser nil
   "Whether following a passage link reuses a browser rather than making one.
@@ -547,12 +568,18 @@ a convenience for the writer."
 ;;;###autoload
 (defun diogenes-org-setup ()
   "Teach org about Diogenes links.
-Called at load; called again after changing `diogenes-org-link-type\\='."
-  (org-link-set-parameters
-   diogenes-org-link-type
-   :follow #'diogenes-org-follow-link
-   :store #'diogenes-org-store-link
-   :export #'diogenes-org-export-link))
+Called at load; called again after changing `diogenes-org-link-type\\='.
+
+EVERY NAME IN `diogenes-org-link-types\\=' IS FOLLOWED, AND ONE STORES.  org
+asks each type with a `:store\\=' for a link, and two of them answering for one
+buffer would make it ask the reader which was meant."
+  (dolist (type (diogenes-org-link-types))
+    (org-link-set-parameters
+     type
+     :follow #'diogenes-org-follow-link
+     :store (and (equal type diogenes-org-link-type)
+                 #'diogenes-org-store-link)
+     :export #'diogenes-org-export-link)))
 
 ;;;###autoload
 (eval-after-load 'org '(diogenes-org-setup))
@@ -634,9 +661,7 @@ author for as long as Emacs runs."
 The links carry their kind first -- `passage', `entry', `page' -- so a
 reference to a dictionary entry is not mistaken for one to a text.  TO is nil
 where the reference names a single place rather than a stretch."
-  (let* ((path (replace-regexp-in-string
-                (concat "\\`" (regexp-quote diogenes-org-link-type) ":")
-                "" (or path "")))
+  (let* ((path (diogenes-org-strip-type path))
          (parts (diogenes-org--decode path)))
     (when (and (>= (length parts) 5) (equal (nth 0 parts) "passage"))
       (let ((ends (split-string (nth 4 parts) "-" t)))
@@ -857,7 +882,8 @@ which is which, as it does for the refs."
                   [:select [links:dest nodes:id nodes:title]
                    :from links
                    :join nodes :on (= links:source nodes:id)
-                   :where (= links:type "diogenes")]))
+                   :where (in links:type $v1)]
+                  (vconcat (diogenes-org-link-types))))
       (let ((dest (nth 0 row)))
         (when (and dest (diogenes-org--passage-parts dest))
           (push (list dest (nth 1 row) (nth 2 row)) out))))
@@ -1074,7 +1100,7 @@ note being about a narrower thing than its parent."
         (save-excursion
           (goto-char (point-min))
           (while (re-search-forward
-                  (concat "\\[\\[" (regexp-quote diogenes-org-link-type)
+                  (concat "\\[\\[" (regexp-opt (diogenes-org-link-types))
                           ":\\([^]]+\\)\\]")
                   nil t)
             (let ((ref (match-string 1)))
@@ -1097,9 +1123,7 @@ marked."
     (unless ref
       (user-error
        "This note says no passage: no ROAM_REFS naming one, here or above"))
-    (diogenes-org-follow-link
-     (replace-regexp-in-string
-      (concat "\\`" (regexp-quote diogenes-org-link-type) ":") "" ref))))
+    (diogenes-org-follow-link (diogenes-org-strip-type ref))))
 
 (defcustom diogenes-org-goto-key nil
   "Key in an org buffer for opening the passage a note is about.
