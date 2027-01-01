@@ -150,6 +150,39 @@
       (should (= 1 (length (window-list))))
       (should-error (classicist-arabic-other) :type 'user-error))))
 
+(ert-deftest classicist-arabic-test-ask ()
+  "Authors, their works, and the versions of one that has several."
+  (classicist-arabic-test--with
+    (let* ((asked nil)
+           (answers nil)
+           (classicist-arabic-test--read
+            (lambda (prompt rows &rest _)
+              (push (cons prompt (all-completions "" rows)) asked)
+              (pop answers))))
+      (cl-letf (((symbol-function 'completing-read)
+                 classicist-arabic-test--read))
+        ;; ONE AUTHOR in the invented corpus, so the work is asked at once.
+        (setq answers '("Work b"))
+        (should (equal 4 (plist-get (classicist-arabic--ask) :id)))
+        (should (equal asked '(("Author, work: " "Work a" "Work b"))))
+        (setq asked nil
+              answers '("Work a" "ed. B"))
+        (should (equal 3 (plist-get (classicist-arabic--ask) :id)))
+        (should (equal (car asked) '("Work a, version: " "ed. A" "ed. B"))))
+      ;; TWO DESCRIBED ALIKE can both be chosen.
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "x (2)")))
+        (should (equal 2 (classicist-arabic--choose
+                          "" (list (cons "x" 1) (cons "x" 2)))))))))
+
+(ert-deftest classicist-arabic-test-author-order ()
+  "A pseudonymous author follows the one he is not."
+  (should (equal (seq-sort-by #'classicist-arabic--author-key #'string<
+                              (list "ps-Galen" "Ḥunayn ibn Isḥāq" "Galen"
+                                    "al-Fārābī" "ps-Aristotle" "Gregory"
+                                    "Aristotle"))
+                 '("Aristotle" "ps-Aristotle" "al-Fārābī" "Galen" "ps-Galen"
+                   "Gregory" "Ḥunayn ibn Isḥāq"))))
+
 (ert-deftest classicist-arabic-test-find ()
   "A passage is found by its letters, and the letter found is gone to.
 An accent, a comma or a word of another edition does not matter."

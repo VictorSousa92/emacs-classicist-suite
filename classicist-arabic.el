@@ -167,7 +167,9 @@
 (defun classicist-arabic--describe (text)
   "TEXT in a line, without its author and title: who made it, and the edition."
   (string-join
-   (delq nil (list (pcase (plist-get text :kind)
+   ;; WHO TRANSLATED IT IS EMPTY where the corpus does not know.
+   (seq-remove #'string-empty-p
+         (delq nil (list (pcase (plist-get text :kind)
                      ("transl" nil)
                      ("orig" (if (classicist-arabic--arabic-p text)
                                  "Arabic original" "Greek"))
@@ -175,7 +177,7 @@
                      ("comm" "commentary")
                      (kind kind))
                    (plist-get text :translator)
-                   (plist-get text :edition)))
+                   (plist-get text :edition))))
    ", "))
 
 ;;;; One text in a buffer
@@ -452,34 +454,72 @@ The two ends are always among them."
       (setq classicist-arabic--other that
             classicist-arabic--last nil))))
 
-(defun classicist-arabic--label (text)
-  "TEXT as a line to choose it by."
-  (format "%s, %s%s: %s" (plist-get text :author) (plist-get text :title)
-          (if-let* ((english (plist-get text :english)))
-              (format " (%s)" english) "")
-          (classicist-arabic--describe text)))
+(defun classicist-arabic--choose (prompt rows)
+  "What one of ROWS, each (LABEL . VALUE), has, asked for with PROMPT.
+In their order; and not asked where there is only one."
+  (let ((seen nil))
+    ;; TWO VERSIONS DESCRIBED ALIKE, as two parts of one edition are, are told
+    ;; apart by a number.
+    (dolist (row rows)
+      (let ((label (car row)) (n 1))
+        (while (member (car row) seen)
+          (setcar row (format "%s (%d)" label (cl-incf n))))
+        (push (car row) seen))))
+  (if (null (cdr rows))
+      (cdar rows)
+    (let ((chosen (completing-read
+                   prompt
+                   (lambda (string predicate action)
+                     (if (eq action 'metadata)
+                         '(metadata (display-sort-function . identity)
+                                    (cycle-sort-function . identity))
+                       (complete-with-action action rows string predicate)))
+                   nil t)))
+      (or (cdr (assoc chosen rows)) (user-error "Nothing chosen")))))
 
-(defun classicist-arabic--choose (prompt texts label)
-  "One of TEXTS, asked for with PROMPT, by what LABEL makes of each."
-  (let* ((rows (mapcar (lambda (text) (cons (funcall label text) text)) texts))
-         (chosen (completing-read
-                  prompt
-                  (lambda (string predicate action)
-                    (if (eq action 'metadata)
-                        '(metadata (display-sort-function . identity)
-                                   (cycle-sort-function . identity))
-                      (complete-with-action action rows string predicate)))
-                  nil t)))
-    (or (cdr (assoc chosen rows)) (user-error "Nothing chosen"))))
+(defun classicist-arabic--author-key (author)
+  "What AUTHOR is put in order by: no marks, no article, and no `ps-\='.
+So `ps-Aristotle\=' follows Aristotle, and al-Fārābī is under F."
+  (let ((bare (classicist-glossga--bare (downcase (or author "")))))
+    (concat (replace-regexp-in-string "\\`\\(?:[ʿʾ]\\|ps-\\|al-\\)+" "" bare)
+            (and (string-prefix-p "ps-" bare) " ps"))))
+
+(defun classicist-arabic--ask ()
+  "An Arabic text: the author is asked for, the work, and then the version.
+The last only where the work has several."
+  (let* ((by-author (seq-sort-by
+                     (lambda (group) (classicist-arabic--author-key (car group)))
+                     #'string<
+                     (seq-group-by (lambda (text) (plist-get text :author))
+                                   (classicist-arabic--texts "language = 'ar'"))))
+         (texts (classicist-arabic--choose "Author: " by-author))
+         (author (plist-get (car texts) :author))
+         (versions (classicist-arabic--choose
+                    (format "%s, work: " author)
+                    (mapcar
+                     (lambda (group)
+                       (let* ((text (cadr group))
+                              (english (or (plist-get text :english) "")))
+                         (cons (concat (plist-get text :title)
+                                       (unless (or (string-empty-p english)
+                                                   (equal english (plist-get
+                                                                   text :title)))
+                                         (format " (%s)" english)))
+                               (cdr group))))
+                     (seq-group-by (lambda (text) (plist-get text :work))
+                                   texts)))))
+    (classicist-arabic--choose
+     (format "%s, version: " (plist-get (car versions) :title))
+     (mapcar (lambda (text) (cons (classicist-arabic--describe text) text))
+             versions))))
 
 ;;;###autoload
 (defun classicist-arabic-open (text)
-  "Open TEXT, an Arabic one that is asked for, with its Greek beside it.
+  "Open TEXT, an Arabic one, with its Greek beside it.
+The author is asked for, then the work, and the version where it has several.
 Where the corpus has not the Greek, the Arabic is shown alone."
   (interactive
-   (list (classicist-arabic--choose
-          "Arabic text: " (classicist-arabic--texts "language = 'ar'")
-          #'classicist-arabic--label)))
+   (list (classicist-arabic--ask)))
   (let* ((greek (seq-find (lambda (o) (not (classicist-arabic--arabic-p o)))
                           (classicist-arabic--others text)))
          (arabic-buffer (classicist-arabic--buffer text))
@@ -517,14 +557,15 @@ Where the corpus has not the Greek, the Arabic is shown alone."
   (let ((others (or (classicist-arabic--others classicist-arabic--text)
                     (user-error "The corpus has no other text of this work"))))
     (let ((buffer (classicist-arabic--buffer
-                   (if (cdr others)
-                       (classicist-arabic--choose
-                        "Beside it: " others
-                        (lambda (text)
-                          (format "%s: %s" (if (classicist-arabic--arabic-p text)
-                                               "Arabic" "Greek")
-                                  (classicist-arabic--describe text))))
-                     (car others)))))
+                   (classicist-arabic--choose
+                    "Beside it: "
+                    (mapcar (lambda (text)
+                              (cons (format "%s: %s"
+                                            (if (classicist-arabic--arabic-p text)
+                                                "Arabic" "Greek")
+                                            (classicist-arabic--describe text))
+                                    text))
+                            others)))))
       (classicist-arabic--join (current-buffer) buffer)
       (classicist-arabic--move
        (classicist-arabic--beside buffer (selected-window))))))

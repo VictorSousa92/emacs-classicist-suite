@@ -71,7 +71,7 @@ results opens the Greek text at its line.
 | From | Key | What it shows |
 |---|---|---|
 | a text in the browser | `C-c C-v` | the Arabic of the passage, to its right |
-| anywhere | `M-x classicist-arabic-open`, or `ba` in the menu | an Arabic text, chosen from a list, with its Greek beside it |
+| anywhere | `M-x classicist-arabic-open`, or `ba` in the menu | an Arabic text, chosen by author, work and version, with its Greek beside it |
 
 In the texts:
 
