@@ -30,24 +30,20 @@
 ;; So this file fills those three and reads them back, and adds nothing to
 ;; phi-notes' own vocabulary.
 ;;
-;; THROUGH `:fields' AND NOT `:tlg-fields', which took two attempts to get
-;; right.  `:tlg-fields' is read by `phi-create-common-note'; the `tlg-text'
-;; type's header function is `phi-md-header', which never sees it.  What
-;; `phi-create-note' does is prompt for each of the type's own `extra-fields',
-;; taking `:fields' as the default for each -- so supplying them means the
-;; prompts arrive filled in and a reader presses return.  Offered and
-;; editable, which is better than imposed.
+;; WRITTEN WITH HIS PIECES AND NOT BY `phi-create-note', which asks for the
+;; title, every field and the tags each time it is called, and is called twice
+;; where a work has no note of its own yet: ten questions to a first note.  The
+;; id, the header, the tag prompt and the mode are still his.
 ;;
 ;; HIS SPELLING IS KEPT.  The TLG field stays `ref_tlg', so a note this makes
 ;; is indistinguishable from one phi-notes made itself.  The other corpora are
 ;; named by `classicist-phi-ref-fields' -- `ref_phi', `ref_ddp' and the rest.
 ;;
-;; WHICH LEAVES ONE THING OPEN.  The field NAMES come from the note type, and
-;; `tlg-text' declares `ref_tlg', so a note on a Latin text is prompted for
-;; `ref_tlg' with a `ref_phi' value offered.  A sibling type per corpus is the
-;; answer and is not written yet: `phi-note-types' is a plain defvar, so five
-;; more entries copied from `tlg-text' with one key changed would do it
-;; without touching phi-notes.
+;; A TYPE TO EACH CORPUS.  A type's `extra-fields' name its reference field and
+;; `tlg-text' names `ref_tlg', so a note on a Latin text made as one had no
+;; reference in it: nothing found it again, and its work got another note each
+;; time.  `classicist-phi--type-for' copies the type with the one field changed
+;; and adds the copy to `phi-note-types', which is a plain defvar.
 ;;
 ;; THREE LEVELS INTO TWO FIELDS.  phi-notes gives a citation a `section' and a
 ;; `line', and a work may have two levels or four -- Aristotle is cited by
@@ -61,11 +57,8 @@
 ;; which is reversible, which is what matters: the way back splits `section' on
 ;; the stops and appends `line'.
 ;;
-;; NOT TESTED.  Written against the two seams by reading them --
-;; `classicist-browser-reference' on this side, `phi-note-types' and
-;; `phi-create-common-note' on his -- with no phi-notes installed and no
-;; corpora to hand.  The shapes are right; whether a note comes out with the
-;; fields in it is the first thing to try.
+;; TESTED in test/classicist-phi-notes-test.el, with the few functions of
+;; phi-notes it calls stood in for.
 
 ;;; Code:
 
@@ -77,7 +70,6 @@
 ;; itself is a package of its own and may be absent, so every entry point
 ;; checks before it calls.
 (declare-function phi-new-note "phi-notes" (&rest args))
-(declare-function phi-create-note "phi-notes" (type repo-dir &rest args))
 (declare-function phi-get-note-id-from-file-name "phi-notes" (filename))
 (declare-function phi-sidebar-adjust-buffer "phi-notes" (buffer))
 (declare-function phi-matching-file-name "phi-notes"
@@ -103,15 +95,14 @@
 (defvar phi-sidebar-buffer)
 (defvar phi-sidebar-display-alist)
 (defvar phi-sidebar-persistent-window)
-(declare-function phi-get-note-field-contents "phi-notes"
-                  (field &optional buffer))
 (declare-function phi-get-fields "phi-notes" (&optional buffer))
 (declare-function phi-mode "phi-notes" (&optional arg))
 (defvar phi-tlg-ref-field)
 (defvar phi-tlg-section-field)
 (defvar phi-tlg-line-field)
-(defvar phi-repository-alist)
-(defvar phi-note-types)
+(defvar phi-git-pull-before-new-note)
+(declare-function phi-inc-counter "phi-notes" (&optional repo-dir))
+(declare-function phi-read-tags "phi-notes" (&optional input-tags))
 
 ;; THE SUITE'S OWN.
 (declare-function classicist-browser-reference "classicist-citation" ())
@@ -170,10 +161,11 @@ rather than writing a note that cannot be followed back."
 (defcustom classicist-phi-note-type 'tlg-text
   "The `phi-note-types' entry a passage note is made as.
 
-`tlg-text' FOR EVERY CORPUS, and not a type apiece.  The type decides the
-header function, the file extension and the required tag, and those are the
-same whatever the text is; only the reference field differs, and that is
-settled by `classicist-phi-ref-fields' when the note is written."
+ONE SETTING FOR EVERY CORPUS.  The type decides the header function, the file
+extension and the required tag, and those are the same whatever the text is;
+only the reference field differs.  Where the type does not have the field
+`classicist-phi-ref-fields' gives the corpus, a copy of it that has is made
+and used: see `classicist-phi--type-for'."
   :type 'symbol
   :group 'classicist-phi-notes)
 
@@ -571,6 +563,42 @@ it before the browser loads."
   "The frontmatter field CORPUS's references go in, or nil."
   (cdr (assoc corpus classicist-phi-ref-fields)))
 
+(defun classicist-phi--type-for (corpus)
+  "The `phi-note-types\\=' entry a note on a text of CORPUS is made as.
+`classicist-phi-note-type\\=' itself where it has the corpus\\='s reference
+field, and a copy of it with that field where it has not."
+  (let* ((field (or (classicist-phi--ref-field corpus)
+                    (user-error
+                     (concat "No reference field for the `%s\\=' corpus"
+                             " -- see classicist-phi-ref-fields")
+                     corpus)))
+         (wanted (intern field))
+         (base classicist-phi-note-type)
+         (props (or (alist-get base phi-note-types)
+                    (progn (classicist-phi-install-org-type)
+                           (alist-get base phi-note-types))
+                    (user-error "No such phi-notes note type: %s" base)))
+         (fields (alist-get 'extra-fields props))
+         (own (intern (format "%s-%s" base corpus))))
+    (cond
+     ((memq wanted fields) base)
+     ((alist-get own phi-note-types) own)
+     (t
+      (let ((ours (mapcar (lambda (cell) (intern (cdr cell)))
+                          classicist-phi-ref-fields))
+            (copy (copy-alist props)))
+        (setf (alist-get 'description copy)
+              (format "%s (%s)" (or (alist-get 'description props) base)
+                      (upcase corpus)))
+        (setf (alist-get 'extra-fields copy)
+              (cons wanted
+                    (or (seq-difference fields ours) '(section line))))
+        ;; AT THE END, phi-notes guessing a note's type from the last entry
+        ;; backward and wanting the narrower ones there.
+        (setq phi-note-types
+              (append phi-note-types (list (cons own copy))))
+        own)))))
+
 (defun classicist-phi--tag-string (text)
   "TEXT as something phi-notes will accept as a tag, or nil.
 `phi-tag-regex\=' allows letters, digits and a handful of punctuation but no
@@ -677,22 +705,9 @@ cannot be parsed back is acceptable here and would not be in `section\='."
      (t (concat start "-" (string-join to "."))))))
 
 (defun classicist-phi--fields-from-reference (reference &optional field)
-  "REFERENCE as the fields phi-notes will ask for, or nil.
-
-AN ALIST KEYED BY THE FIELD SYMBOL, which is what `:fields\=' takes, and NOT
-the `:tlg-fields\=' plist.  `:tlg-fields\=' is read by
-`phi-create-common-note\='; the `tlg-text\=' type\='s header function is
-`phi-md-header\=', which never sees it.  What `phi-create-note\=' does is prompt
-for each of the type\='s own `extra-fields\=' --
-
-    (read-string (format \"%s: \" k) (alist-get k transformed-fields))
-
--- taking `:fields\=' as the DEFAULT for each.  So supplying them here means
-the three prompts arrive filled in and a reader presses return, which is the
-behaviour wanted: offered, and editable, rather than imposed.
-
-FIELD is the reference field\='s name, `classicist-phi-ref-fields\=' having
-settled it for the corpus; nil uses whatever the type declares first."
+  "REFERENCE as the fields of a note, an alist keyed by symbol, or nil.
+FIELD is the reference field\\='s name, `classicist-phi-ref-fields\\=' having
+settled it for the corpus; nil is `ref_tlg\\='."
   (let* ((corpus (plist-get reference :corpus))
          (author (plist-get reference :author))
          (work (plist-get reference :work))
@@ -715,23 +730,29 @@ settled it for the corpus; nil uses whatever the type declares first."
 `classicist-open-passage'.  The corpus is whichever of
 `classicist-phi-ref-fields'' fields the note actually has, so a note needs no
 field saying which corpus it is: the name of the reference field says it."
-  (when (classicist-phi--available-p)
-    (let* ((buf (or buffer (current-buffer)))
-           (found
-            (seq-some
-             (lambda (cell)
-               (let ((value (ignore-errors
-                              (phi-get-note-field-contents (cdr cell) buf))))
-                 (and value (not (string-empty-p (string-trim value)))
-                      (cons (car cell) (string-trim value)))))
-             classicist-phi-ref-fields)))
-      (when found
-        (let* ((parts (split-string (cdr found) ":" t))
-               (section (ignore-errors
-                          (phi-get-note-field-contents
-                           phi-tlg-section-field buf)))
-               (line (ignore-errors
-                       (phi-get-note-field-contents phi-tlg-line-field buf)))
+  ;; READ BY US AND NOT BY `phi-get-note-field-contents', which for org stops
+  ;; at the underscore of `ref_tlg', and for markdown gives an empty field
+  ;; the next line's name as its value.
+  (let* ((fm (with-current-buffer (or buffer (current-buffer))
+               (save-excursion
+                 (save-restriction
+                   (widen)
+                   (goto-char (point-min))
+                   (classicist-phi--read-frontmatter)))))
+         (found (seq-some
+                 (lambda (cell)
+                   (let ((value (cdr (assoc (downcase (cdr cell)) fm))))
+                     (and value (not (string-empty-p value))
+                          (cons (car cell) value))))
+                 classicist-phi-ref-fields)))
+    (when found
+      (let* ((parts (split-string (cdr found) ":" t))
+               (section (cdr (assoc (or (bound-and-true-p phi-tlg-section-field)
+                                        "section")
+                                    fm)))
+               (line (cdr (assoc (or (bound-and-true-p phi-tlg-line-field)
+                                     "line")
+                                 fm)))
                ;; BEFORE THE HYPHEN, `line' possibly naming a span -- see
                ;; `classicist-phi--line-field'.  The beginning is all a
                ;; browser needs.
@@ -746,7 +767,7 @@ field saying which corpus it is: the name of the reference field says it."
             (list :corpus (car found)
                   :author (nth 0 parts)
                   :work (nth 1 parts)
-                  :levels levels)))))))
+                  :levels levels))))))
 
 
 
@@ -765,8 +786,8 @@ field saying which corpus it is: the name of the reference field says it."
 ;;     Wrong type argument: stringp, nil
 ;;
 ;; Passing `:repository' does not help, the default being computed either
-;; way.  So the repository is settled here and `phi-create-note' is called
-;; directly, which takes the directory and asks nothing.  Worth reporting
+;; way.  So the repository is settled here and the note is written by
+;; `classicist-phi--write-note', which takes the directory.  Worth reporting
 ;; upstream: it is every fileless buffer, not just ours.
 
 (defmacro classicist-phi--in-repository (dir &rest body)
@@ -777,15 +798,14 @@ Diogenes browser buffer has no file at all.  Two of its functions reach for
 `buffer-file-name\=' without checking:
 
   `phi-repository-for-path\=', through `phi-new-note\=''s default repository --
-  avoided by calling `phi-create-note\=' directly.
+  avoided by not calling it.
 
   `phi--grep-tag-list\=', through `phi-read-tags\=', which greps the directory
   of the current buffer\='s file for the `#hashtags\=' already in use.  That one
-  cannot be avoided: `phi-create-note\=' calls it to offer tag completion.
+  is how the tags in use are offered.
 
 So the call is made from a temporary buffer carrying a file name inside the
-repository.  Nothing is written to it -- `phi-create-note\=' makes its own
-buffer and does its own `write-file\=' -- and the name is cleared before the
+repository.  Nothing is written to it, and the name is cleared before the
 temporary buffer dies, so nothing offers to save it.
 
 Worth reporting upstream, both of them: it is every fileless buffer and not
@@ -821,6 +841,11 @@ only ours."
       (user-error "No such phi-notes repository: %s" name))
     dir))
 
+(defun classicist-phi--repository-named (dir)
+  "The name phi-notes has for the repository at DIR."
+  (car (seq-find (lambda (entry) (equal (cadr entry) dir))
+                 phi-repository-alist)))
+
 (defun classicist-phi--repository-of-last-note ()
   "The repository name of the most recent phi-notes buffer, or nil."
   (when (boundp 'phi-repository-alist)
@@ -834,6 +859,41 @@ only ours."
                                (car entry)))
                         phi-repository-alist))))
      (buffer-list))))
+
+(defun classicist-phi--write-note (type dir title fields tags &optional parent)
+  "Write a note of TYPE in DIR and return its buffer.
+TITLE, FIELDS and TAGS go in its header, and PARENT, an id, in its breadcrumb.
+Nothing is asked, unless TYPE has a field of its own that FIELDS has not."
+  (let* ((props (alist-get type phi-note-types))
+         (transform (alist-get 'transform-fields-function props))
+         (known (append (and (functionp transform) (funcall transform fields))
+                        fields))
+         (all (mapcar (lambda (field)
+                        (cons field
+                              (if (assq field known)
+                                  (alist-get field known)
+                                (read-string (format "%s: " field)))))
+                      (alist-get 'extra-fields props)))
+         (tags (sort (seq-uniq (append tags (alist-get 'required-tags props)))
+                     #'string<))
+         (id (phi-inc-counter dir))
+         (file (expand-file-name
+                (concat id
+                        ;; A STROKE IN A TITLE would be a directory.
+                        (unless (string-empty-p title)
+                          (concat " " (string-replace "/" "-" title)))
+                        "." (car (alist-get 'file-extensions props)))
+                dir))
+         (buffer nil))
+    (when (file-exists-p file)
+      (user-error "There is a note %s already" (file-name-nondirectory file)))
+    (setq buffer (generate-new-buffer "*New PHI Note*"))
+    (with-current-buffer buffer
+      (insert (funcall (alist-get 'header-function props) id title tags
+                       (and parent (list (cons 'id parent))) all))
+      (write-file file)
+      (phi-mode))
+    buffer))
 
 
 ;;;; The note for a work
@@ -907,51 +967,34 @@ Returns (ID . FILE)."
        (classicist-phi--note-files)))))
 
 (defun classicist-phi--make-work-note (reference)
-  "Make the structure note for the work REFERENCE names.
-Returns (ID . FILE), or nil if the note came out without an id."
+  "Make the structure note for the work REFERENCE names, asking nothing.
+Returns (ID . FILE).  Its title is the work\\='s citation, and its section and
+line are left empty, which is what says that it is on the work and not on a
+place in it."
   (let* ((corpus (plist-get reference :corpus))
          (author (plist-get reference :author))
          (work (plist-get reference :work))
-         (field (classicist-phi--ref-field corpus))
-         (dir (classicist-phi--repository-directory))
-         ;; THE WORK AND NOT THE PASSAGE, so the reference is rebuilt without
-         ;; `:text\='.  `Arist. Metaph.\=' and not `Arist. Metaph. 1053a15\='.
-         (title (if (fboundp 'classicist-reference-to-string)
-                    (classicist-reference-to-string
-                     (list :corpus corpus :author author :work work))
-                  (concat author ":" work)))
          (buffer
-          (classicist-phi--in-repository dir
-            (apply #'phi-create-note
-                   classicist-phi-note-type
-                   dir
-                   (list :title title
-                         ;; SECTION AND LINE LEFT EMPTY, which is what says
-                         ;; this is the work and not a place in it.
-                         :fields
-                         (list (cons (intern (or field "ref_tlg"))
-                                     (concat author ":" work))
-                               (cons 'section "")
-                               (cons 'line "")))))))
-    (when (buffer-live-p buffer)
-      (let ((file (buffer-file-name buffer)))
-        (when file
-          (cons (or (and (fboundp 'phi-get-note-id-from-file-name)
-                         (phi-get-note-id-from-file-name file))
-                    "")
-                file))))))
+          (classicist-phi--write-note
+           (classicist-phi--type-for corpus)
+           (classicist-phi--repository-directory)
+           ;; THE WORK AND NOT THE PASSAGE, so the reference is rebuilt without
+           ;; `:text'.  `Arist. Metaph.' and not `Arist. Metaph. 1053a15'.
+           (classicist-phi--title
+            (list :corpus corpus :author author :work work))
+           (list (cons (intern (classicist-phi--ref-field corpus))
+                       (concat author ":" work))
+                 (cons 'section "")
+                 (cons 'line ""))
+           nil))
+         (file (buffer-file-name buffer)))
+    (cons (phi-get-note-id-from-file-name file) file)))
 
-(defun classicist-phi--work-note-parent (reference)
-  "The `:parent-props\=' a passage note about REFERENCE should carry, or nil.
-Finds the work\='s structure note, making it when there is none."
-  (when classicist-phi-structure-notes
-    (let* ((corpus (plist-get reference :corpus))
-           (author (plist-get reference :author))
-           (work (plist-get reference :work))
-           (found (or (classicist-phi--work-note corpus author work)
-                      (classicist-phi--make-work-note reference))))
-      (when (and found (not (string-empty-p (car found))))
-        (list (cons 'id (car found)))))))
+(defun classicist-phi--title (reference)
+  "REFERENCE as a reader writes it, which is the title a note is offered."
+  (or (and (fboundp 'classicist-reference-to-string)
+           (classicist-reference-to-string reference))
+      (concat (plist-get reference :author) ":" (plist-get reference :work))))
 
 ;;;###autoload
 (defun classicist-phi-work-note ()
@@ -975,57 +1018,64 @@ The place to write what you think about a text as against a passage of it."
 ;;;; Making a note
 
 ;;;###autoload
-(defun classicist-phi-note ()
+(defun classicist-phi-note (&optional all)
   "Make a phi-notes note about the passage in this browser buffer.
 
-THE FIELDS ARE FILLED AND NOT PROMPTED FOR: the reference, the section and the
-line come from the buffer, which is the point of doing this from a browser
-rather than from the note side.  phi-notes asks for the title and the
-repository as it always does.
+THE TITLE AND THE TAGS ARE ASKED FOR, each with a default that RET takes; the
+reference, the section and the line come from the buffer.  With a prefix
+argument ALL these three are asked for as well.
 
-The three fields arrive as defaults in phi-notes' own prompts, so they can be
-edited before the note is written.  See `classicist-phi--fields-from-reference'
-for why they go in `:fields' and not in `:tlg-fields'."
-  (interactive)
+FILED UNDER THE WORK\\='S OWN NOTE, which is made without asking where there is
+none, so that `phi-backlinks\\=' and the sidebar do the indexing and the
+breadcrumb gives this note its way up.  It is made after the questions, so
+that one left unanswered leaves nothing behind."
+  (interactive "P")
   (classicist-phi--require)
   (let ((reference (and (fboundp 'classicist-browser-reference)
                         (classicist-browser-reference))))
     (unless reference
       (user-error "Not in a Diogenes browser -- there is no passage to note"))
+    ;; A NOTE WITH NO PASSAGE IN IT would pass for the work's own.
+    (unless (plist-get reference :from)
+      (user-error "No line of the text at point, as on the page's heading%s"
+                  " -- C-c n w opens the note on the work"))
     (let* ((corpus (plist-get reference :corpus))
-           (field (classicist-phi--ref-field corpus))
-           (fields (classicist-phi--fields-from-reference reference field)))
-      (unless field
-        (user-error
-         (concat "No reference field for the `%s' corpus"
-                 " -- see classicist-phi-ref-fields")
-         corpus))
-      (unless fields
-        (user-error "This browser does not record which work it is showing"))
-      (let* ((dir (classicist-phi--repository-directory))
-             (buffer
-              (classicist-phi--in-repository dir
-                (apply #'phi-create-note
-                     classicist-phi-note-type
-                     dir
-                     (append
-                      (list :fields fields
-                            :tags (classicist-phi--tags reference))
-                      ;; FILED UNDER THE WORK'S OWN NOTE, so that
-                      ;; phi-backlinks and the sidebar do the indexing and
-                      ;; the breadcrumb gives this note its way up.
-                      (let ((parent
-                             (classicist-phi--work-note-parent reference)))
-                        (when parent (list :parent-props parent)))
-                      ;; A TITLE OFFERED AND NOT IMPOSED: the citation as a
-                      ;; reader writes it, which is what the note is about.
-                      (when (fboundp 'classicist-reference-to-string)
-                        (list :title
-                              (classicist-reference-to-string
-                               reference))))))))
-        (when (buffer-live-p buffer)
-          (classicist-phi--open buffer))
-        buffer))))
+           (author (plist-get reference :author))
+           (work (plist-get reference :work))
+           (type (classicist-phi--type-for corpus))
+           (fields (or (classicist-phi--fields-from-reference
+                        reference (classicist-phi--ref-field corpus))
+                       (user-error
+                        "This browser does not record which work it is showing")))
+           (dir (classicist-phi--repository-directory))
+           (title (read-string "Title: " (classicist-phi--title reference)))
+           (fields (if (not all)
+                       fields
+                     (mapcar (lambda (cell)
+                               (cons (car cell)
+                                     (read-string (format "%s: " (car cell))
+                                                  (cdr cell))))
+                             fields)))
+           (tags (classicist-phi--in-repository dir
+                   (phi-read-tags
+                    (seq-uniq
+                     (append (classicist-phi--tags reference)
+                             (alist-get 'required-tags
+                                        (alist-get type phi-note-types)))))))
+           (found (and classicist-phi-structure-notes
+                       (classicist-phi--work-note corpus author work)))
+           (made (and classicist-phi-structure-notes (not found)
+                      (let ((classicist-phi-repository
+                             (classicist-phi--repository-named dir)))
+                        (classicist-phi--make-work-note reference))))
+           ;; ONE PULL TO A COMMAND.  phi-notes can pull its repository before
+           ;; it takes a number, and the work's note has just had it do so.
+           (phi-git-pull-before-new-note
+            (and (not made) (bound-and-true-p phi-git-pull-before-new-note)))
+           (buffer (classicist-phi--write-note
+                    type dir title fields tags (car (or found made)))))
+      (classicist-phi--open buffer)
+      buffer)))
 
 
 ;;;; What has been said about these lines
@@ -1048,38 +1098,42 @@ it as text is enough to say whether a note is about this passage."
   (with-temp-buffer
     (insert-file-contents file nil 0 4096)
     (goto-char (point-min))
-    (let ((fields nil))
-      ;; TO THE FIRST BLANK LINE, in both formats.  Markdown opens with `---'
-      ;; and closes with `...'; org has its keywords at the top and then a
-      ;; blank line, which `phi-org-header' writes.  Neither puts a field
-      ;; after the gap, so the gap is the end of the frontmatter for both.
-      (while (and (not (eobp))
-                  (not (looking-at-p "^[ \t]*$")))
-        (when (looking-at
-               ;; EITHER SYNTAX.  `field: value' for markdown, `#+FIELD:
-               ;; value' for org -- and org UPCASES the name, `phi-org-header'
-               ;; writing it with `(upcase (symbol-name ...))', so the key is
-               ;; downcased below and every caller can go on asking for
-               ;; `section' whatever the note is written in.
-               (concat "^\\(?:#\\+\\)?\\([A-Za-z_][A-Za-z0-9_]*\\):"
-                       "[ \t]*\\(.*?\\)[ \t]*$"))
-          ;; WITHOUT THE YAML QUOTES.  A title is written `title: "A.R."',
-          ;; and the quotes are the format's rather than the title's -- they
-          ;; reached the index as `1.1 -- "A.R. 1.1"'.  phi-notes has
-          ;; `phi--without-quotes' for this; doing it here keeps the text
-          ;; parser independent of it.
-          (push (cons (downcase (match-string 1))
-                      (string-trim (match-string 2) "\"" "\""))
-                fields))
-        (forward-line 1))
-      (nreverse fields))))
+    (classicist-phi--read-frontmatter)))
+
+(defun classicist-phi--read-frontmatter ()
+  "The frontmatter from point on, as an alist of (FIELD . VALUE)."
+  (let ((fields nil))
+    ;; TO THE FIRST BLANK LINE, in both formats.  Markdown opens with `---'
+    ;; and closes with `...'; org has its keywords at the top and then a
+    ;; blank line, which `phi-org-header' writes.  Neither puts a field
+    ;; after the gap, so the gap is the end of the frontmatter for both.
+    (while (and (not (eobp))
+                (not (looking-at-p "^[ \t]*$")))
+      (when (looking-at
+             ;; EITHER SYNTAX.  `field: value' for markdown, `#+FIELD:
+             ;; value' for org -- and org UPCASES the name, `phi-org-header'
+             ;; writing it with `(upcase (symbol-name ...))', so the key is
+             ;; downcased below and every caller can go on asking for
+             ;; `section' whatever the note is written in.
+             (concat "^\\(?:#\\+\\)?\\([A-Za-z_][A-Za-z0-9_]*\\):"
+                     "[ \t]*\\(.*?\\)[ \t]*$"))
+        ;; WITHOUT THE YAML QUOTES.  A title is written `title: "A.R."',
+        ;; and the quotes are the format's rather than the title's -- they
+        ;; reached the index as `1.1 -- "A.R. 1.1"'.  phi-notes has
+        ;; `phi--without-quotes' for this; doing it here keeps the text
+        ;; parser independent of it.
+        (push (cons (downcase (match-string 1))
+                    (string-trim (match-string 2) "\"" "\""))
+              fields))
+      (forward-line 1))
+    (nreverse fields)))
 
 (defun classicist-phi--note-files ()
-  "Every markdown file in the note directories."
+  "Every markdown and org file in the note directories."
   (let ((out nil))
     (dolist (dir (classicist-phi--note-directories))
       (setq out (append out (directory-files-recursively
-                             dir "\\.\\(md\\|markdown\\)\\'"))))
+                             dir "\\.\\(md\\|markdown\\|org\\)\\'"))))
     out))
 
 (defun classicist-phi--notes-on (corpus author work)
@@ -1100,41 +1154,105 @@ it as text is enough to say whether a note is about this passage."
                   out)))))
     (nreverse out)))
 
+(defun classicist-phi--lines-shown ()
+  "The first and the last citation in the window, as (KEY . KEY), or nil.
+KEY is a list, as `classicist-phi--sort-key\\=' makes one."
+  (let ((end (min (window-end nil t) (point-max)))
+        first last)
+    (save-excursion
+      (goto-char (window-start))
+      (while (< (point) end)
+        (let ((citation (get-text-property (point) 'cit)))
+          (when citation
+            (unless first (setq first citation))
+            (setq last citation)))
+        (goto-char (next-single-property-change (point) 'cit nil end))))
+    (when first
+      (cons (classicist-phi--sort-key
+             (string-join (classicist-phi--level-strings first) "."))
+            (classicist-phi--sort-key
+             (string-join (classicist-phi--level-strings last) "."))))))
+
+(defun classicist-phi--on-lines-p (note lines)
+  "Whether NOTE, as `classicist-phi--notes-on\\=' gives it, touches LINES.
+LINES is (KEY . KEY).  A note on the whole work touches none."
+  (let* ((section (string-trim (nth 1 note)))
+         (halves (split-string (string-trim (nth 2 note)) "-" t))
+         (from (classicist-phi--index-sort-key section (car halves)))
+         (far (cadr halves))
+         ;; THE FAR END, which `classicist-phi--line-field' writes in full
+         ;; where more than its last level differs, and only then with a stop.
+         (to (cond ((null far) from)
+                   ((string-search "." far) (classicist-phi--sort-key far))
+                   (t (classicist-phi--index-sort-key section far)))))
+    (and lines from
+         ;; A NOTE ON A SECTION WITH NO LINE is on all its lines, so one key
+         ;; that begins another neither precedes nor follows it.
+         (not (classicist-phi--key-less-p to (car lines) t))
+         (not (classicist-phi--key-less-p (cdr lines) from t)))))
+
+(defun classicist-phi--choices (notes lines)
+  "NOTES as an alist of (LABEL . FILE), those on LINES first and marked.
+Each of the two parts is in the order of the text.  A label ends in the
+note\\='s id, two notes on one passage having the same title as a rule."
+  (let* ((sorted (sort (copy-sequence notes) #'classicist-phi--index-less-p))
+         (here (seq-filter (lambda (n) (classicist-phi--on-lines-p n lines))
+                           sorted))
+         (labels nil))
+    (mapcar
+     (lambda (n)
+       (let* ((file (nth 0 n))
+              (citation (classicist-phi--index-citation (nth 1 n) (nth 2 n)))
+              (label (format "%s %-14s %s  [%s]"
+                             (if (memq n here) "•" " ")
+                             (if (string-empty-p citation) "(the work)"
+                               citation)
+                             (nth 3 n)
+                             (or (phi-get-note-id-from-file-name file)
+                                 (file-name-nondirectory file)))))
+         ;; TWO REPOSITORIES each have a note 0001.
+         (when (member label labels)
+           (setq label (concat label " " (abbreviate-file-name file))))
+         (push label labels)
+         (cons label file)))
+     (append here (seq-difference sorted here #'eq)))))
+
 ;;;###autoload
 (defun classicist-phi-notes ()
   "List the phi-notes notes about the work in this browser buffer.
 
-BY THE WORK AND NOT BY THE LINE, because a note on the lines in front of you
-is rarer than a note somewhere in the same work, and the second is what a
-reader actually wants to see.  The section and line of each are shown, so the
-ones about this passage are visible among them."
+THE WHOLE WORK, AND THESE LINES FIRST.  A note on the lines in front of the
+reader is marked with a bullet and listed before the others; both parts are in
+the order of the text."
   (interactive)
   (classicist-phi--require)
   (let ((reference (and (fboundp 'classicist-browser-reference)
                         (classicist-browser-reference))))
     (unless reference
       (user-error "Not in a Diogenes browser"))
-    (let* ((corpus (plist-get reference :corpus))
-           (author (plist-get reference :author))
-           (work (plist-get reference :work))
-           (notes (classicist-phi--notes-on corpus author work)))
-      (if (null notes)
+    (let* ((notes (classicist-phi--notes-on (plist-get reference :corpus)
+                                            (plist-get reference :author)
+                                            (plist-get reference :work)))
+           (lines (classicist-phi--lines-shown))
+           (rows (classicist-phi--choices notes lines)))
+      (if (null rows)
           (message "No phi-notes notes on %s"
-                   (if (fboundp 'classicist-reference-to-string)
-                       (classicist-reference-to-string reference)
-                     (concat author ":" work)))
-        (let* ((rows (mapcar
-                      (lambda (n)
-                        (cons (format "%-12s %-6s %s"
-                                      (nth 1 n) (nth 2 n) (nth 3 n))
-                              (car n)))
-                      notes))
+                   (classicist-phi--title reference))
+        (let* ((here (seq-count
+                      (lambda (n) (classicist-phi--on-lines-p n lines)) notes))
                (pick (completing-read
-                      (format "Notes on this work (%d): " (length rows))
-                      rows nil t)))
-          (classicist-phi--open (cdr (assoc pick rows))))))))
-
-
+                      (format "Notes on this work (%d, %d on these lines): "
+                              (length rows) here)
+                      ;; IN OUR ORDER, which completion would sort away.
+                      (lambda (string predicate action)
+                        (if (eq action 'metadata)
+                            '(metadata (display-sort-function . identity)
+                                       (cycle-sort-function . identity))
+                          (complete-with-action action rows string
+                                                predicate)))
+                      nil t)))
+          (when (assoc pick rows)
+            (classicist-phi--open (cdr (assoc pick rows)))))))))
 
 
 
@@ -1426,33 +1544,46 @@ Does nothing where `classicist-phi-own-buttons' is nil."
           ((string-empty-p l) s)
           (t (concat s "." l)))))
 
+(defun classicist-phi--sort-key (citation)
+  "CITATION, a string, as a list of numbers and strings to compare by.
+EVERY RUN OF DIGITS IS A NUMBER, also within a level: as strings `1048a\\='
+comes before `980a\\='."
+  (let ((start 0) (key nil))
+    (while (string-match "[0-9]+\\|[^0-9. \t]+" citation start)
+      (let ((part (match-string 0 citation)))
+        (setq start (match-end 0))
+        (push (if (string-match-p "\\`[0-9]" part) (string-to-number part) part)
+              key)))
+    (nreverse key)))
+
 (defun classicist-phi--index-sort-key (section line)
-  "A key for sorting an index line, numeric where the levels are numbers."
-  (mapcar (lambda (part)
-            (if (string-match-p "\\`[0-9]+\\'" part)
-                (string-to-number part)
-              part))
-          (append (split-string (string-trim (or section "")) "[.]" t)
-                  (split-string (car (split-string (string-trim (or line ""))
-                                                   "-" t))
-                                "[.]" t))))
+  "A key for the place where a note with SECTION and LINE begins."
+  (append (classicist-phi--sort-key (or section ""))
+          (classicist-phi--sort-key
+           (or (car (split-string (or line "") "-" t)) ""))))
+
+(defun classicist-phi--key-less-p (x y &optional apart)
+  "Whether the key X comes before the key Y.
+A key that begins another comes before it, unless APART is non-nil: then
+neither comes before the other."
+  (catch 'done
+    (while (or x y)
+      (let ((p (car x)) (q (car y)))
+        (cond ((null p) (throw 'done (not apart)))
+              ((null q) (throw 'done nil))
+              ((equal p q))
+              ((and (numberp p) (numberp q)) (throw 'done (< p q)))
+              ((numberp p) (throw 'done t))
+              ((numberp q) (throw 'done nil))
+              (t (throw 'done (string< p q)))))
+      (setq x (cdr x) y (cdr y)))
+    nil))
 
 (defun classicist-phi--index-less-p (a b)
   "Whether index entry A cites an earlier passage than B."
-  (let ((x (classicist-phi--index-sort-key (nth 1 a) (nth 2 a)))
-        (y (classicist-phi--index-sort-key (nth 1 b) (nth 2 b))))
-    (catch 'done
-      (while (or x y)
-        (let ((p (car x)) (q (car y)))
-          (cond ((null p) (throw 'done t))
-                ((null q) (throw 'done nil))
-                ((and (numberp p) (numberp q))
-                 (unless (= p q) (throw 'done (< p q))))
-                (t (let ((ps (format "%s" p)) (qs (format "%s" q)))
-                     (unless (string= ps qs)
-                       (throw 'done (string< ps qs)))))))
-        (setq x (cdr x) y (cdr y)))
-      nil)))
+  (classicist-phi--key-less-p
+   (classicist-phi--index-sort-key (nth 1 a) (nth 2 a))
+   (classicist-phi--index-sort-key (nth 1 b) (nth 2 b))))
 
 (defun classicist-phi--index-lines (corpus author work &optional org repo)
   "The index of WORK, as a list of strings, the work's own note excluded.

@@ -17,10 +17,15 @@ browser buffer:
 | | |
 |---|---|
 | `C-c n n` | a note on the passage in hand |
-| `C-c n l` | list the notes on this work, and open one |
+| `C-c n l` | list the notes on this work, those on the lines shown first, and open one |
 | `C-c n w` | the work's own note |
 | `C-c n i` | write the index of this work into that note |
 | `C-c n s` | show it beside the text, and hide it again |
+
+`C-c n n` asks for a title and for tags, each with a default. The reference,
+the section and the line are taken from the browser, and `C-u C-c n n` asks for
+them as well. In the list, a bullet marks the notes on the lines shown, and
+each note has its id, so that several on one passage can be told apart.
 
 A note is written as one of phi-notes' own, in its `tlg-text` type, with the
 citation already in the fields:
@@ -39,10 +44,14 @@ citation already in the fields:
 so that everything in phi-notes reads it without knowing of this suite:
 `phi-backlinks`, `helm-phi-find`, the tag search, the wikilinks. Its `ref_tlg`
 spelling is kept exactly, and the other corpora follow the pattern through
-`classicist-phi-ref-fields`.
+`classicist-phi-ref-fields`. A note on a Latin text has `ref_phi`, in a copy of
+the type that the suite adds to `phi-note-types`. Notes in org are read and
+written in the same way, with `classicist-phi-note-type` set to
+`classicist-org-text`.
 
 The work's note is the index. `0001` above is a note for the *Argonautica* as
-a whole, and every passage note links to it as its parent, so `phi-backlinks`
+a whole, made without asking at the first note on a passage of it, and every
+passage note links to it as its parent, so `phi-backlinks`
 on it lists everything said about that text. `C-c n i` also writes the list
 into it, ordered by citation:
 
