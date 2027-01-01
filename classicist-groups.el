@@ -81,12 +81,15 @@ does.
                   edition the reader has access to, and following the lines
                   on the screen.  Ships none: an apparatus is somebody\='s
                   edition
+  `arabic\='        what the mediaeval Arabic translators put for a Greek
+                  word, from the Glossarium Graeco-Arabicum.  Wants its
+                  data, which `glossga-index.py\=' fetches once
 
 TEXTS AND LEXICA BY DEFAULT, because that is what Diogenes itself does: a
 reader who installs this and reads no further gets a browser and a dictionary,
-and nothing they did not ask for.  The other ten are opted into.
+and nothing they did not ask for.  The others are opted into.
 
-WHICH WANTS WHICH.  Seven of the twelve are not free-standing, as
+WHICH WANTS WHICH.  Seven of the thirteen are not free-standing, as
 `classicist-feature-wants\=' records:
 
   `treebank\='      wants `diorisis\=': it annotates that corpus\='s sentences.
@@ -98,7 +101,7 @@ WHICH WANTS WHICH.  Seven of the twelve are not free-standing, as
                   a passage, and either browser will do.
   `apparatus\='     wants `texts\=': it follows the Diogenes browser.
 
-The other five stand alone.  `diorisis\=' and `tei-corpora\=' in particular
+The other six stand alone.  `diorisis\=' and `tei-corpora\=' in particular
 want nothing of Diogenes\=' own data: both read their own, and a hit in the
 Diorisis corpus opens in its own reader where the browser cannot.  So
 `(diorisis tei-corpora)\=', with no `diogenes-path\=' at all, is a working
@@ -115,7 +118,8 @@ answer.
               (const :tag "Notes in org" notes)
               (const :tag "Notes in phi-notes (markdown)" phi-notes)
               (const :tag "Frame, window and buffer managing" windows)
-              (const :tag "A critical apparatus beside the text" apparatus))
+              (const :tag "A critical apparatus beside the text" apparatus)
+              (const :tag "Greek words in Arabic translation" arabic))
   :group 'classicist)
 
 ;;;###autoload
@@ -158,7 +162,7 @@ reads as a question and the answer can change without editing eleven places."
   "What a feature wants, as (FEATURE . ONE-OF).
 A feature is useful when one of the features it wants is also awake -- so
 `notes\=' is content with either browser, and `treebank\=' wants the one corpus
-it annotates.  The five not named here stand alone.
+it annotates.  The six not named here stand alone.
 
 DATA AND NOT PROSE, so that `classicist-check-features\=' and the
 configuration builder answer from the same place.  Derived by reading: the

@@ -28,7 +28,7 @@ EMACSL    = -L . -L $(DIOGENES)
 ELS = $(wildcard *.el)
 BASELINE = per-file-baseline.txt
 
-.PHONY: base all check compile declare baseline balance duplicates builder sql pairing fixture forms apparatus oseo ert perl clean help
+.PHONY: base all check compile declare baseline balance duplicates builder sql pairing fixture forms apparatus oseo glossga ert perl clean help
 
 all: check
 
@@ -101,6 +101,12 @@ apparatus:
 oseo:
 	@$(PYTHON) tools/test-oseo-apparatus.py
 
+## THE GLOSSARIUM'S DOWNLOADER, without the network: how it folds a word and
+## reads a Bekker reference.  classicist-glossga.el folds a reader's word the
+## same way, which `make ert' checks on the same words.
+glossga:
+	@$(PYTHON) glossga-index.py --self-test
+
 ## THE QUERY AND THE SEARCH TAB, WITHOUT DIOGENES.  What they decide on
 ## their own: how a word is folded and matched, which words of a passage are
 ## marked, how a result's header is read, how authors become a corpus, what a
@@ -124,7 +130,7 @@ perl:
 fixture:
 	@$(PYTHON) tools/make-diorisis-fixture.py /tmp/diorisis-fixture.db
 
-check: base autoloads compile declare duplicates builder sql pairing apparatus oseo ert perl
+check: base autoloads compile declare duplicates builder sql pairing apparatus oseo glossga ert perl
 
 base:
 	@echo "   the base checked against: $(DIOGENES)"

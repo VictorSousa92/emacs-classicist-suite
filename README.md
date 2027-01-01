@@ -11,7 +11,7 @@ wrong there fails without an error that names the cause.
 
 ## What it adds
 
-The suite has eleven features, and the configuration names those that are
+The suite has twelve features, and the configuration names those that are
 wanted ([Modularity](docs/modularity.md)). The default is the two that match
 what `diogenes.el` itself does.
 
@@ -27,6 +27,7 @@ what `diogenes.el` itself does.
 | Books by their own names | a work opened at one of its books by the letter a classicist uses (*Theta*, for `1045b27`). The corpora do not know books; the text carries their titles, and the suite reads them |
 | Notes in org | a note on the passage in hand, and what has been said about these lines |
 | Notes in phi-notes | the same three functions in Bruno Conte's `phi-notes` instead, with markdown, a YAML-like frontmatter and wikilinks. It is an alternative to the org notes, since a reader keeps one Zettelkasten, and needs that package, which is separate |
+| Greek words in Arabic translation | what the mediaeval Arabic translators put for a Greek word, and the cards for the lines on the screen, from the [Glossarium Graeco-Arabicum](docs/arabic.md) |
 | Windows and frames | where a buffer is displayed, and whether a perspective claims it |
 
 Two of these need no Diogenes data. Diorisis and the TEI editions read their
@@ -144,11 +145,12 @@ and Windows.
 
 | | |
 |---|---|
-| [Choosing what is awake](docs/modularity.md) | which of the eleven features are wanted, and what each needs in turn |
+| [Choosing what is awake](docs/modularity.md) | which of the twelve features are wanted, and what each needs in turn |
 | [Searching the corpora](docs/searching.md) | the search tab, its queries of several terms and its concordance, and what a result does |
 | [Reading a text](docs/reading.md) | the browser, `C-c C-c` on anything, the TEI editions |
 | [Looking a word up](docs/dictionaries.md) | the dictionaries, the scans, and what to do when an analysis is wrong |
 | [The Diorisis corpus and the treebank](docs/diorisis.md) | ten million parsed words, and a sentence as a tree |
+| [Greek words in Arabic translation](docs/arabic.md) | the Glossarium Graeco-Arabicum, from a word or from a passage |
 | [Notes joined to passages](docs/notes.md) | org-roam or phi-notes, filed by author and work |
 | [The keys, and evil](docs/keys.md) | the list of keys, the search tab's keys, the global keys, choosing with the mouse, and evil |
 | [Where the windows go](docs/windows.md) | behaviours, presets, and the configuration builder |

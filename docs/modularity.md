@@ -1,6 +1,6 @@
 # Choosing what is awake
 
-The suite is one package of eleven features, and the configuration names those
+The suite is one package of twelve features, and the configuration names those
 that are wanted:
 
 ```elisp
@@ -8,7 +8,7 @@ that are wanted:
 ```
 
 The default is what Diogenes itself does, so an installation that sets nothing
-further has a browser and a dictionary and nothing else. The eight features
+further has a browser and a dictionary and nothing else. The nine features
 added by the suite are enabled one at a time.
 
 A feature that is asleep is still present. Every file is loaded, but a feature
@@ -28,11 +28,12 @@ one symbol to the list, with nothing to install.
 | `books` | a work opened at one of its books, *Theta* for `1045b27`. The corpora do not know books; the text carries their titles, and the suite reads them |
 | `notes` | the org commands: a note on a passage, and what has been said about the lines on screen |
 | `phi-notes` | the same three functions in [phi-notes][phi], with markdown, a frontmatter and wikilinks. An alternative to `notes`, not an addition |
+| `arabic` | what the mediaeval Arabic translators put for a Greek word, from the Glossarium Graeco-Arabicum ([its page](arabic.md)) |
 | `windows` | the suite placing buffers, instead of leaving that to the existing arrangement |
 
 ### Four need another
 
-Seven of the eleven stand alone. Four do not:
+Eight of the twelve stand alone. Four do not:
 
 - `treebank` needs `diorisis`. It annotates that corpus's sentences, reads its
   file, and puts its keys in its results buffer.
