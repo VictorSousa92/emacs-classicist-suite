@@ -148,6 +148,7 @@ Please set it to the root directory of your Diogenes installation!")))
 (require 'classicist-installation) ; is this set up, and if not what to say
 (require 'classicist-windows)      ; where a buffer goes
 (require 'classicist-glossga)      ; what the Arabic translators put for a word
+(require 'classicist-arabic)       ; their translations beside the Greek
 
 (defgroup diogenes nil
   "Interface to P. Heslin's Diogenes."

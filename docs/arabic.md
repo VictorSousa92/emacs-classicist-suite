@@ -3,8 +3,10 @@
 Many Greek works of philosophy, medicine and science were translated into
 Arabic between the eighth and the tenth century. The
 [Glossarium Graeco-Arabicum][gga] records, card by card, which Arabic word
-stands for which Greek one in about sixty of these translations. The suite
-searches a copy of it kept on the computer.
+stands for which Greek one in about sixty of these translations.
+[A Digital Corpus for Graeco-Arabic Studies][dcgas] publishes more than a
+hundred of the Arabic texts, and the Greek of some forty. The suite searches the
+first and reads the second from copies kept on the computer.
 
 ## Installing it
 
@@ -18,13 +20,15 @@ The data are fetched once, with Python and a network connection, from the
 directory of the suite:
 
     python3 glossga-index.py
+    python3 graeco-arabic-index.py
 
-This takes some ten to fifteen minutes, since the server answers in pages of a
-hundred pairs. An interrupted download continues where it stopped when the
-command is given again. The result is one file,
-`~/.local/share/classicist/glossga.db`, which every Emacs of the same user
-reads. Another place can be given to the script as an argument and to Emacs in
-`classicist-glossga-database`.
+The first takes some fifteen minutes, since the server answers in pages of a
+hundred pairs, and the second some three. Either can be left out. An interrupted
+download continues where it stopped when the command is given again. The results
+are `glossga.db` and `graeco-arabic.db` in `~/.local/share/classicist/`, which
+every Emacs of the same user reads. Another place can be given to each script as
+an argument, and to Emacs in `classicist-glossga-database` and
+`classicist-arabic-database`.
 
 ## Asking about a word
 
@@ -62,8 +66,43 @@ line. These cards are a minority, and most belong to a few works, among them the
 *Physics*, the *De caelo* and the *Nicomachean Ethics*. A reference in the
 results opens the Greek text at its line.
 
+## Reading a translation beside its original
+
+| From | Key | What it shows |
+|---|---|---|
+| a text in the browser | `C-c C-v` | the Arabic of the passage, to its right |
+| anywhere | `M-x classicist-arabic-open`, or `ba` in the menu | an Arabic text, chosen from a list, with its Greek beside it |
+
+In the texts:
+
+| Key | |
+|---|---|
+| `o` | the same place in the other text |
+| `f` | have the other text move along, or stand |
+| `v` | another version beside this one (the *Poetics* has five in Arabic) |
+| `n`, `p` | the next division, the one before |
+| `j` | a division or a page of an edition, by its name |
+| `RET` | the word at point: Arabic in the Glossarium, Greek in the LSJ |
+| `i` | the edition, the translator and the licence |
+| `t` | another text |
+
+Two texts are kept together by what they have in common. For Aristotle and Galen
+that is the chapters, for Alexander of Aphrodisias the pages of Bruns' edition,
+for the Hippocratic *Aphorisms* each aphorism. Between two such places the
+position is estimated from the length of the text, so that in a long chapter the
+sentence sought may be some lines away.
+
+`C-c C-v` finds the passage by the words of the line at point and of those that
+follow it, since the corpus does not give the lines by which an author is cited.
+It therefore works for the works whose Greek the corpus has.
+
+`classicist-arabic-follow` sets whether the other text moves along at first,
+and `classicist-arabic-show-pages` whether the pages of the editions are shown.
+
 ## Limits
 
+- One file of the corpus (a summary of Galen's *De temperamentis*) is not valid
+  XML and is left out, which the script reports.
 - Few Arabic words in alif and bāʾ are included. These letters are covered by
   the printed *Greek and Arabic Lexicon* (Leiden, Brill, 1992–).
 - The counts are of cards. They do not give the frequency of a translation in
@@ -72,8 +111,11 @@ results opens the Greek text at its line.
   typed. The picture of the card may have it.
 
 The Glossarium Græco-Arabicum is published by the Berlin-Brandenburg Academy of
-Sciences and Humanities under [CC BY 4.0][cc]. The suite does not include its
-data.
+Sciences and Humanities under [CC BY 4.0][cc]. The texts of the Digital Corpus
+for Graeco-Arabic Studies are under [CC BY-SA 4.0][sa], a few under CC BY 4.0.
+The suite does not include the data of either.
 
 [gga]: https://glossga.bbaw.de
+[dcgas]: https://www.graeco-arabic-studies.org
+[sa]: https://creativecommons.org/licenses/by-sa/4.0/
 [cc]: https://creativecommons.org/licenses/by/4.0/

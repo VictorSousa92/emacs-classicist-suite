@@ -101,11 +101,12 @@ apparatus:
 oseo:
 	@$(PYTHON) tools/test-oseo-apparatus.py
 
-## THE GLOSSARIUM'S DOWNLOADER, without the network: how it folds a word and
-## reads a Bekker reference.  classicist-glossga.el folds a reader's word the
+## THE TWO ARABIC DOWNLOADERS, without the network: how the Glossarium's folds
+## a word and reads a Bekker reference, and how the texts' reads its TEI.  classicist-glossga.el folds a reader's word the
 ## same way, which `make ert' checks on the same words.
 glossga:
 	@$(PYTHON) glossga-index.py --self-test
+	@$(PYTHON) graeco-arabic-index.py --self-test
 
 ## THE QUERY AND THE SEARCH TAB, WITHOUT DIOGENES.  What they decide on
 ## their own: how a word is folded and matched, which words of a passage are

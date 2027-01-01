@@ -1,0 +1,171 @@
+;;; classicist-arabic-test.el --- tests of the Graeco-Arabic texts  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; A SMALL CORPUS OF INVENTED TEXTS, in the shape `graeco-arabic-index.py\='
+;; writes: a work in Greek and two Arabic versions, and one in Arabic alone.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'classicist-arabic)
+
+(defmacro classicist-arabic-test--with (&rest body)
+  "Run BODY with the invented corpus as the database."
+  (declare (indent 0))
+  `(progn
+     (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+     (let* ((file (make-temp-file "arabic" nil ".db"))
+            (classicist-arabic-database file)
+            (classicist-arabic--connection nil)
+            (db (sqlite-open file)))
+       (unwind-protect
+           (progn
+             (dolist (table '("text (id INTEGER PRIMARY KEY, name, work, language, kind, author, title, english, greek, arabic, translator, date, edition, source, licence)"
+                              "block (text, n, kind, words)"
+                              "greek (text, block, letters)"
+                              "mark (text, block, at, kind, value, label)"))
+               (sqlite-execute db (concat "CREATE TABLE " table)))
+             (pcase-dolist (`(,id ,work ,language ,kind ,edition)
+                            '((1 "a" "gr" "orig" "ed. G")
+                              (2 "a" "ar" "transl" "ed. A")
+                              (3 "a" "ar" "transl" "ed. B")
+                              (4 "b" "ar" "transl" "ed. C")))
+               (sqlite-execute
+                db (concat "INSERT INTO text (id, name, work, language, kind,"
+                           " author, title, edition, licence)"
+                           " VALUES (?,?,?,?,?,'Author',?,?,'by-sa')")
+                (list id (format "%s%d" work id) work language kind
+                      (concat "Work " work) edition)))
+             (pcase-dolist (`(,text ,n ,kind ,words)
+                            '((1 0 "head" "ΤΙΤΛΟΣ")
+                              (1 1 "p" "πάντες ἄνθρωποι τοῦ εἰδέναι ὀρέγονται φύσει. σημεῖον δ' ἡ τῶν αἰσθήσεων ἀγάπησις")
+                              (1 2 "p" "δεύτερον κεφάλαιον περὶ τῶν ἀρχῶν")
+                              (2 0 "p" "كل الناس يشتاقون إلى العلم بالطبع والدليل على ذلك حب الحواس")
+                              (2 1 "quote" "الفصل الثاني في المبادئ")
+                              (3 0 "p" "رواية أخرى")
+                              (4 0 "p" "كتاب آخر")))
+               (sqlite-execute db "INSERT INTO block VALUES (?,?,?,?)"
+                               (list text n kind words))
+               (when (= text 1)
+                 (sqlite-execute db "INSERT INTO greek VALUES (?,?,?)"
+                                 (list text n
+                                       (classicist-arabic--letters words)))))
+             (dolist (mark '((1 1 0 "division" "1" "I")
+                             (1 1 16 "page" "G:2" "G 2")
+                             (1 2 0 "division" "2" "II")
+                             (2 0 0 "division" "1" "I")
+                             (2 1 0 "division" "2" "II")))
+               (sqlite-execute db "INSERT INTO mark VALUES (?,?,?,?,?,?)" mark))
+             (sqlite-close db)
+             (save-window-excursion ,@body))
+         (when (sqlitep (cddr classicist-arabic--connection))
+           (sqlite-close (cddr classicist-arabic--connection)))
+         (dolist (buffer (buffer-list))
+           (when (buffer-local-value 'classicist-arabic--text buffer)
+             (kill-buffer buffer)))
+         (delete-file file)))))
+
+(defun classicist-arabic-test--buffer (id)
+  "The buffer of the text ID."
+  (classicist-arabic--buffer (car (classicist-arabic--texts "id = ?" id))))
+
+(ert-deftest classicist-arabic-test-letters ()
+  "Letters alone, as `letters\=' of graeco-arabic-index.py has them."
+  (should (equal (classicist-arabic--letters "Ὁ λόγος, καὶ 12") "ολογοσκαι")))
+
+(ert-deftest classicist-arabic-test-buffer ()
+  "A text has its words, its divisions and its pages, and runs its own way."
+  (classicist-arabic-test--with
+    (save-current-buffer
+      (switch-to-buffer (classicist-arabic-test--buffer 1))
+      (should (string-search "[I] πάντες ἄνθρωποι [G 2] τοῦ" (buffer-string)))
+      (should (string-search "CC BY-SA 4.0" (buffer-string)))
+      (should (eq bidi-paragraph-direction 'left-to-right))
+      (goto-char (point-min))
+      (classicist-arabic-next 2)
+      (should (looking-at-p "\\[II\\] δεύτερον"))
+      (should-error (classicist-arabic-next) :type 'user-error)
+      (classicist-arabic-goto "G 2")
+      (should (looking-at-p "\\[G 2\\]")))
+    (with-current-buffer (classicist-arabic-test--buffer 2)
+      (should (eq bidi-paragraph-direction 'right-to-left)))
+    (let ((classicist-arabic-show-pages nil))
+      (kill-buffer (classicist-arabic-test--buffer 1))
+      (with-current-buffer (classicist-arabic-test--buffer 1)
+        (should-not (string-search "[G 2]" (buffer-string)))))))
+
+(ert-deftest classicist-arabic-test-there ()
+  "A division is at its namesake, and what is between two is between them."
+  (classicist-arabic-test--with
+    (let* ((greek (classicist-arabic-test--buffer 1))
+           (arabic (classicist-arabic-test--buffer 2))
+           (place (lambda (buffer label)
+                    (car (seq-find (lambda (p) (equal label (nth 2 p)))
+                                   (buffer-local-value
+                                    'classicist-arabic--places buffer)))))
+           (second (funcall place greek "II")))
+      (should (= (classicist-arabic--there second greek arabic)
+                 (funcall place arabic "II")))
+      (should (< 1 (classicist-arabic--there (- second 20) greek arabic)
+                 (funcall place arabic "II")))
+      (should (= (with-current-buffer arabic (point-max))
+                 (classicist-arabic--there
+                  (with-current-buffer greek (point-max)) greek arabic))))))
+
+(ert-deftest classicist-arabic-test-in-order ()
+  "What is out of its order in one of the two is passed over."
+  (should (equal (append (classicist-arabic--in-order
+                          '((1 . 1) (2 . 90) (3 . 3) (4 . 4) (5 . 2) (6 . 7)))
+                         nil)
+                 '((1 . 1) (3 . 3) (4 . 4) (6 . 7))))
+  (should (equal (classicist-arabic--in-order nil) [])))
+
+(ert-deftest classicist-arabic-test-open ()
+  "An Arabic text has its Greek beside it, and another version in its place."
+  (classicist-arabic-test--with
+    (cl-letf (((symbol-function 'classicist-display-buffer)
+               (lambda (buffer &rest _) (pop-to-buffer-same-window buffer))))
+      (delete-other-windows)
+      (classicist-arabic-open (car (classicist-arabic--texts "id = 2")))
+      (should (equal 1 (plist-get classicist-arabic--text :id)))
+      (should (= 2 (length (window-list))))
+      (classicist-arabic-other)
+      (should (equal 2 (plist-get classicist-arabic--text :id)))
+      (classicist-arabic-other)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ rows &rest _)
+                   (car (last (all-completions "" rows))))))
+        (classicist-arabic-version))
+      (should (equal 1 (plist-get classicist-arabic--text :id)))
+      (should (= 2 (length (window-list))))
+      (should (equal 3 (plist-get (buffer-local-value
+                                   'classicist-arabic--text
+                                   classicist-arabic--other)
+                                  :id)))
+      ;; ONE WITHOUT GREEK is shown alone.
+      (delete-other-windows)
+      (classicist-arabic-open (car (classicist-arabic--texts "id = 4")))
+      (should (= 1 (length (window-list))))
+      (should-error (classicist-arabic-other) :type 'user-error))))
+
+(ert-deftest classicist-arabic-test-find ()
+  "A passage is found by its letters, and the letter found is gone to.
+An accent, a comma or a word of another edition does not matter."
+  (classicist-arabic-test--with
+    (let ((found (classicist-arabic--find
+                  (classicist-arabic--letters
+                   (concat "ἄλλο τι πρότερον ἐστιν ὅδε. "
+                           "τοῦ εἰδέναι, ὀρέγονται φύσει· σημεῖον δὲ ἡ τῶν"
+                           " αἰσθήσεων ἀγάπησις")))))
+      (should (equal (seq-take found 2) '(1 1))))
+    (should-not (classicist-arabic--find
+                 (classicist-arabic--letters
+                  "μῆνιν ἄειδε θεὰ Πηληϊάδεω Ἀχιλῆος οὐλομένην")))
+    (with-current-buffer (classicist-arabic-test--buffer 1)
+      (classicist-arabic--goto-letter 1 (length "παντεσανθρωποιτου"))
+      (should (looking-at-p " ?εἰδέναι")))))
+
+(provide 'classicist-arabic-test)
+;;; classicist-arabic-test.el ends here

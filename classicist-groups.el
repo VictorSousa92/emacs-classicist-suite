@@ -82,8 +82,10 @@ does.
                   on the screen.  Ships none: an apparatus is somebody\='s
                   edition
   `arabic\='        what the mediaeval Arabic translators put for a Greek
-                  word, from the Glossarium Graeco-Arabicum.  Wants its
-                  data, which `glossga-index.py\=' fetches once
+                  word, from the Glossarium Graeco-Arabicum, and their
+                  translations beside the Greek.  Wants its data, which
+                  `glossga-index.py\=' and `graeco-arabic-index.py\='
+                  fetch once
 
 TEXTS AND LEXICA BY DEFAULT, because that is what Diogenes itself does: a
 reader who installs this and reads no further gets a browser and a dictionary,
