@@ -1407,6 +1407,335 @@ same way.  Highlighting off, the words being marked in Emacs."
                  "$q->do_search(@sets);"))
      "\n")))
 
+;;;; Several processes
+
+;; THE AUTHORS SHARED BETWEEN PROCESSES, INSIDE THE ONE PROGRAM EMACS STARTS.
+;; A search of the whole TLG reads its authors one after another on one
+;; core.  The program now forks workers and prints what they find in the order
+;; Diogenes would have, so that what reads the results -- the base's filter,
+;; the marking, the counting, Stop and Resume, which takes the last author
+;; printed for the one not finished -- sees the same text from one process.
+
+(defcustom classicist-query-processes 'auto
+  "How many processes a search of a Diogenes corpus is shared between.
+
+`auto\\=' takes the number from the computer each time a search starts: half
+of its processors, at least one and at most
+`classicist-query-processes-max\\='.  A NUMBER is taken as it is, and 1 is
+Diogenes\\=' own search, in one process.
+
+THE RESULTS ARE THE SAME, and in the same order.  A search never has more
+processes than authors.  ON WINDOWS always one: Perl imitates there, by
+threads within one process, the forking this depends on."
+  :type '(choice (const :tag "By the number of processors" auto)
+                 (natnum :tag "This many"))
+  :group 'classicist-query)
+
+(defcustom classicist-query-processes-max 8
+  "The most processes `auto\\=' gives a search (`classicist-query-processes\\=').
+Each takes memory of its own, and all of them read one disk."
+  :type 'natnum
+  :group 'classicist-query)
+
+(defun classicist-query--processes ()
+  "The number of processes for a search, by `classicist-query-processes\\='."
+  (cond ((memq system-type '(windows-nt ms-dos)) 1)
+        ((natnump classicist-query-processes)
+         (max 1 classicist-query-processes))
+        (t (max 1 (min classicist-query-processes-max
+                       (/ (num-processors) 2))))))
+
+(defconst classicist-query--perl-parallel
+  "
+# What a worker prints goes to the parent, in frames of a letter and a length:
+# O, for the results; E, for standard error; D, an author done, with what it
+# adds to the totals; X, an author that failed, with the reason.
+package CqFrames;
+sub TIEHANDLE { my ($class, $letter, $to) = @_; bless [$letter, $to], $class }
+sub send_frame {
+    my ($letter, $to, $text) = @_;
+    # As Perl prints a string: its bytes, or UTF-8 where it holds more.
+    utf8::encode($text) unless utf8::downgrade($text, 1);
+    my $frame = pack('a N/a*', $letter, $text);
+    my $at = 0;
+    while ($at < length $frame) {
+        my $n = syswrite $to, $frame, length($frame) - $at, $at;
+        if (defined $n) { $at += $n }
+        else { POSIX::_exit(1) unless $!{EINTR} }
+    }
+}
+sub PRINT {
+    my $self = shift;
+    my $text = join('', @_);
+    # Left out: the null with which Diogenes tests its output, and the line
+    # of debugging it prints at the start of an index search.
+    return 1 if $text eq chr(0) or $text =~ m{^>>ARRAY[(]};
+    send_frame(@$self, $text);
+    return 1;
+}
+sub PRINTF { my $self = shift; my $format = shift; $self->PRINT(sprintf $format, @_) }
+sub BINMODE { 1 }
+sub FILENO { undef }
+
+package main;
+require POSIX;
+require Errno;
+
+our @cq_totals = qw(hits blacklisted_hits blacklisted_files);
+
+# A worker: told an author's place in the list, it searches that author and
+# waits to be told the next.  The parent gone, it is told nothing more, or
+# cannot print, and ends.
+sub cq_worker {
+    my ($q, $tasks, $search, $orders, $answers) = @_;
+    $SIG{PIPE} = 'DEFAULT';
+    tie *CQ_OUT, 'CqFrames', 'O', $answers;
+    tie *STDERR, 'CqFrames', 'E', $answers;
+    select CQ_OUT;
+    while (sysread $orders, my $order, 4) {
+        my @before = map { $q->{$_} || 0 } @cq_totals;
+        my $fine = eval { $search->($tasks->[unpack 'N', $order]); 1 };
+        my $why = $@;
+        if ($fine) {
+            my @more = map { ($q->{$cq_totals[$_]} || 0) - $before[$_] } 0 .. $#cq_totals;
+            CqFrames::send_frame('D', $answers, join(' ', @more));
+        }
+        else { CqFrames::send_frame('X', $answers, $why) }
+    }
+    POSIX::_exit(0);
+}
+
+# TASKS, each an author, searched by SEARCH in up to JOBS workers, and what
+# they find printed in the order of TASKS: the author whose turn it is as it
+# is found, those after it kept until theirs.  Nil if no worker started.
+sub cq_share {
+    my ($q, $jobs, $tasks, $search) = @_;
+    $jobs = @$tasks if $jobs > @$tasks;
+    $| = 1;
+    my @workers;
+    for (1 .. $jobs) {
+        pipe(my $orders, my $tell) or last;
+        pipe(my $hear, my $answers) or last;
+        my $pid = fork;
+        last unless defined $pid;
+        unless ($pid) {
+            # THE PARENT'S ENDS CLOSED, the earlier workers' among them: held
+            # open here, they would keep those from seeing the parent gone.
+            close $_ for $tell, $hear, map { ($_->{tell}, $_->{hear}) } @workers;
+            cq_worker($q, $tasks, $search, $orders, $answers);
+        }
+        close $orders;
+        close $answers;
+        push @workers, { pid => $pid, tell => $tell, hear => $hear, in => '' };
+    }
+    return unless @workers;
+    local $SIG{PIPE} = 'IGNORE';
+    my ($next, $turn) = (0, 0);
+    my (@kept, @done, @failed, %error);
+    my $order = sub {
+        my ($w) = @_;
+        $w->{task} = undef;
+        if ($next < @$tasks and not %error) {
+            $w->{task} = $next++;
+            syswrite $w->{tell}, pack('N', $w->{task});
+        }
+        elsif ($w->{tell}) { close delete $w->{tell} }
+    };
+    $order->($_) for @workers;
+    while (@workers) {
+        my $wanted = '';
+        vec($wanted, fileno $_->{hear}, 1) = 1 for @workers;
+        next if select($wanted, undef, undef, undef) < 1;
+        for my $w (@workers) {
+            next unless vec($wanted, fileno $w->{hear}, 1);
+            my $n = sysread $w->{hear}, $w->{in}, 65536, length $w->{in};
+            next if not defined $n and $!{EINTR};
+            unless ($n) {
+                # THE WORKER GONE: of itself, its work done, or killed.
+                if (defined $w->{task}) {
+                    push @failed, [$w->{task}, 'its process ended'];
+                    $done[$w->{task}] = 1;
+                }
+                $w->{gone} = 1;
+                close $w->{hear};
+                waitpid $w->{pid}, 0;
+                next;
+            }
+            my $at = 0;
+            while (length($w->{in}) - $at >= 5) {
+                my ($letter, $length) = unpack 'a N', substr($w->{in}, $at, 5);
+                last if length($w->{in}) - $at - 5 < $length;
+                my $text = substr $w->{in}, $at + 5, $length;
+                $at += 5 + $length;
+                if ($letter eq 'O' or $letter eq 'E') {
+                    push @{ $kept[$w->{task}] }, [$letter, $text];
+                    next;
+                }
+                if ($letter eq 'D') {
+                    my @more = split / /, $text;
+                    $q->{$cq_totals[$_]} += $more[$_] for grep { $more[$_] } 0 .. $#more;
+                }
+                else { $error{$w->{task}} = $text }
+                $done[$w->{task}] = 1;
+                $order->($w);
+            }
+            substr($w->{in}, 0, $at) = '';
+        }
+        @workers = grep { not $_->{gone} } @workers;
+        my $out = '';
+        while ($turn < @$tasks) {
+            for my $piece (@{ $kept[$turn] || [] }) {
+                if ($piece->[0] eq 'O') { $out .= $piece->[1] }
+                else { print STDERR $piece->[1] }
+            }
+            $kept[$turn] = undef;
+            last unless $done[$turn] and not defined $error{$turn};
+            $turn++;
+        }
+        print $out if length $out;
+        # AN ERROR ENDS THE SEARCH where it would have ended Diogenes' own, at
+        # the first author to meet it, those before printed: a pattern Perl
+        # cannot read fails for every one of them.
+        if (defined $error{$turn}) {
+            print qq{\\nINCOMPLETE: an error ended the search at $tasks->[$turn]\\n};
+            die $error{$turn};
+        }
+    }
+    # AUTHORS NOT SEARCHED TO THE END ARE NAMED, in the results and on standard
+    # error: what is there is then not all there is.
+    push @failed, [$_, 'no process was left to search it'] for $next .. $#$tasks;
+    if (@failed) {
+        @failed = sort { $a->[0] <=> $b->[0] } @failed;
+        my $names = join ', ', map { $tasks->[$_->[0]] } @failed;
+        print STDERR qq{ERROR: $tasks->[$_->[0]] was not searched to the end: $_->[1]\\n} for @failed;
+        print qq{\\nINCOMPLETE: not searched to the end: $names\\n};
+    }
+    return 1;
+}
+
+# Lend Diogenes' two searches, by the index and by pattern, the workers: each
+# is given one author at a time and runs as it is.  The authors and their order
+# are found as the two find them.
+sub cq_parallel {
+    my ($jobs) = @_;
+    return if $jobs < 2 or $^O eq 'MSWin32';
+    no warnings 'redefine';
+    my $by_index = \\&Diogenes::Indexed::do_word_search;
+    my $by_pattern = \\&Diogenes::Search::pgrep;
+    my $dated = sub { $_[0]{tlg_use_chronology} and $_[0]{type} eq 'tlg' };
+    *Diogenes::Indexed::do_word_search = sub {
+        my ($q) = @_;
+        my $all = $q->{word_counts} || {};
+        my @authors = $dated->($q)
+            ? grep { exists $all->{$_} } @{ $q->{tlg_ordered_authnums} }
+            : sort { $a <=> $b } keys %$all;
+        my $shared = @authors > 1 && cq_share($q, $jobs, \\@authors, sub {
+            my ($author) = @_;
+            local $q->{word_counts} = { $author => $all->{$author} };
+            $by_index->($q);
+        });
+        return $shared ? 'done' : $by_index->($q);
+    };
+    *Diogenes::Search::pgrep = sub {
+        my ($q) = @_;
+        my @files = @ARGV;
+        unless ($q->{filtered}) {
+            if ($dated->($q)) { @files = @{ $q->{tlg_ordered_filenames} } }
+            else {
+                opendir my $dir, $q->{cdrom_dir} or return $by_pattern->($q);
+                @files = sort grep { /$q->{file_prefix}.+$q->{txt_suffix}/i } readdir $dir;
+            }
+        }
+        my $works = $q->{req_auth_wk} || {};
+        my @parts = sort { $a <=> $b } keys %$works;
+        if ($dated->($q)) {
+            my %place;
+            @place{ map { $_ + 0 } @{ $q->{tlg_ordered_authnums} } } = (0 .. $#{ $q->{tlg_ordered_authnums} });
+            @parts = sort { $place{$a + 0} <=> $place{$b + 0} } grep { exists $place{$_ + 0} } @parts;
+        }
+        my %part = map { $_ => 1 } @parts;
+        my @tasks = (@files, @parts);
+        my $shared = @tasks > 1 && cq_share($q, $jobs, \\@tasks, sub {
+            my ($task) = @_;
+            local $q->{filtered} = 1;
+            local @ARGV = $part{$task} ? () : ($task);
+            local $q->{req_auth_wk} = $part{$task} ? { $task => $works->{$task} } : {};
+            $by_pattern->($q);
+        });
+        return $shared ? 'done' : $by_pattern->($q);
+    };
+}
+"
+  "The Perl that shares a search between processes, for any search\\='s program.
+
+ONE PROGRAM FOR EMACS, WHICH FORKS ITS WORKERS once the forms have been looked
+up, so that the lookup is done once.  A worker is given an author, sends what
+it finds, and is given the next, so that a long author holds up none of the
+others.  STOPPED WITH THE PROGRAM: Emacs kills a process with its group, and
+a worker whose parent has gone cannot print and is told nothing more.")
+
+(defun classicist-query--in-parallel (script)
+  "SCRIPT, a search\\='s Perl program, made to share its work between processes.
+As it is where there is to be only one (`classicist-query-processes\\=').
+
+IN FRONT OF IT, and not within: Perl loads what a program `use\\='s before it
+runs any of it, so that Diogenes is there to be lent to, and a program of the
+base\\='s needs no change."
+  (let ((jobs (classicist-query--processes)))
+    (if (< jobs 2)
+        script
+      (concat "use Diogenes::Search;\nuse Diogenes::Indexed;\n"
+              classicist-query--perl-parallel
+              (format "cq_parallel(%d);\n" jobs)
+              script))))
+
+(defun classicist-query--passages-end (string)
+  "Where the last whole passage of STRING ends, or nil where none does.
+A passage ends in a line of tildes, which the base draws as underscores."
+  (let ((end nil) (from 0))
+    (while (setq from (string-search "~\n" string from))
+      (setq from (+ from 2)
+            end from))
+    end))
+
+(defun classicist-query--attach-whole-passages ()
+  "Give this results buffer\='s filter whole passages only.
+
+WHAT A PROCESS PRINTS ARRIVES IN PIECES, cut anywhere, and the base\='s filter
+reads each piece alone: a word Diogenes marked, cut between its arrows, kept
+them and lost its mark, and a header cut at its blank line ran into the text.
+Several processes print faster, in larger pieces, and more were cut.  What
+follows the last whole passage waits for the rest of it, or for the end."
+  (let ((process (get-buffer-process (current-buffer))))
+    (when process
+      (let ((filter (process-filter process))
+            (sentinel (process-sentinel process))
+            (kept nil))
+        (set-process-filter
+         process
+         (lambda (proc string)
+           (let ((end (classicist-query--passages-end
+                       ;; A CUT BETWEEN THE TILDE AND THE NEWLINE, seen whole.
+                       (if (and kept (string-prefix-p "\n" string))
+                           (setq string (prog1 (concat (apply #'concat (nreverse kept)) string)
+                                          (setq kept nil)))
+                         string))))
+             (if (not end)
+                 (push string kept)
+               (let ((whole (apply #'concat
+                                   (nreverse (cons (substring string 0 end) kept)))))
+                 (setq kept (and (< end (length string))
+                                 (list (substring string end))))
+                 (funcall filter proc whole))))))
+        (set-process-sentinel
+         process
+         (lambda (proc event)
+           (when (and kept (not (process-live-p proc)))
+             (let ((rest (apply #'concat (nreverse kept))))
+               (setq kept nil)
+               (funcall filter proc rest)))
+           (when sentinel (funcall sentinel proc event))))))))
+
 (defun classicist-query--run-in-perl (authors)
   "Run this query by `classicist-query--perl-script\\=', for AUTHORS.
 
@@ -1417,9 +1746,10 @@ calling `diogenes--search-script\\=', which is lent this one for the call.
 
 LEAVES THE RESULTS BUFFER CURRENT, as `diogenes--do-search\\=' does, so that a
 caller can go on to watch it."
-  (let ((script (if (classicist-query--index-route-p)
-                    (classicist-query--index-script authors)
-                  (classicist-query--perl-script authors)))
+  (let ((script (classicist-query--in-parallel
+                 (if (classicist-query--index-route-p)
+                     (classicist-query--index-script authors)
+                   (classicist-query--perl-script authors))))
         (descriptions (mapcar #'classicist-query-element-describe
                               (seq-remove (lambda (e) (plist-get e :negate))
                                           classicist-query--elements)))
@@ -1491,12 +1821,19 @@ buffer\\'s."
       (classicist-query--with-authors
        corpus
        (lambda (authors)
-         (diogenes--do-wordlist-search (list :type corpus)
-                                       (mapcar #'classicist-query--as-beta
-                                               single)
-                                       authors)
+         ;; THE BASE'S PROGRAM, and the processes put in front of it.
+         (let ((program (symbol-function 'diogenes--indexed-search-script)))
+           (cl-letf (((symbol-function 'diogenes--indexed-search-script)
+                      (lambda (&rest arguments)
+                        (classicist-query--in-parallel
+                         (apply program arguments)))))
+             (diogenes--do-wordlist-search
+              (list :type corpus)
+              (mapcar #'classicist-query--as-beta single)
+              authors)))
          (when (derived-mode-p 'diogenes-search-mode)
            (setq-local classicist-query--source query)
+           (classicist-query--attach-whole-passages)
            (classicist-query--attach-finish)))))
      (t
       (classicist-query--with-authors
@@ -1510,6 +1847,7 @@ buffer\\'s."
                           (current-buffer))))
            (with-current-buffer results
              (setq-local classicist-query--source query)
+             (classicist-query--attach-whole-passages)
              (classicist-query--attach-marks marks)))))))))
 
 ;;;; Marking the words

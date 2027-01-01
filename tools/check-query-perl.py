@@ -42,13 +42,33 @@ EXPECTED = {
         ("εἰμί, then τούτων within 2 words, either side", "6b5 x1 x3"),
         ("εἰμί + τούτων, not καί within 2 after the first", "4e6 6b5 x1"),
     ],
+    # THE SEARCH SHARED BETWEEN PROCESSES: the order, the totals, and what is
+    # said where an author could not be searched.
+    "test-parallel.pl": [
+        ("index, in the order of date",
+         "0005:a 0005:b 0001:a 0001:b 0007:a 0007:b 0003:a 0003:b"
+         " 0002:a 0002:b 0009:a 0009:b hits 12"),
+        ("index, a warning in its place",
+         "0005:a 0005:b 0001:a 0001:b 0007:a 0007:b"
+         " 0003:a 0003:b 0002:a 0002:b 0009:a 0009:b hits 12 | warned 0007"),
+        ("index, a worker killed",
+         "0005:a 0005:b 0001:a 0001:b 0003:a 0003:b 0002:a 0002:b"
+         " 0009:a 0009:b INCOMPLETE: not searched to the end: 0007 hits 10"
+         " | ERROR: 0007 was not searched to the end: its process ended"),
+        ("index, an error",
+         "0005:a 0005:b 0001:a 0001:b"
+         " INCOMPLETE: an error ended the search at 0007 died"),
+        ("pattern, whole authors then chosen works",
+         "0009:a 0009:b 0002:a 0002:b 0001:a 0001:b 0003:a 0003:b hits 8"),
+        ("the program killed, its workers", "gone"),
+    ],
 }
 
 
-def helpers(path):
-    """The Perl of `classicist-query--perl-helpers', as the reader reads it."""
+def perl_of(path, name):
+    """The Perl of the constant NAME, as the reader reads it."""
     s = open(path, encoding="utf-8").read()
-    i = s.index("(defconst classicist-query--perl-helpers")
+    i = s.index(f"(defconst {name}\n")
     j = s.index('"', i)
     k, out = j + 1, []
     while s[k] != '"':
@@ -64,12 +84,15 @@ def helpers(path):
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
-    perl = helpers(os.path.join(root, "classicist-query.el"))
-    with tempfile.NamedTemporaryFile("w", suffix=".pl", delete=False,
-                                     encoding="utf-8") as f:
-        f.write(perl)
-        name = f.name
-    env = dict(os.environ, CQ_HELPERS=name)
+    env = dict(os.environ)
+    files = []
+    for variable, constant in (("CQ_HELPERS", "classicist-query--perl-helpers"),
+                               ("CQ_PARALLEL", "classicist-query--perl-parallel")):
+        with tempfile.NamedTemporaryFile("w", suffix=".pl", delete=False,
+                                         encoding="utf-8") as f:
+            f.write(perl_of(os.path.join(root, "classicist-query.el"), constant))
+        env[variable] = f.name
+        files.append(f.name)
     trouble = 0
     for test, wanted in EXPECTED.items():
         run = subprocess.run(["perl", os.path.join(root, "test", test)],
@@ -88,14 +111,15 @@ def main():
                 print(f"   TROUBLE  {test}: {title}\n"
                       f"            wanted {answer!r}, got {got!r}")
                 trouble += 1
-    os.unlink(name)
+    for name in files:
+        os.unlink(name)
     if trouble:
         print(f"\n   {trouble} wrong.  The Perl in classicist-query.el no longer"
               " finds what it should.")
         return 1
     n = sum(len(w) for w in EXPECTED.values())
-    print(f"   the query's Perl finds what it should: {n} queries, "
-          "both routes")
+    print(f"   the query's Perl finds what it should: {n} checks, "
+          "both routes, shared between processes")
     return 0
 
 

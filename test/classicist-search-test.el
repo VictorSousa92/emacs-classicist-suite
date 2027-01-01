@@ -1351,5 +1351,102 @@ SKIPPED WHERE DIORISIS CANNOT LOAD in batch."
                       classicist-search-test--toutwn))
     (should-not (classicist-query--index-route-p))))
 
+;;;; Several processes
+
+(ert-deftest classicist-search-test-numbers-read-once ()
+  "A work whose numbers are nowhere given has the headers read once, not at
+each of its passages, and a full header is still found."
+  (with-temp-buffer
+    (let ((starts nil) (read 0))
+      (dolist (head '("Plato Phil. (c. 5 B.C.), Sophista (0059: 007)"
+                      "Anon., Fragmentum" "Anon., Fragmentum"
+                      "Plato Phil., Sophista"))
+        (push (point) starts)
+        (insert (propertize (concat "\n " head "\nline 1\n\n") 'header t)
+                (propertize "text\n\n____\n" 'body t)))
+      (setq starts (nreverse starts))
+      (let ((entries (symbol-function 'classicist-search-tab--entries)))
+        (cl-letf (((symbol-function 'classicist-search-tab--entries)
+                   (lambda (from to)
+                     (let ((found (funcall entries from to)))
+                       (setq read (+ read (length found)))
+                       found))))
+          (should-not (classicist-search-tab--numbers-at (nth 1 starts) "Anon.\0Fragmentum"))
+          (should-not (classicist-search-tab--numbers-at (nth 2 starts) "Anon.\0Fragmentum"))
+          (should-not (classicist-search-tab--numbers-at (nth 2 starts) "Anon.\0Fragmentum"))
+          (should (= read 2))
+          (should (equal (classicist-search-tab--numbers-at (nth 3 starts) "Plato Phil.\0Sophista")
+                         '("0059" . "007"))))))))
+
+(ert-deftest classicist-search-test-put-on-top ()
+  "What a resumed search kept stays above what it goes on to find, whether or
+not anything has arrived yet."
+  (dolist (arrived '("" "new 1\n"))
+    (with-temp-buffer
+      (let ((process (make-pipe-process :name "top" :buffer (current-buffer)
+                                        :noquery t :sentinel #'ignore)))
+        (unwind-protect
+            (progn
+              (internal-default-process-filter process arrived)
+              (classicist-search-tab--put-on-top (current-buffer) "kept\n")
+              (internal-default-process-filter process "new 2\n")
+              (should (equal (buffer-string) (concat "kept\n" arrived "new 2\n"))))
+          (delete-process process))))))
+
+(ert-deftest classicist-search-test-processes ()
+  "The number of processes follows the computer, within its bounds, and a
+number given is taken as it is."
+  (let ((system-type 'gnu/linux)
+        (classicist-query-processes 'auto)
+        (classicist-query-processes-max 8))
+    (cl-flet ((with (n) (cl-letf (((symbol-function 'num-processors)
+                                   (lambda (&rest _) n)))
+                          (classicist-query--processes))))
+      (should (= (with 1) 1))
+      (should (= (with 2) 1))
+      (should (= (with 8) 4))
+      (should (= (with 64) 8))
+      (let ((classicist-query-processes 12)) (should (= (with 4) 12)))
+      (let ((classicist-query-processes 0)) (should (= (with 4) 1)))
+      ;; WINDOWS, where Perl has no fork of its own.
+      (let ((system-type 'windows-nt)
+            (classicist-query-processes 12))
+        (should (= (with 64) 1))))))
+
+(ert-deftest classicist-search-test-in-parallel ()
+  "A program is left as it is for one process, and given the workers for more."
+  (let ((system-type 'gnu/linux))
+    (let ((classicist-query-processes 1))
+      (should (equal (classicist-query--in-parallel "$q->do_search;")
+                     "$q->do_search;")))
+    (let* ((classicist-query-processes 6)
+           (script (classicist-query--in-parallel "$q->do_search;")))
+      (should (string-suffix-p "cq_parallel(6);\n$q->do_search;" script)))))
+
+(ert-deftest classicist-search-test-whole-passages ()
+  "The filter is given whole passages, wherever the output is cut."
+  (let* ((text "& A\n\n$ x ->lo/gos<- y\n\n~~~~\n& B\n\n$ z\n\n~~~~\n\nPassages found: 2\n")
+         (wanted (with-temp-buffer (insert text) (buffer-string))))
+    (dotimes (cut (length text))
+      (with-temp-buffer
+        (let* ((given nil)
+               (process (make-pipe-process :name "whole" :buffer (current-buffer)
+                                           :noquery t
+                                           :filter (lambda (_p s) (push s given)))))
+          (unwind-protect
+              (progn
+                (classicist-query--attach-whole-passages)
+                (let ((filter (process-filter process)))
+                  (funcall filter process (substring text 0 cut))
+                  (funcall filter process (substring text cut)))
+                ;; EACH PIECE GIVEN ENDS A PASSAGE, before the process ends.
+                (should (seq-every-p (lambda (s) (string-suffix-p "~\n" s)) given))
+                (let ((sentinel (process-sentinel process)))
+                  (set-process-sentinel process #'ignore)
+                  (delete-process process)
+                  (funcall sentinel process "finished\n"))
+                (should (equal (apply #'concat (reverse given)) wanted)))
+            (when (process-live-p process) (delete-process process))))))))
+
 (provide 'classicist-search-test)
 ;;; classicist-search-test.el ends here

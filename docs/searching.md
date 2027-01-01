@@ -116,6 +116,19 @@ first search of a session does not wait on the disk
 machine, a search for λέγω, with 365 forms, began about half a second after it
 was asked for.
 
+A search of a Diogenes corpus is shared between several processes, each of
+which searches one author at a time. The results are the same as those of one
+process and arrive in the same order, and a search stopped or quit ends all of
+its processes. `classicist-query-processes` says how many there are. Its
+default, `auto`, is half of the computer's processors, worked out when each
+search starts, up to `classicist-query-processes-max` (8); a number is taken as
+it is, and 1 searches in one process. In a measurement on one machine with 20
+logical processors, λέγω in 201 authors took 24 seconds in one process, 11 in
+four and 7 in eight. If a process is ended from outside, the others go on, and
+the results end with a line beginning INCOMPLETE that names the author it was
+searching. On Windows a search always has one process. The sharing has been
+tested on Linux and not yet on macOS.
+
 ### Appearance
 
 The tab draws its buttons and fields from the theme's own colours. A button

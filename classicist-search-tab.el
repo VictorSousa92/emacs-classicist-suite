@@ -2659,6 +2659,20 @@ redisplay that called this, since it changes the windows again."
 (add-hook 'window-buffer-change-functions
           #'classicist-search-tab--window-change)
 
+(defun classicist-search-tab--put-on-top (results text)
+  "Insert TEXT at the top of RESULTS, its process going on after it.
+
+THE PROCESS\='S MARK MOVED BY HAND: in results still empty it stands where TEXT
+goes, and a marker stays before what is inserted at it.  The passages of a
+resumed search then arrived above those it had kept, and were not counted."
+  (with-current-buffer results
+    (let* ((inhibit-read-only t)
+           (process (get-buffer-process results))
+           (mark (and process (process-mark process)))
+           (at (and mark (marker-position mark))))
+      (save-excursion (goto-char (point-min)) (insert text))
+      (when at (set-marker mark (+ at (length text)) results)))))
+
 (defun classicist-search-tab--adopt (form results)
   "Put RESULTS in FORM\\='s results window, and watch it for the panel.
 
@@ -2708,9 +2722,7 @@ opened for the results alone is closed."
         (let ((text (classicist-search-tab--get :resume-text)))
           (when text
             (classicist-search-tab--put :resume-text nil)
-            (with-current-buffer results
-              (let ((inhibit-read-only t))
-                (save-excursion (goto-char (point-min)) (insert text))))))
+            (classicist-search-tab--put-on-top results text)))
         (classicist-search-tab--watch form results)))))
 
 (defun classicist-search-tab--watch (form results)
@@ -3442,6 +3454,10 @@ Returns non-nil where it reopened any."
 (defvar-local classicist-search-tab--numbers nil
   "In a results buffer: the TLG numbers of the works seen, by author and work.")
 
+(defvar-local classicist-search-tab--numbers-read nil
+  "In a results buffer: a marker, how far its headers have been read for
+`classicist-search-tab--numbers\='.")
+
 (defun classicist-search-tab--header-numbers (start)
   "The (AUTHOR-NUMBER . WORK-NUMBER) the header at START gives, or nil."
   (save-excursion
@@ -3455,19 +3471,28 @@ Returns non-nil where it reopened any."
   "The numbers of the work KEY whose passage begins at START, in this buffer.
 From its own header where that is the full one; otherwise from the full
 header of an earlier passage of the same work, the headers before START
-being read once for it."
+being read once for it.
+
+EACH HEADER ONCE FOR THEM ALL, and not once for each passage: a work whose
+numbers are nowhere given had every header before it read again at each of
+its passages, and the concordance of some thousands took most of a minute."
   (unless (hash-table-p classicist-search-tab--numbers)
     (setq classicist-search-tab--numbers (make-hash-table :test #'equal)))
   (let ((own (classicist-search-tab--header-numbers start)))
     (if own
         (puthash key own classicist-search-tab--numbers)
       (or (gethash key classicist-search-tab--numbers)
-          (progn
-            (dolist (entry (classicist-search-tab--entries (point-min) start))
+          (let ((read classicist-search-tab--numbers-read))
+            (unless (markerp read)
+              (setq read (copy-marker (point-min))
+                    classicist-search-tab--numbers-read read))
+            (dolist (entry (and (< read start)
+                                (classicist-search-tab--entries read start)))
               (let ((work (classicist-search-tab--entry-work (car entry)))
                     (numbers (classicist-search-tab--header-numbers (car entry))))
                 (when (and work numbers)
                   (puthash (car work) numbers classicist-search-tab--numbers))))
+            (when (< read start) (set-marker read start))
             (gethash key classicist-search-tab--numbers))))))
 
 (defun classicist-search-tab--results-corpus ()
