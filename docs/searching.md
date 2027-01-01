@@ -116,6 +116,10 @@ first search of a session does not wait on the disk
 machine, a search for λέγω, with 365 forms, began about half a second after it
 was asked for.
 
+A query of several terms that goes by the index looks up its lemmata's forms
+in one pass as well, whether or not authors are chosen. A word typed without
+diacritics is looked up over the whole list.
+
 A search of a Diogenes corpus is shared between several processes, each of
 which searches one author at a time. The results are the same as those of one
 process and arrive in the same order, and a search stopped or quit ends all of

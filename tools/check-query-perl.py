@@ -42,6 +42,18 @@ EXPECTED = {
         ("εἰμί, then τούτων within 2 words, either side", "6b5 x1 x3"),
         ("εἰμί + τούτων, not καί within 2 after the first", "4e6 6b5 x1"),
     ],
+    # THE FORMS LOOKED UP: each entry's count, block and place; Diogenes' own
+    # lookup asked for the first form and for what the pass did not find, with
+    # no texts chosen, and the choice there again after.
+    "test-lookup.pl": [
+        ("exact forms, in their own order",
+         "KAI/=1,0,1 + LE/GWN=5,0,3 LE/GW=259,0,2 LE/GON=1,1,2"
+         " | asked LEGON | chosen 1"),
+        ("a form not in the list",
+         "LE/GWN=1,0,3 | asked LEGWN, MH | chosen 1"),
+        ("without diacritics",
+         "'LE/GON=1,1,1 LE/GON=1,1,2 LEGO/N=1,1,3 | asked LEGON | chosen 1"),
+    ],
     # THE SEARCH SHARED BETWEEN PROCESSES: the order, the totals, and what is
     # said where an author could not be searched.
     "test-parallel.pl": [

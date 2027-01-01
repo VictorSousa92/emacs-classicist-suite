@@ -1134,36 +1134,83 @@ sub cq_index_patterns {
     return (\\@patterns, $reject);
 }
 
+# THE FORMS LOOKED UP IN ONE PASS over the word list, for each first two
+# letters they begin with, as the base does for a lemma alone.  Diogenes' own
+# lookup goes over its blocks once for each form, and where texts are chosen
+# also counts, text by text, every word it met; the search counts the words of
+# its sets itself.  Recorded as parse_word_list records them: the count, the
+# block and the place in it.
+sub cq_index_pass {
+    my ($q, $key, $wanted) = @_;
+    my ($start, $end) = $q->parse_wlinx($key);
+    my ($file) = grep { -e $q->{cdrom_dir} . $_ } ('tlgwlist.inx', 'TLGWLIST.INX');
+    return unless defined $file;
+    open my $list, '<:raw', $q->{cdrom_dir} . $file or return;
+    seek $list, $start * 8192, 0;
+    for my $block ($start .. $end) {
+        last unless read $list, my $buf, 8192;
+        my $place = 0;
+        while ($buf =~ m#([\\x80-\\xff]+)([\\x20-\\x60\\x7c]*)#g) {
+            $place++;
+            my ($data, $word) = ($1, $2);
+            next unless $wanted->{$word} and not $q->{word_list}{$word};
+            my $hits = 0;
+            $hits = ($hits << 7) + (ord($_) - 128) for split //, $data;
+            $q->{word_list}{$word} = [$hits, $block, $place];
+        }
+    }
+    close $list;
+}
+
 # The word sets of the index: for each element that must appear, the entries
 # of the TLG's word list it stands for, as the base's own index search finds
-# them -- each form upper-cased, looked up by its bare letters, and kept if
-# the word list has it exactly.
+# them -- each form upper-cased, and kept if the word list has it exactly.
+# TYPED WITHOUT DIACRITICS, every entry with the same letters, as the loose
+# pattern matches any accentuation and either breathing; looked up Diogenes'
+# own way, over the whole list, since an entry with an apostrophe before it is
+# filed away from the rest.
+#
+# A FORM THE PASS DID NOT FIND is looked up Diogenes' own way, so that never
+# fewer are found than that way finds.
 sub cq_index_sets {
     my ($q, @elements) = @_;
-    my (%seen, @sets);
+    # THE TEXTS CHOSEN LEFT OUT OF THE LOOKUP: see above.
+    local $q->{filtered} = 0;
+    local $q->{blacklist_file} = undef;
+    local $q->{input_raw} = 1;
+    my $own = sub { $q->read_index($_[0] =~ s/[^ A-Z]//gr) };
+    my $letters = sub { $_[0] =~ tr/A-Z//cdr };
+    my (%strict, %loose, %groups, @sets);
     for my $e (grep { not $_->{negate} } @elements) {
-        my @keys;
         for my $form (@{ $e->{index} }) {
-            (my $uc = $form) =~ tr/a-z/A-Z/;
-            unless ($seen{$uc}) {
-                $q->{input_raw} = 1;
-                my ($ref, @wlist) = $q->read_index($uc =~ s/[^ A-Z]//gr);
-                $seen{$_}++ for @wlist;
-                $seen{$uc}++;
-            }
-            if ($e->{loose}) {
-                # TYPED WITHOUT DIACRITICS: every entry of the word list with
-                # the same letters, as the loose pattern matches any
-                # accentuation and either breathing.
-                (my $bare = $uc) =~ s/[^A-Z]//g;
-                push @keys, grep { (my $b = $_) =~ s/[^A-Z]//g; $b eq $bare }
-                            keys %{ $q->{word_list} };
-            }
-            else {
-                push @keys, $uc if exists $q->{word_list}{$uc};
-            }
+            my $uc = $form =~ tr/a-z/A-Z/r;
+            if ($e->{loose}) { $loose{$uc} = 1; next }
+            $strict{$uc} = 1;
+            my $key = substr($uc =~ tr/A-Z'//cdr, 0, 2);
+            $groups{$key} = 1 if length $key == 2;
         }
-        push @sets, \\@keys;
+    }
+    if ($q->can('parse_wlinx') and keys %groups) {
+        # THE FIRST BY DIOGENES, which names the files as the disc has them.
+        my ($first) = sort { length $letters->($b) <=> length $letters->($a) or $a cmp $b } keys %strict;
+        $own->($first);
+        cq_index_pass($q, $_, \\%strict) for sort keys %groups;
+    }
+    $own->($_) for sort keys %loose;
+    $own->($_) for sort grep { not $q->{word_list}{$_} } keys %strict;
+    for my $e (grep { not $_->{negate} } @elements) {
+        my (@keys, %in);
+        for my $form (@{ $e->{index} }) {
+            my $uc = $form =~ tr/a-z/A-Z/r;
+            if ($e->{loose}) {
+                my $bare = $letters->($uc);
+                push @keys, sort grep { $letters->($_) eq $bare } keys %{ $q->{word_list} };
+            }
+            elsif (exists $q->{word_list}{$uc}) { push @keys, $uc }
+        }
+        # IN THE FORMS' OWN ORDER: Diogenes searches a work form by form, and
+        # its passages come, and are cited, in the order the forms have here.
+        push @sets, [ grep { not $in{$_}++ } @keys ];
     }
     return @sets;
 }
