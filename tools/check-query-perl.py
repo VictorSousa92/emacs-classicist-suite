@@ -53,6 +53,8 @@ EXPECTED = {
          "LE/GWN=1,0,3 | asked LEGWN, MH | chosen 1"),
         ("without diacritics",
          "'LE/GON=1,1,1 LE/GON=1,1,2 LEGO/N=1,1,3 | asked LEGON | chosen 1"),
+        ("patterns compiled",
+         "Regexp Regexp Regexp Regexp | none rejected: ''"),
     ],
     # THE SEARCH SHARED BETWEEN PROCESSES: the order, the totals, and what is
     # said where an author could not be searched.

@@ -1224,28 +1224,33 @@ sub cq_index_sets {
 }
 
 # Lend Diogenes::Indexed our patterns: after it has built its own, one a
-# set, put ours in their place, and our rejection in its.  If a set found
+# set, put ours in their place, compiled once (see cq_apply), and our
+# rejection in its.  If a set found
 # nothing in the texts chosen, its pattern is missing and the lists do not
 # line up; then no work has every set, and nothing is searched anyway.
 sub cq_index_lend {
     my ($patterns, $reject) = @_;
+    my @compiled = map { qr/$_/ } @$patterns;
+    $reject = qr/$reject/ if length $reject;
     no warnings 'redefine';
     my $orig = \\&Diogenes::Indexed::make_big_regexp;
     *Diogenes::Indexed::make_big_regexp = sub {
         my $self = shift;
         $orig->($self, @_);
-        $self->{pattern_list} = [ @$patterns ]
-            if @{ $self->{pattern_list} } == @$patterns;
+        $self->{pattern_list} = [ @compiled ]
+            if @{ $self->{pattern_list} } == @compiled;
         $self->{reject_pattern} = $reject;
     };
 }
 
 # Put them on the search object, after it has been made, so that nothing
-# converts them again; every pattern must match.
+# converts them again; every pattern must match.  COMPILED HERE, ONCE:
+# Diogenes tries one after another on each passage, and Perl, which keeps only
+# the last pattern a match was given, compiled each again every time.
 sub cq_apply {
     my ($q, $patterns, $reject) = @_;
-    $q->{pattern_list} = $patterns;
-    $q->{reject_pattern} = $reject;
+    $q->{pattern_list} = [ map { qr/$_/ } @$patterns ];
+    $q->{reject_pattern} = length $reject ? qr/$reject/ : $reject;
     $q->{min_matches} = $q->{min_matches_int} = scalar @$patterns;
 }
 

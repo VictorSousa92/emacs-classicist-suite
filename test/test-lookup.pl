@@ -50,3 +50,18 @@ try_it('exact forms, in their own order',
        { index => ['kai/'] }, { index => ['le/gwn', 'le/gw', 'le/gon', 'le/gon'] });
 try_it('a form not in the list', { index => ['le/gwn', 'mh/'] });
 try_it('without diacritics', { index => ['legon'], loose => 1 });
+
+# THE PATTERNS HANDED OVER COMPILED, by both routes, and an empty rejection
+# left empty, since a pattern of nothing would reject every passage.
+{
+    package Diogenes::Indexed;
+    sub make_big_regexp { $_[0]{pattern_list} = ['own'] }
+}
+my $q = {};
+cq_apply($q, ['a', 'b'], '');
+my $i = bless {}, 'Diogenes::Indexed';
+cq_index_lend(['a'], 'r');
+$i->make_big_regexp;
+print 'patterns compiled ',
+    join(' ', map { ref || 'text' } @{ $q->{pattern_list} }, $i->{pattern_list}[0], $i->{reject_pattern}),
+    " | none rejected: '$q->{reject_pattern}'\n";
