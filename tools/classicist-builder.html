@@ -2214,6 +2214,12 @@
       <option value="nil">as the completion interface has them</option>
     </select>
   </div>
+  <div class="field">
+    <span>How many processes share a search of a Diogenes corpus
+      <em><code>classicist-query-processes</code>; empty, half of the
+      computer&rsquo;s processors, at most eight; always one on Windows</em></span>
+    <input id="p-processes" placeholder="auto">
+  </div>
   <p class="note">Every pane is reached from the keyboard: <code>C-c TAB</code>
      goes round them in the order they stand, and <code>C-c C-f</code>,
      <code>C-c C-r</code>, <code>C-c C-p</code> and <code>C-c C-a</code> go
@@ -3504,6 +3510,7 @@ const PRESET_SIMPLE = {
   'classicist-search-tab-own-buttons': 'p-tablook',
   'classicist-search-tab-own-fields': null,
   'classicist-clickable-choices': 'p-clickable',
+  'classicist-query-processes': 'p-processes',
   'classicist-split-direction': 'splitdir',
   'classicist-split-size': 'splitsize',
   'classicist-lookup-show-analysis': null,
@@ -3547,7 +3554,8 @@ function readPresetFile(text) {
    ['classicist-search-tab-results-share', 'p-tabshare', /([0-9.]+)/],
    ['classicist-search-tab-panel-analyses', 'p-tabanalyses', /'([a-z-]+)/],
    ['classicist-search-tab-own-buttons', 'p-tablook', /(nil|t)/],
-   ['classicist-clickable-choices', 'p-clickable', /(nil|t)/]
+   ['classicist-clickable-choices', 'p-clickable', /(nil|t)/],
+   ['classicist-query-processes', 'p-processes', /([0-9]+)/]
   ].forEach(([name, id, value]) => {
     const line = text.match(new RegExp('\\(setq\\s+' + name + '\\s+([^)]*)\\)'));
     const box = el(id);
@@ -3914,6 +3922,9 @@ function preset() {
   }
   if (pv('p-clickable') === 'nil')
     tabBits.push('(setq classicist-clickable-choices nil)');
+  // A NUMBER ONLY: left empty, each computer works out its own.
+  if (/^[1-9][0-9]*$/.test(pv('p-processes')))
+    tabBits.push(`(setq classicist-query-processes ${pv('p-processes')})`);
   if (tabBits.length) { out.push(''); out.push(';; The search tab.'); out.push(...tabBits); }
   out.push('');
   out.push(';; Reading.');
