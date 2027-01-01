@@ -456,6 +456,13 @@ WHAT COMES BACK is the values joined by commas, in no particular order:
 
 ;;;; Expanding a lemma, and narrowing it
 
+(defun classicist-query--load-base ()
+  "Load Diogenes, where nothing has yet.
+A configuration that loads packages when they are first used has loaded none
+of it when a query is the first thing asked for."
+  (unless (fboundp 'diogenes--do-search)
+    (require 'diogenes nil t)))
+
 (defun classicist-query--entries (lemma lang)
   "The word-list entries for LEMMA in LANG, asking where there are several.
 
@@ -467,6 +474,7 @@ ALL OF THEM BY DEFAULT.  A reader searching for a lemma usually means the
 word rather than one numbered sense, and the alternative -- being asked to
 choose between `mu/w 1\\=' and `mu/w 2\\=' before seeing a hit -- asks them to
 settle a question the search would have answered."
+  (classicist-query--load-base)
   (let* ((beta (if (fboundp 'diogenes--utf8-to-beta)
                    (diogenes--utf8-to-beta lemma)
                  lemma))
@@ -1850,6 +1858,7 @@ buffer\\'s."
   (interactive)
   (unless classicist-query--elements
     (user-error "Nothing in the query yet: press a"))
+  (classicist-query--load-base)
   (let* ((query (current-buffer))
          (elements classicist-query--elements)
          (positive (seq-remove (lambda (e) (plist-get e :negate)) elements))
