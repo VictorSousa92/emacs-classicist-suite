@@ -3450,10 +3450,18 @@ no more than LENGTH searches."
       (goto-char (point-min))
       (ignore-errors (read (current-buffer))))))
 
+(defvar classicist-search-tab--restored nil
+  "Whether the last session\\='s tabs have been offered this session, or a tab
+opened without them.")
+
 (defun classicist-search-tab--keep-all ()
   "Keep every search tab open, with its query, history and name, for the next
-session.  For `kill-emacs-hook\\=', and after every search."
-  (when classicist-search-tab-keep
+session.  For `kill-emacs-hook\\=', and after every search.
+
+NOT WHERE NO SEARCH TAB WAS OPENED this session: the last one\\='s tabs, which
+are offered by the first, have then not been, and writing none over them lost
+them."
+  (when (and classicist-search-tab-keep classicist-search-tab--restored)
     (let ((tabs (delq nil
                       (mapcar (lambda (form)
                                 (when (buffer-live-p form)
@@ -3468,9 +3476,6 @@ session.  For `kill-emacs-hook\\=', and after every search."
         (classicist-search-tab--write-kept tabs classicist-search-tab-file)))))
 
 (add-hook 'kill-emacs-hook #'classicist-search-tab--keep-all)
-
-(defvar classicist-search-tab--restored nil
-  "Whether the last session\\='s tabs have been offered this session.")
 
 (defun classicist-search-tab--restore ()
   "Reopen the tabs the last session kept, once a session and as asked.
@@ -5674,6 +5679,7 @@ first letter typed in a lemma\\='s field finds the list already there."
                   :count 'words
                   :panel panel :results results :placeholder results))
       (classicist-search-tab--render))
+    (setq classicist-search-tab--restored t)
     (push form classicist-search-tab--forms)
     (list form panel results)))
 

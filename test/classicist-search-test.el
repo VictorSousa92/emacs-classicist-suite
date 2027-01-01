@@ -1420,6 +1420,20 @@ each passage they have as often as they have it, and its own report."
                            "kept\n\nA\n\none\n~~\n\nB\n\ntwo\n~~\n\nINCOMPLETE: x\n"))))
       (kill-buffer results))))
 
+(ert-deftest classicist-search-test-keep-unopened ()
+  "A session that opens no search tab leaves the tabs kept by the last one."
+  (let ((classicist-search-tab-file (make-temp-file "tabs" nil ".eld" "kept"))
+        (classicist-search-tab-keep t)
+        (classicist-search-tab--forms nil)
+        (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+    (unwind-protect
+        (progn
+          (let ((classicist-search-tab--restored nil)) (classicist-search-tab--keep-all))
+          (should (equal (funcall text classicist-search-tab-file) "kept"))
+          (let ((classicist-search-tab--restored t)) (classicist-search-tab--keep-all))
+          (should-not (equal (funcall text classicist-search-tab-file) "kept")))
+      (delete-file classicist-search-tab-file))))
+
 (ert-deftest classicist-search-test-context ()
   "What a query must fall within, as Diogenes takes it, however it was kept."
   (pcase-dolist (`(,kept . ,taken) '(("sent" . "sentence") ("para" . "paragraph")
