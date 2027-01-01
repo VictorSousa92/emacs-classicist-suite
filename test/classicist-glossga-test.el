@@ -120,6 +120,21 @@
     (with-current-buffer "*Glossarium*"
       (should (string-search "no Arabic word" (buffer-string))))))
 
+(ert-deftest classicist-glossga-test-bare ()
+  "Cards that say only their work share a line; the others keep their own."
+  (let ((rows (list '(:source "A" :card "1") '(:source "A" :card "2" :greek-phrase "x")
+                    '(:source "A" :card "3") '(:source "B" :card "4"))))
+    (with-temp-buffer
+      (classicist-glossga--insert-rows (classicist-glossga--bare-last rows))
+      (should (equal (buffer-string)
+                     "    A  x  [card]\n    A  [card]  [card]\n    B  [card]\n"))
+      ;; EACH CARD IS STILL ITS OWN, for the key that opens one.
+      (goto-char (point-min))
+      (forward-line 1)
+      (should (equal (plist-get (classicist-glossga--row-here) :card) "1"))
+      (goto-char (1- (pos-eol)))
+      (should (equal (plist-get (classicist-glossga--row-here) :card) "3")))))
+
 (ert-deftest classicist-glossga-test-folded ()
   "A long answer is folded to its headings, the credit left in sight."
   (classicist-glossga-test--with

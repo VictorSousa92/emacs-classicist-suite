@@ -395,14 +395,54 @@ With PAIR, the two words first, where no heading has said them."
     (unless (string-empty-p note)
       (insert "  " (propertize (format "(%s)" note)
                                'face 'classicist-glossga-count)))
-    (when (plist-get row :card)
-      (insert "  ")
-      (insert-text-button "[card]" 'follow-link t
-                          'help-echo "The card itself, in a web browser"
-                          'action (lambda (_)
-                                    (browse-url (plist-get row :card)))))
+    (classicist-glossga--insert-card row)
     (insert "\n")
+    (add-text-properties start (point)
+                         (list 'classicist-glossga-row row
+                               'wrap-prefix "        "))))
+
+(defun classicist-glossga--insert-card (row)
+  "Insert a button that opens the card of ROW, where it has one."
+  (when-let* ((card (plist-get row :card))
+              (start (point)))
+    (insert "  ")
+    (insert-text-button "[card]" 'follow-link t
+                        'help-echo "The card itself, in a web browser"
+                        'action (lambda (_) (browse-url card)))
     (put-text-property start (point) 'classicist-glossga-row row)))
+
+(defun classicist-glossga--bare-p (row)
+  "Whether ROW says nothing but which work it is from."
+  (not (seq-some (lambda (key) (plist-get row key))
+                 '(:greek-reference :greek-quotation :greek-phrase :greek-note
+                   :arabic-quotation :arabic-phrase :arabic-note))))
+
+(defun classicist-glossga--insert-rows (rows)
+  "Insert ROWS, those that say nothing but their work on one line to a work.
+Many cards are typed no further than the two words, and a line to each
+buried the ones with a phrase or a place."
+  (while rows
+    (let* ((row (pop rows))
+           (name (plist-get row :source))
+           (start (point)))
+      (if (not (classicist-glossga--bare-p row))
+          (classicist-glossga--insert-row row)
+        (insert "    " name)
+        (classicist-glossga--insert-card row)
+        (while (and rows (equal name (plist-get (car rows) :source))
+                    (classicist-glossga--bare-p (car rows)))
+          (classicist-glossga--insert-card (pop rows)))
+        (insert "\n")
+        (put-text-property start (+ start 4 (length name))
+                           'classicist-glossga-row row)
+        (put-text-property start (point) 'wrap-prefix "        ")))))
+
+(defun classicist-glossga--bare-last (rows)
+  "ROWS, in the order of their works, a work\\='s bare ones after its others."
+  (mapcan (lambda (work)
+            (append (seq-remove #'classicist-glossga--bare-p (cdr work))
+                    (seq-filter #'classicist-glossga--bare-p (cdr work))))
+          (seq-group-by (lambda (row) (plist-get row :source)) rows)))
 
 (defun classicist-glossga--works-of (rows)
   "The works of ROWS with how many in each, the most first, as a string."
@@ -445,9 +485,11 @@ Words with one key are one group, under the spelling met first."
       (insert " " (propertize root 'face 'italic)))
     (insert (propertize (format "  %d   %s" (length (cdr group))
                                 (classicist-glossga--works-of (cdr group)))
-                        'face 'classicist-glossga-count)
+                        'face 'classicist-glossga-count
+                        'wrap-prefix "        ")
             "\n")
-    (mapc #'classicist-glossga--insert-row (cdr group))))
+    (classicist-glossga--insert-rows
+     (classicist-glossga--bare-last (cdr group)))))
 
 (defun classicist-glossga--pairs (n)
   "N pairs, in words."
