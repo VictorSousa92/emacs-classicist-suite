@@ -244,6 +244,7 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
                    '(("sA" . classicist-arabic-search)
                      ("ba" . classicist-arabic-open)
                      ("la" . classicist-glossga-lookup)
+                     ("pa" . classicist-arabic-parse)
                      ("ln" . classicist-lane-lookup)))
       (should (string-search (symbol-name command)
                              (format "%S" (transient-get-suffix

@@ -79,6 +79,19 @@ CREATE TABLE lemma (
   gloss TEXT, likely REAL);
 CREATE TABLE form (
   lemma INTEGER, word INTEGER, PRIMARY KEY (lemma, word)) WITHOUT ROWID;
+-- THE GRAMMAR ITSELF, for the analysis of any word: what may stand before a stem
+-- (SIDE 0) and after it (1), the stems, and in FITS which categories go together,
+-- PAIR being 0 for before and stem, 1 for stem and after, 2 for before and after.
+-- SAID has their features, `gen:m num:s'.
+CREATE TABLE affix (side INTEGER, key TEXT, category INTEGER, diac TEXT, said TEXT);
+CREATE TABLE stem (
+  key TEXT, category INTEGER, diac TEXT, lemma TEXT, pos TEXT, root TEXT,
+  gloss TEXT, likely REAL, said TEXT);
+CREATE TABLE fits (
+  pair INTEGER, one INTEGER, other INTEGER,
+  PRIMARY KEY (pair, one, other)) WITHOUT ROWID;
+CREATE INDEX affix_key ON affix (side, key);
+CREATE INDEX stem_key ON stem (key);
 CREATE INDEX form_word ON form (word);
 CREATE INDEX word_key ON word (key);
 CREATE INDEX lemma_key ON lemma (key);
@@ -154,6 +167,25 @@ TA_MARBUTA = str.maketrans({"\u0629": "\u0647"})
 MARKS = re.compile("[\u064b-\u065f\u0670]")
 
 
+# WHAT IS SAID OF A FORM and worth telling; the rest of the file's features are for
+# programs that go on from it.
+TOLD = ("prc3", "prc2", "prc1", "prc0", "per", "asp", "vox", "mod", "gen", "num",
+        "form_gen", "form_num", "stt", "cas", "enc0", "enc1", "correctness")
+
+
+def told(said):
+    """The features SAID that are worth telling, as `gen:m num:s'."""
+    out = []
+    for name in TOLD:
+        value = said.get(name, "")
+        # AND IS AND, whether it joins words or sentences.
+        if name == "prc2":
+            value = value.split("_")[0]
+        if value not in ("", "0", "na", "-") and (name, value) != ("correctness", "y"):
+            out.append("%s:%s" % (name, value))
+    return " ".join(out)
+
+
 def spelled_letters(word):
     """WORD as [LETTER, KEY, MARKS] each, without those that `arabic_key' drops."""
     out = []
@@ -198,6 +230,7 @@ class Morphology:
         self.prefixes, self.suffixes, self.stems = {}, {}, {}
         self.tables = {"AB": {}, "BC": {}, "AC": {}}
         self.lemmas, self.fits = [], {}
+        self.affix_rows, self.stem_rows = {}, {}
         numbers, section, folded = {}, "", {}
         for line in lines:
             if line.startswith("###"):
@@ -215,6 +248,18 @@ class Morphology:
                     folded[key] = "" if made == "." else made.translate(TA_MARBUTA)
                 key, diac = folded[key], said.get("diac", "")
                 marbuta = MARKS.sub("", diac).endswith("\u0629")
+                if section == "STEMS":
+                    self.stem_rows[(
+                        key, category, diac, re.sub(r"_\d+$", "", said["lex"]),
+                        said.get("pos", ""),
+                        "" if re.search("[A-Z]", said.get("root", ""))
+                        else said.get("root", "").replace(".", " "),
+                        ", ".join(g.replace("_", " ")
+                                  for g in said.get("gloss", "").split(";") if g),
+                        float(said.get("pos_lex_logprob") or -99), told(said))] = 1
+                else:
+                    self.affix_rows[(int(section == "SUFFIXES"), key, category,
+                                     diac, told(said))] = 1
                 if section == "PREFIXES":
                     # A QUESTION in one letter, `a-', is taken for what it is
                     # only where the word can be nothing else.
@@ -316,6 +361,18 @@ def write_words(db, rows, morphology):
     db.executemany("INSERT INTO place VALUES (?,?,?,?)", places)
     if not morphology:
         return
+    numbered = {}
+    number = lambda category: numbered.setdefault(category, len(numbered) + 1)
+    db.executemany("INSERT INTO affix VALUES (?,?,?,?,?)",
+                   [(side, key, number(category), diac, said) for
+                    side, key, category, diac, said in morphology.affix_rows])
+    db.executemany("INSERT INTO stem VALUES (?,?,?,?,?,?,?,?,?)",
+                   [(row[0], number(row[1])) + row[2:] for row in morphology.stem_rows])
+    db.executemany("INSERT INTO fits VALUES (?,?,?)",
+                   sorted((pair, number(one), number(other))
+                          for pair, table in enumerate(("AB", "BC", "AC"))
+                          for one, others in morphology.tables[table].items()
+                          for other in others))
     forms = [(lemma, n) for (spelled, key), n in numbers.items()
              for lemma in morphology.analyse(spelled, key)]
     forms.sort()
@@ -841,6 +898,11 @@ def self_test():
         (lemmas("\u0639\u0644\u0645"), {"\u0639\u0650\u0644\u0652\u0645", "\u0639\u064e\u0644\u0651\u064e\u0645"}),
         (lemmas("\u0639\u0644\u0651\u0645"), {"\u0639\u064e\u0644\u0651\u064e\u0645"}),
         (lemmas("\u0627\u0644\u0637\u0627\u0648\u0644\u0629"), set()),
+        (told({"prc2": "wa_conj", "prc1": "0", "gen": "-", "num": "s",
+               "correctness": "y"}), "prc2:wa num:s"),
+        ((len(grammar.affix_rows), sorted(grammar.stem_rows)[0][:5]),
+         (4, ("\u0639\u0644\u0645", "X", "\u0639\u064e\u0644\u0651\u064e\u0645",
+              "\u0639\u064e\u0644\u0651\u064e\u0645", "noun"))),
         (work_of("arist_categ-transl-ar2"), ("arist_categ", "transl", "ar")),
         (work_of("anon_gal_detemp-summ_jumal-ar1"),
          ("anon_gal_detemp", "summ", "ar")),

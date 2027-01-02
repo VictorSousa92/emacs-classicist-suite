@@ -109,6 +109,7 @@ In the texts:
 | `j` | a division or a page of an edition, by its name |
 | `RET` | the word at point: Arabic in the Glossarium, Greek in the LSJ |
 | `L` | the Arabic word at point in Lane |
+| `m` | the Arabic word at point, parsed |
 | a click | the word clicked: Arabic in Lane, Greek in the LSJ |
 | `i` | the edition, the translator and the licence |
 | `t` | another text |
@@ -250,6 +251,38 @@ of a text are shown, and how much of each.
 
 A copy of the texts fetched before this search was added lacks the words it
 needs. `python3 graeco-arabic-index.py` makes it again.
+
+## Parsing a word
+
+| From | Key | |
+|---|---|---|
+| an Arabic text, a search, the Glossarium, Lane | `m` | the word at point |
+| anywhere | `M-x classicist-arabic-parse`, or `pa` in the menu | a word that is typed, as for the search |
+
+Each lemma the word can belong to is shown, the commonest first, with its root,
+its meaning, and the forms the word can be: what is written before and after it
+(والشمس is *and*, *the* and *sun*), gender and number, and the case or mood with the
+vowels it would have. A word need not be in the texts.
+
+| Key | |
+|---|---|
+| `RET`, `L` | the lemma in Lane |
+| `x` | in the Glossarium |
+| `S` | all its forms in the texts |
+| `n`, `p` | the next lemma, the one before |
+| `a` | the rare lemmas and the names too |
+| `s` | another word |
+
+Most words are printed without vowels and have several analyses, and the case is
+often not visible in writing. The parser does not read the sentence, so that it
+lists what is possible and does not choose. A vowel, a doubling sign or a hamza
+that is printed is taken into account. The order of the lemmas follows their
+frequency in modern Arabic. Energetic forms, and a question asked by a prefixed
+*a-*, are given only where the word can be nothing else.
+
+The grammar is that of the lemmas and roots (Camel Morph), and is stored in
+`graeco-arabic.db`. A file made by an earlier version has to be made again with
+`python3 graeco-arabic-index.py`.
 
 ## Lane's lexicon
 
