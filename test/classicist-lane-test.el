@@ -202,7 +202,7 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
     (classicist-define-menu)
     (pcase-dolist (`(,key . ,command)
                    '(("sA" . classicist-arabic-search)
-                     ("ba" . classicist-arabic-open)
+                     ("ba" . classicist-arabic-menu)
                      ("la" . classicist-glossga-lookup)
                      ("ln" . classicist-lane-lookup)))
       (should (string-search (symbol-name command)
