@@ -56,6 +56,30 @@ EXPECTED = {
         ("patterns compiled",
          "Regexp Regexp Regexp Regexp | none rejected: ''"),
     ],
+    # THE FIRST LETTER ASKED BEFORE THE REST: the patterns changed, and what
+    # they find the same.
+    "test-guard.pl": [
+        ("one set, its patterns guarded", "changed 1 of 1, words 5 of 5"),
+        ("one set, what is found", "same, 11 found"),
+        ("two sets", "changed 2 of 2, words 5 of 5"),
+        ("two sets, what is found", "same, 11 found"),
+        ("a form of one word", "changed 1 of 1, words 1 of 1"),
+        ("a form that begins otherwise", "changed 0 of 1, words 1 of 2"),
+        ("a pattern made otherwise", "changed 0 of 1, words 2 of 2"),
+    ],
+    # THE COUNTS READ IN ONE PASS: what is recorded, and what is left to
+    # Diogenes' own reading.
+    "test-counts.pl": [
+        ("every form of a count",
+         "0001.001:A=2 0001.001:D=40000 0001.002:A=1 0002.002:C=5"
+         " 0096.001:C=700 | totals A=3 B=150 C=705 D=40000 | found ABCD | left"),
+        ("a total that does not agree",
+         "0001.001:A=2 0001.002:A=1 | totals A=3 | found A | left EX"),
+        ("texts chosen",
+         "0002.002:C=5 0096.001:C=700 | totals A=0 C=705 D=0 | found C | left"),
+        ("authors left out by a file", "| totals  | found  | left A"),
+        ("a lookup", "asked LEGW, chosen 0, after it 1"),
+    ],
     # THE SEARCH SHARED BETWEEN PROCESSES: the order, the totals, and what is
     # said where an author could not be searched.
     "test-parallel.pl": [
@@ -101,6 +125,7 @@ def main():
     env = dict(os.environ)
     files = []
     for variable, constant in (("CQ_HELPERS", "classicist-query--perl-helpers"),
+                               ("CQ_GUARD", "classicist-query--perl-guard"),
                                ("CQ_PARALLEL", "classicist-query--perl-parallel")):
         with tempfile.NamedTemporaryFile("w", suffix=".pl", delete=False,
                                          encoding="utf-8") as f:
@@ -117,7 +142,9 @@ def main():
             continue
         lines = run.stdout.splitlines()
         for title, answer in wanted:
-            line = next((l for l in lines if l.startswith(title)), None)
+            line = next((l for l in lines if l.startswith(title + " ")
+                         and not any(len(t) > len(title) and l.startswith(t)
+                                     for t, _ in wanted)), None)
             got = None
             if line is not None:
                 got = re.sub(r"\s+\[.*\]$", "", line[len(title):]).strip()
