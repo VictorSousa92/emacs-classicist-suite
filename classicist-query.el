@@ -1060,6 +1060,184 @@ Each takes memory of its own, and all of them read one disk."
         (t (max 1 (min classicist-query-processes-max
                        (/ (num-processors) 2))))))
 
+(defconst classicist-query--perl-guard
+  "\
+# THE FIRST LETTER ASKED BEFORE THE REST.  For a lemma Diogenes::Indexed tries
+# the pattern of every form, each with its lookbehinds, at every letter of a
+# passage, and of a whole work for each form in turn: for a common verb that is
+# most of the time a search takes.  Each pattern gets in front of it a look at
+# the next character, which has to be the form's own first letter, or the
+# asterisk of a capital.  It takes nothing in, so that what is found is the
+# same.  THE FIRST ALTERNATIVE AND THE LAST STAY WHERE THEY ARE, since the
+# lookbehind before the first and what Diogenes puts around the whole belong
+# to those two alone.
+sub cq_first_letter {
+    my ($word, $regexp) = @_;
+    my ($letter) = $word =~ /^([A-Z])/ or return;
+    # ONLY WHERE THE PATTERN BEGINS as it is known to.
+    return unless $regexp =~ /^(?:\\\\\\*\\?)?(?:$letter|\\(\\?:$letter[^|]*\\|\\\\\\*)/;
+    return $letter;
+}
+sub cq_guard {
+    return unless defined &Diogenes::Indexed::make_big_regexp;
+    my $orig = \\&Diogenes::Indexed::make_big_regexp;
+    no warnings qw(redefine once);
+    *Diogenes::Indexed::make_big_regexp = sub {
+        my $self = shift;
+        my @answer = $orig->($self, @_);
+        my $behind = $Diogenes::Indexed::lookback;
+        my $at = 0;
+        for my $set (@{ $self->{word_set} }) {
+            my @words = grep { $self->{found_word}{$_} }
+                sort { length $b <=> length $a } @$set;
+            next unless @words;
+            my $i = $at++;
+            my (@plain, @guarded, %letters);
+            for my $word (@words) {
+                my ($whole, $regexp) = $self->make_tlg_regexp($word);
+                my $letter = cq_first_letter($word, $regexp);
+                push @plain, \"(?:$regexp)\";
+                push @guarded, $letter ? \"(?=[*$letter])(?:$regexp)\" : undef;
+                next unless $letter;
+                $letters{$letter} = 1;
+                $self->{tlg_regexps}{$word} = \"(?=[*$letter])$whole\"
+                    if $self->{tlg_regexps}{$word} eq $whole;
+            }
+            # AS DIOGENES MADE IT, or it is left alone.
+            next if grep { not defined } @guarded;
+            next unless $self->{pattern_list}[$i] eq $behind . join '|', @plain;
+            my $first = \"(?=[*\" . substr($words[0], 0, 1) . \"])$behind$plain[0]\";
+            my $last = @plain > 1 ? pop @guarded : undef;
+            shift @guarded;
+            my $any = join '', sort keys %letters;
+            $self->{pattern_list}[$i] = join '|', $first,
+                (@guarded ? \"(?:(?=[*$any])(?:\" . join('|', @guarded) . '))' : ()),
+                (defined $last ? $last : ());
+        }
+        return wantarray ? @answer : $answer[-1];
+    };
+}
+
+# THE COUNTS OF THE WORDS READ IN ONE PASS.  For each word Diogenes::Indexed
+# goes over its block of the file of counts from the beginning, a byte at a
+# time, and then over the list of works; where texts are chosen it does so for
+# every word with the same first letters.  Here a block is read once, the list
+# of works is kept, and what is found is recorded as parse_wcnts records it,
+# which then passes over the words it finds done.  LEFT TO DIOGENES is a word
+# it does not know, one whose total does not agree, of which it has something
+# to say, and everything where authors are left out by a file of their own.
+sub cq_counts_read {
+    my ($q, @words) = @_;
+    my $slurp = sub {
+        my ($name, $from, $length) = @_;
+        my ($file) = grep { -e $q->{cdrom_dir} . $_ } ($name, uc $name) or return;
+        open my $in, '<:raw', $q->{cdrom_dir} . $file or return;
+        seek $in, $from, 0;
+        defined read $in, my $buf, $length // -s $in or return;
+        return $buf;
+    };
+    my $index = $slurp->('tlgwcinx.inx', 0) // return;
+    my $list = $slurp->('tlgawlst.inx', 0) // return;
+    my @starts = unpack 'N*', $index;
+    my (%in, %seen, %found, @works);
+    for my $word (@words) {
+        next if $q->{found_word}{$word} or $seen{$word}++;
+        my ($total, $block, $place) = @{ $q->{word_list}{$word} // next };
+        push @{ $in{$block} }, [$word, $total, $place];
+    }
+    for my $block (keys %in) {
+        my $start = $starts[$block] // next;
+        # TO WHERE THE NEXT BEGINS, or to the end of the file.
+        my $next = $starts[$block + 1] // 0;
+        my $buf = $slurp->('tlgwcnts.inx', $start, $next > $start ? $next - $start : undef) // next;
+        my ($at, $place) = (0, 1);
+        for my $wanted (sort { $a->[2] <=> $b->[2] } @{ $in{$block} }) {
+            my ($word, $total, $number) = @$wanted;
+            my ($length, $from);
+            while ($place <= $number and $at + 2 < length $buf) {
+                $length = ord substr $buf, $at + 1, 1;
+                $from = $at + 2;
+                $length = (($length & 0x7f) << 8) + ord substr $buf, $from++, 1
+                    if $length & 0x80;
+                $at = $from + $length;
+                $place++;
+            }
+            next unless defined $from and $place == $number + 1 and $at <= length $buf;
+            my @bytes = unpack 'C*', substr $buf, $from, $length;
+            my ($i, $work, $sum, @counts) = (0, -1, 0);
+            while ($i < @bytes) {
+                my $first = $bytes[$i++];
+                $work += $first & 0x80 ? (($first & 0x7c) << 6) + ($bytes[$i++] // 0)
+                    : $first >> 2;
+                my $count = $first & 3;
+                if ($count == 0) {
+                    $count = $bytes[$i++] // 0;
+                    if ($count & 0x80) { $count = (($count - 0x80) << 8) + ($bytes[$i++] // 0) }
+                    elsif ($count == 0) {
+                        $count = (($bytes[$i] // 0) << 8) + ($bytes[$i + 1] // 0);
+                        $i += 2;
+                    }
+                }
+                $sum += $count;
+                push @counts, $work, $count;
+            }
+            next unless $sum == $total;
+            $found{$word} = \\@counts;
+        }
+    }
+    my @none;
+    # IN THE ORDER THEY WERE GIVEN, as Diogenes records them.
+    for my $word (@words) {
+        my $counts = delete $found{$word} or next;
+        $q->{word_total}{$word} = 0;
+        my $any;
+        for (my $i = 0; $i < @$counts; $i += 2) {
+            my ($author, $work) = @{ $works[$counts->[$i]] //= do {
+                my ($a, $b, $c) = unpack 'C3', substr $list, 3 * $counts->[$i], 3;
+                [ sprintf('%04d', ($a << 6) + ($b >> 2)),
+                  sprintf('%03d', (($b & 3) << 8) + $c) ] } };
+            next if $q->{filtered} and not $q->{req_authors}{$author}
+                and not ($q->{req_auth_wk}{$author} and $q->{req_auth_wk}{$author}{$work});
+            $any = $q->{word_counts}{$author}{$work}{$word} = $counts->[$i + 1];
+            $q->{word_total}{$word} += $counts->[$i + 1];
+        }
+        $q->{found_word}{$word} = 1;
+        push @none, $word unless defined $any;
+    }
+    return @none;
+}
+sub cq_counts {
+    return unless defined &Diogenes::Indexed::parse_wcnts;
+    my $orig = \\&Diogenes::Indexed::parse_wcnts;
+    no warnings 'redefine';
+    *Diogenes::Indexed::parse_wcnts = sub {
+        my $self = shift;
+        return $orig->($self, @_) if $self->{blacklist_file};
+        # A WORD IN NONE OF THE TEXTS is said to be found while Diogenes goes
+        # over them, for it to be passed over, and no longer.
+        my @none = cq_counts_read($self, map { ref $_ ? @$_ : $_ } grep { $_ } @_);
+        my @answer = $orig->($self, @_);
+        delete @{ $self->{found_word} }{@none};
+        return wantarray ? @answer : $answer[-1];
+    };
+    # A LOOKUP ASKS WHETHER THE LIST HAS A FORM, and of nothing but that do
+    # the programs of a search make use: the texts chosen are left out of it,
+    # since to count by them every word with the same first letters is counted.
+    return unless defined &Diogenes::Indexed::read_index;
+    my $lookup = \\&Diogenes::Indexed::read_index;
+    *Diogenes::Indexed::read_index = sub {
+        my $self = shift;
+        local $self->{filtered} = 0;
+        local $self->{blacklist_file} = undef;
+        return $lookup->($self, @_);
+    };
+}
+
+1;
+"
+  "The Perl that spares Diogenes work: patterns tried in vain, counts read again.
+Put in front of every search\\='s program by `classicist-query--in-parallel\\='.")
+
 (defconst classicist-query--perl-parallel
   "
 # What a worker prints goes to the parent, in frames of a letter and a length:
@@ -1290,19 +1468,21 @@ others.  STOPPED WITH THE PROGRAM: Emacs kills a process with its group, and
 a worker whose parent has gone cannot print and is told nothing more.")
 
 (defun classicist-query--in-parallel (script)
-  "SCRIPT, a search\\='s Perl program, made to share its work between processes.
-As it is where there is to be only one (`classicist-query-processes\\=').
+  "SCRIPT, a search\\='s Perl program, made quicker, its work shared out.
+Between as many processes as `classicist-query-processes\\=' says; where that
+is one, only what `classicist-query--perl-guard\\=' does is put in front of it.
 
 IN FRONT OF IT, and not within: Perl loads what a program `use\\='s before it
 runs any of it, so that Diogenes is there to be lent to, and a program of the
 base\\='s needs no change."
   (let ((jobs (classicist-query--processes)))
-    (if (< jobs 2)
-        script
-      (concat "use Diogenes::Search;\nuse Diogenes::Indexed;\n"
-              classicist-query--perl-parallel
-              (format "cq_parallel(%d);\n" jobs)
-              script))))
+    (concat "use Diogenes::Search;\nuse Diogenes::Indexed;\n"
+            classicist-query--perl-guard
+            "cq_guard();\ncq_counts();\n"
+            (unless (< jobs 2)
+              (concat classicist-query--perl-parallel
+                      (format "cq_parallel(%d);\n" jobs)))
+            script)))
 
 (defun classicist-query--passages-end (string)
   "Where the last whole passage of STRING ends, or nil where none does.

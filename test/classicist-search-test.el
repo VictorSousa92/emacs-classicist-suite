@@ -1508,11 +1508,12 @@ number given is taken as it is."
         (should (= (with 64) 1))))))
 
 (ert-deftest classicist-search-test-in-parallel ()
-  "A program is left as it is for one process, and given the workers for more."
+  "A program is given the workers for more than one process, the rest always."
   (let ((system-type 'gnu/linux))
-    (let ((classicist-query-processes 1))
-      (should (equal (classicist-query--in-parallel "$q->do_search;")
-                     "$q->do_search;")))
+    (let* ((classicist-query-processes 1)
+           (script (classicist-query--in-parallel "$q->do_search;")))
+      (should (string-suffix-p "cq_counts();\n$q->do_search;" script))
+      (should-not (string-search "cq_parallel" script)))
     (let* ((classicist-query-processes 6)
            (script (classicist-query--in-parallel "$q->do_search;")))
       (should (string-suffix-p "cq_parallel(6);\n$q->do_search;" script)))))
