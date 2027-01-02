@@ -228,20 +228,27 @@ In an article:
 
 | Key | |
 |---|---|
-| `RET` | the entry of the Arabic word at point |
+| `RET`, or a click | where the link leads, or the entry of the Arabic word at point |
+| `TAB`, `S-TAB` | the next link, the one before, with the beginning of the entry it leads to |
+| `l`, `r` | back to where a link was followed, and forward again |
 | `n`, `p` | the next entry, the one before |
 | `N`, `P` | the next root, the one before |
 | `j` | an entry of the article, chosen from a list |
-| `TAB` | the next word that has an entry of its own (Lane's ↓) |
 | `S` | search the Arabic translations for the headword, by lemma |
 | `x` | the headword in the Glossarium |
 | `s` | another word |
-| `l` | back to the previous article |
+
+Lane's references are links: a word after his arrow (↓), after *see* or *voce*,
+the number of a verb's form (*see 4*), and the article of another root (*art.*
+صعد). Within an article the text stays as it is and point moves to the entry. The
+back and forward buttons of a mouse do the same as `l` and `r`, and so do the
+arrows in the header line, which also gives the number of the entry and its page.
+A reference whose entry could not be identified is not a link, and `RET` on it
+looks the word up.
 
 The text is that of the Perseus Digital Library (provided with funding from the
 U.S. Department of Education), as [corrected by Naveed ul Islam][lane], under
-CC BY-SA 3.0. The first page of each article is given, and the others where they
-begin in the text. Lane finished the letters up to qāf, and the rest was published
+CC BY-SA 3.0. A page begins where its number stands in the text. Lane finished the letters up to qāf, and the rest was published
 from his notes, in part as a supplement, so that the last articles are short.
 
 ## Limits

@@ -32,7 +32,9 @@
 
 ;;; Code:
 
+(require 'button)
 (require 'cl-lib)
+(require 'pulse)
 (require 'seq)
 (require 'subr-x)
 (require 'classicist-groups)
@@ -231,15 +233,25 @@ FULL as for `classicist-arabic--may-be-p\='."
 (defvar-local classicist-lane--shown nil
   "What this buffer shows, as (PLACE . OTHERS), places all.")
 
+;; WHERE THE READER WAS is (SHOWN POINT WINDOW-START), so that going back is to
+;; the reference that was followed and not to the head of its entry.
 (defvar-local classicist-lane--before nil
-  "What it showed before, the latest first.")
+  "Where the reader was before, the latest first.")
+
+(defvar-local classicist-lane--after nil
+  "Where the reader came back from, the latest first.")
+
+(defvar-local classicist-lane--ids nil "The entries of this article, in order.")
+(defvar-local classicist-lane--name "" "The root of this article.")
+(defvar-local classicist-lane--page nil "The page this article begins on.")
 
 (defvar-keymap classicist-lane-mode-map
   :doc "Keys in an article of Lane\='s lexicon."
   :parent special-mode-map
   "RET" #'classicist-lane-follow
-  "TAB" #'forward-button
-  "<backtab>" #'backward-button
+  "<mouse-2>" #'classicist-lane-follow-mouse
+  "TAB" #'classicist-lane-next-link
+  "<backtab>" #'classicist-lane-previous-link
   "n" #'classicist-lane-next
   "p" #'classicist-lane-previous
   "N" #'classicist-lane-next-root
@@ -247,6 +259,9 @@ FULL as for `classicist-arabic--may-be-p\='."
   "j" #'classicist-lane-goto
   "s" #'classicist-lane-lookup
   "l" #'classicist-lane-back
+  "r" #'classicist-lane-forward
+  "<mouse-8>" #'classicist-lane-back
+  "<mouse-9>" #'classicist-lane-forward
   "S" #'classicist-lane-search-texts
   "x" #'classicist-lane-glossarium
   "?" #'describe-mode)
@@ -254,18 +269,16 @@ FULL as for `classicist-arabic--may-be-p\='."
 (define-derived-mode classicist-lane-mode special-mode "Lane"
   "An article of Lane\='s Arabic-English Lexicon, all the entries of a root.
 
+A reference is a link: a word after an arrow or after `see\=', the number of a
+form, the article of another root.  \\<classicist-lane-mode-map>\
+\\[classicist-lane-back] goes back to where one was followed.
+
 \\{classicist-lane-mode-map}"
   (setq-local bidi-paragraph-direction 'left-to-right)
   (setq-local line-spacing 0.15)
   (setq truncate-lines nil
-        word-wrap t))
-
-(defun classicist-lane--root-button (place label)
-  "Insert LABEL as a button that shows PLACE."
-  (insert-text-button label
-                      'face 'classicist-lane-reference 'follow-link t
-                      'action (lambda (_) (classicist-lane--show (list place))))
-  (insert "\u200e"))
+        word-wrap t)
+  (setq header-line-format '(:eval (classicist-lane--header))))
 
 (defun classicist-lane--label (place)
   "What PLACE is called."
@@ -276,87 +289,184 @@ FULL as for `classicist-arabic--may-be-p\='."
       (caar (classicist-lane--select "SELECT root FROM root WHERE id = ?"
                                      (car place)))))
 
-(defun classicist-lane--insert-entry (id text spans)
-  "Insert the entry ID, its TEXT marked as SPANS say."
+(defun classicist-lane--place (target)
+  "The place that TARGET, as the lexicon\='s references have it, is."
+  (if (< target 0) (list (- target))
+    (cons (caar (classicist-lane--select "SELECT root FROM entry WHERE id = ?"
+                                         target))
+          target)))
+
+(defun classicist-lane--preview (place)
+  "What is at PLACE, in a line."
+  (pcase-let ((`((,root ,text))
+               (classicist-lane--select
+                (concat "SELECT r.root, substr(e.text, 1, 160) FROM entry e"
+                        " JOIN root r ON r.id = e.root WHERE "
+                        (if (cdr place) "e.id = ?" "r.id = ? ORDER BY e.n LIMIT 1"))
+                (or (cdr place) (car place)))))
+    (if (null text) ""
+      (concat (if (eql (car place) (caar classicist-lane--shown)) ""
+                (format "[%s\u200e] " root))
+              (truncate-string-to-width (string-replace "\n" " " text)
+                                        110 nil nil "…")))))
+
+(defun classicist-lane--link (from to place)
+  "Have the text from FROM to TO be a link to PLACE."
+  (make-text-button
+   from to 'face 'classicist-lane-reference 'follow-link t
+   'classicist-lane-place place
+   'help-echo (lambda (window _ at)
+                (with-current-buffer (if (windowp window) (window-buffer window)
+                                       (current-buffer))
+                  (ignore at)
+                  (classicist-lane--preview
+                   (if (integerp place) (classicist-lane--place place) place))))
+   'action (lambda (_) (classicist-lane--go place))))
+
+(defun classicist-lane--insert-entry (id text spans page)
+  "Insert the entry ID of PAGE, its TEXT marked as SPANS say."
   (let ((start (point)))
     (insert text)
-    (pcase-dolist (`(,kind ,from ,to) spans)
+    (pcase-dolist (`(,kind ,from ,to . ,target) spans)
       (let ((from (+ start from)) (to (+ start to)))
-        (if (eq kind 'x)
-            (make-text-button from to
-                              'face 'classicist-lane-reference 'follow-link t
-                              'help-echo "Go to its entry"
-                              'action (lambda (_) (classicist-lane-follow)))
+        (if target
+            (let ((target (car target)))
+              ;; WHICH ENTRY it is, asked for only when it is followed.
+              (classicist-lane--link from to target))
           (add-face-text-property
            from to (pcase kind
                      ('h 'classicist-lane-headword)
                      ('n 'classicist-lane-form)
-                     ('a 'classicist-glossga-arabic)
+                     ((or 'a 'x) 'classicist-glossga-arabic)
                      ('i 'italic)
                      (_ 'shadow))))))
     (insert "\n\n")
-    (put-text-property start (point) 'classicist-lane-entry id)))
+    (add-text-properties start (point) (list 'classicist-lane-entry id
+                                             'classicist-lane-page page))))
 
-(defun classicist-lane--draw (place others)
-  "Write the article of PLACE into this buffer, and name the OTHERS."
+(defun classicist-lane--header ()
+  "The header line: the root, the entry point is in, its page, and the ways."
+  (let* ((id (classicist-lane--entry-here))
+         (all classicist-lane--ids)
+         (way (lambda (label command places)
+                (if places
+                    (propertize label 'mouse-face 'header-line-highlight
+                                'help-echo (format "%s" command)
+                                'local-map
+                                (define-keymap "<header-line> <mouse-1>" command))
+                  (propertize label 'face 'shadow)))))
+    (string-replace
+     "%" "%%"
+     (concat " " (funcall way "◀" #'classicist-lane-back classicist-lane--before)
+             " " (funcall way "▶" #'classicist-lane-forward classicist-lane--after)
+             "  " (propertize classicist-lane--name 'face 'bold) "\u200e"
+             (and id (format "   %d of %d" (1+ (or (seq-position all id) 0))
+                             (length all)))
+             (format "   Lane, p. %s"
+                     (or (get-text-property (point) 'classicist-lane-page)
+                         classicist-lane--page))))))
+
+(defun classicist-lane--draw (what)
+  "Write the article of WHAT, as `classicist-lane--shown\=' has it, here."
   (pcase-let ((inhibit-read-only t)
               (`((,name ,page))
                (classicist-lane--select
-                "SELECT root, page FROM root WHERE id = ?" (car place))))
+                "SELECT root, page FROM root WHERE id = ?" (caar what))))
     (erase-buffer)
-    ;; SAID AGAIN ABOVE, the entry asked for being far down in a long article.
-    (setq header-line-format
-          (string-replace
-           "%" "%%"
-           (concat " " (propertize name 'face 'bold)
-                   (format "\u200e   Lane, p. %d" page)
-                   (and others
-                        (concat "   or: "
-                                (mapconcat #'classicist-lane--label others
-                                           "\u200e, ")
-                                "\u200e")))))
-    (insert (propertize name 'face 'classicist-lane-headword)
-            (propertize (format "\u200e   Lane, p. %d" page) 'face 'shadow) "\n")
-    (when others
+    (setq classicist-lane--ids nil
+          classicist-lane--name name
+          classicist-lane--page page)
+    (insert (propertize name 'face 'classicist-lane-headword) "\u200e\n")
+    (when (cdr what)
       (insert (propertize "It can also be  " 'face 'shadow))
       (seq-do-indexed (lambda (other n)
                         (when (> n 0) (insert ",  "))
-                        (classicist-lane--root-button
-                         other (classicist-lane--label other)))
-                      others)
+                        (let ((start (point)))
+                          (insert (classicist-lane--label other))
+                          (classicist-lane--link start (point) other)
+                          (insert "\u200e")))
+                      (cdr what))
       (insert "\n"))
     (insert "\n")
-    (pcase-dolist (`(,id ,text ,spans)
+    (pcase-dolist (`(,id ,text ,spans ,page)
                    (classicist-lane--select
-                    "SELECT id, text, spans FROM entry WHERE root = ? ORDER BY n"
-                    (car place)))
-      (classicist-lane--insert-entry id text (car (read-from-string spans))))
-    (goto-char (or (and (cdr place)
-                        (text-property-any (point-min) (point-max)
-                                           'classicist-lane-entry (cdr place)))
-                   (point-min)))))
+                    "SELECT id, text, spans, page FROM entry WHERE root = ? ORDER BY n"
+                    (caar what)))
+      (push id classicist-lane--ids)
+      (classicist-lane--insert-entry id text (car (read-from-string spans)) page))
+    (setq classicist-lane--ids (nreverse classicist-lane--ids)
+          classicist-lane--shown what)
+    (goto-char (point-min))))
 
-(defun classicist-lane--show (places &optional back)
-  "Show the first of PLACES, and name the rest.
-What was shown before is kept to go back to, unless this is going BACK."
+(defun classicist-lane--position (place)
+  "Where PLACE is in this buffer, which has its article."
+  (or (and (cdr place)
+           (text-property-any (point-min) (point-max)
+                              'classicist-lane-entry (cdr place)))
+      (point-min)))
+
+(defun classicist-lane--here ()
+  "Where the reader is, as `classicist-lane--before\=' keeps it."
+  (list classicist-lane--shown (point)
+        (let ((window (get-buffer-window)))
+          (and window (window-start window)))))
+
+(defun classicist-lane--arrive (position &optional start)
+  "Have point at POSITION, the window beginning at START or a little above."
+  (let ((window (get-buffer-window)))
+    (goto-char position)
+    (when window
+      (set-window-point window position)
+      (cond (start (set-window-start window start))
+            ;; WHERE IT CAN BE SEEN ALREADY nothing is moved.
+            ((pos-visible-in-window-p position window))
+            (t (with-selected-window window
+                 (goto-char position)
+                 (recenter (min 3 (/ (window-height) 4)))))))
+    (unless (= position (point-min))
+      (pulse-momentary-highlight-region position (pos-eol)))))
+
+(defun classicist-lane--go (place)
+  "Go from here to PLACE, a place or a target, in this buffer."
+  (let ((place (if (integerp place) (classicist-lane--place place) place))
+        (here (classicist-lane--here)))
+    ;; IN THE SAME ARTICLE nothing is written again.
+    (unless (eql (car place) (caar classicist-lane--shown))
+      (classicist-lane--draw (list place)))
+    (push here classicist-lane--before)
+    (setq classicist-lane--after nil)
+    (classicist-lane--arrive (classicist-lane--position place))))
+
+(defun classicist-lane--show (places)
+  "Show the first of PLACES, and name the rest."
   (let ((buffer (get-buffer-create "*Lane*"))
         (what (cons (car places) (take 8 (cdr places)))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'classicist-lane-mode) (classicist-lane-mode))
-      (unless (or back (null classicist-lane--shown)
-                  (equal what classicist-lane--shown))
-        (push classicist-lane--shown classicist-lane--before))
-      (setq classicist-lane--shown what)
-      (classicist-lane--draw (car what) (cdr what)))
+      (when classicist-lane--shown
+        (push (classicist-lane--here) classicist-lane--before)
+        (setq classicist-lane--after nil))
+      (classicist-lane--draw what))
     (cond ((eq buffer (window-buffer)))
           ((fboundp 'classicist-display-buffer)
            (classicist-display-buffer buffer :kind 'dictionary))
           (t (pop-to-buffer buffer)))
-    (when-let* ((window (get-buffer-window buffer)))
-      (with-selected-window window
-        (goto-char (with-current-buffer buffer (point)))
-        (when (cdar what) (recenter (min 3 (/ (window-height) 4))))))
+    (with-current-buffer buffer
+      (classicist-lane--arrive (classicist-lane--position (car what))))
     buffer))
+
+(defun classicist-lane--return (from to)
+  "Go to the first place of the variable FROM, this one being put in TO."
+  (let ((there (pop (symbol-value from))))
+    (unless there
+      (user-error (if (eq from 'classicist-lane--before)
+                      "Nothing was shown before this"
+                    "Nothing was gone back from")))
+    (push (classicist-lane--here) (symbol-value to))
+    (pcase-let ((`(,shown ,position ,start) there))
+      (unless (equal shown classicist-lane--shown)
+        (classicist-lane--draw shown))
+      (classicist-lane--arrive position start))))
 
 ;;;; Commands
 
@@ -406,16 +516,43 @@ Glossarium the Arabic of the pair."
            (and (classicist-glossga--arabic-p word) word)))))
 
 (defun classicist-lane-follow ()
-  "Go to the entry of the Arabic word at point, in this article if it is here."
+  "Go where the link at point leads, or to the entry of the Arabic word there.
+A word that is no link is looked for in this article first."
   (interactive nil classicist-lane-mode)
-  (let* ((word (or (classicist-lane--word-at-point)
-                   (user-error "No Arabic word at point")))
-         (root (caar classicist-lane--shown))
-         (entries (classicist-lane--entries word))
-         (here (seq-find (lambda (place) (eql root (car place))) entries)))
-    (if here
-        (classicist-lane--show (list here))
-      (classicist-lane-lookup word))))
+  (if-let* ((place (get-text-property (point) 'classicist-lane-place)))
+      (classicist-lane--go place)
+    (let* ((word (or (classicist-lane--word-at-point)
+                     (user-error "No link and no Arabic word at point")))
+           (root (caar classicist-lane--shown))
+           (now (get-text-property (point) 'classicist-lane-entry))
+           (here (seq-find (lambda (place)
+                             (and (eql root (car place)) (not (eql now (cdr place)))))
+                           (classicist-lane--entries word)))
+           (places (if here (list here) (classicist-lane--find word))))
+      (cond ((null places) (user-error "Nothing in Lane for %s" word))
+            (here (classicist-lane--go here))
+            (t (classicist-lane--show places))))))
+
+(defun classicist-lane-follow-mouse (event)
+  "Go where the word at EVENT leads, as `classicist-lane-follow\=' does."
+  (interactive "e" classicist-lane-mode)
+  (mouse-set-point event)
+  (classicist-lane-follow))
+
+(defun classicist-lane-next-link (&optional back)
+  "Go to the next link and say what it leads to; with BACK, the one before."
+  (interactive nil classicist-lane-mode)
+  (when (forward-button (if back -1 1) t nil t)
+    (let ((place (get-text-property (point) 'classicist-lane-place))
+          (message-log-max nil))
+      (message "%s" (classicist-lane--preview
+                     (if (integerp place) (classicist-lane--place place)
+                       place))))))
+
+(defun classicist-lane-previous-link ()
+  "Go to the link before and say what it leads to."
+  (interactive nil classicist-lane-mode)
+  (classicist-lane-next-link t))
 
 (defun classicist-lane--entry-here ()
   "The entry point is in, or the one that follows."
@@ -444,7 +581,7 @@ Glossarium the Arabic of the pair."
   "Show the root QUERY finds from this one, in the order of the lexicon."
   (let ((id (caar (classicist-lane--select query (caar classicist-lane--shown)))))
     (unless id (user-error "No root beyond this one"))
-    (classicist-lane--show (list (list id)))))
+    (classicist-lane--go (list id))))
 
 (defun classicist-lane-next-root ()
   "Show the article after this one."
@@ -470,16 +607,17 @@ Glossarium the Arabic of the pair."
                                             (if (string-empty-p form) ""
                                               (format "  (form %s)" form)))
                                     id)))))
-    (goto-char (or (text-property-any (point-min) (point-max)
-                                      'classicist-lane-entry id)
-                   (point)))))
+    (classicist-lane--go (cons (caar classicist-lane--shown) id))))
 
 (defun classicist-lane-back ()
-  "Show again what this buffer showed before."
+  "Go back to where a link was followed or another word looked up."
   (interactive nil classicist-lane-mode)
-  (let ((what (pop classicist-lane--before)))
-    (unless what (user-error "Nothing was shown before this"))
-    (classicist-lane--show what t)))
+  (classicist-lane--return 'classicist-lane--before 'classicist-lane--after))
+
+(defun classicist-lane-forward ()
+  "Go again to where \\[classicist-lane-back] came back from."
+  (interactive nil classicist-lane-mode)
+  (classicist-lane--return 'classicist-lane--after 'classicist-lane--before))
 
 (defun classicist-lane--headword-here ()
   "The headword of the entry point is in."

@@ -42,11 +42,12 @@ CREATE TABLE root (id INTEGER PRIMARY KEY, root TEXT, page INTEGER);
 -- dictionary may have for them: a weak letter for another, a second one doubled.
 CREATE TABLE root_key (key TEXT, rank INTEGER, root INTEGER);
 -- SPANS are (KIND FROM TO) each, as Emacs reads them, in characters of TEXT:
--- h the headword, n the number of the form, a Arabic, x Arabic that is another
--- entry, i what is italic, p the number of a page.
+-- h the headword, n the number of the form, a Arabic, i what is italic, p the
+-- number of a page.  And (x FROM TO TARGET) is a reference, TARGET the number of
+-- an entry, or that of a root with a minus before it.  PAGE is where it begins.
 CREATE TABLE entry (
   id INTEGER PRIMARY KEY, root INTEGER, n INTEGER, form TEXT, word TEXT,
-  text TEXT, spans TEXT);
+  text TEXT, spans TEXT, page INTEGER);
 -- RANK is 0 for a headword and 1 for a word an entry sends the reader to.
 CREATE TABLE word (key TEXT, rank INTEGER, entry INTEGER);
 CREATE INDEX root_key_key ON root_key (key);
@@ -173,8 +174,157 @@ def entry_text(element):
             at += 1
         i += 1
     spans.sort()
-    return "".join(plain), "(%s)" % " ".join("(%s %d %d)" % (k, s, e)
-                                             for s, e, k in spans)
+    return "".join(plain), spans
+
+
+# --------------------------------------------- what refers to what
+
+BEFORE = re.compile(r"(?:\b(arts?\.)|\b[Ss]ee(?: also)?|\bvoce)[ \u200e]*$")
+AND = re.compile(r"^\u200e?,? and (?:\u2193 ?)?$")
+FORMS = re.compile(r"\b[Ss]ee(?: also)? ((?:(?:R\. Q\. |Q\. Q\. |Q\. )?\d{1,2}\b"
+                   r"(?:, and | and |, )?)+)")
+FORM = re.compile(r"(?:R\. Q\. |Q\. Q\. |Q\. )?\d{1,2}\b")
+ENDINGS = ("\u0647\u0627", "\u0647\u0645", "\u0648\u0627", "\u0629", "\u062a",
+           "\u0647", "\u0627", "\u064a")
+
+
+def signs(word):
+    """WORD as [LETTER, SIGNS] each, the article and the last signs left out."""
+    out = []
+    for c in unicodedata.normalize("NFC", word):
+        if "\u064b" <= c <= "\u0652":
+            if out:
+                out[-1][1].add(c)
+        elif arabic_key(c):
+            out.append([c, set()])
+    if out:
+        out[-1][1] &= {"\u0651"}
+    return out
+
+
+def unlike(one, other):
+    """How much the signs of ONE speak against its being OTHER."""
+    wrong = 0
+    for (_, a), (_, b) in zip(signs(one), signs(other)):
+        if a and b and a != b:
+            wrong += 2
+        elif a != b:
+            wrong += 1
+    return wrong
+
+
+class References:
+    """Which entry a word, or the number of a form, in an entry refers to."""
+
+    def __init__(self, entries, roots):
+        self.words, self.forms, self.roots = {}, {}, {}
+        self.at = {}
+        for number, root, form, word, _, _, _ in entries:
+            self.at[number] = root, word
+            for key in word_keys(word, form):
+                self.words.setdefault(key, []).append(number)
+            if form:
+                self.forms.setdefault((root, form), number)
+        size = {}
+        for entry in entries:
+            size[entry[1]] = size.get(entry[1], 0) + len(entry[4])
+        for root, name in roots:
+            for key, rank in root_keys(name):
+                # THE FULLEST, a root being also where `See Supplement' stands.
+                best = self.roots.get(key)
+                if best is None or (rank, -size.get(root, 0)) < best[0]:
+                    self.roots[key] = (rank, -size.get(root, 0)), root
+
+    def root(self, word):
+        """What an article named WORD is, as a target."""
+        found = self.roots.get(arabic_key(word))
+        return -found[1] if found else None
+
+    def entry(self, word, number, here):
+        """The entry of WORD as NUMBER has it, in the same article if HERE."""
+        root = self.at[number][0]
+        for elsewhere in (False,) if here else (False, True):
+            for key, part in self.tries(word, not elsewhere):
+                found = [n for n in self.words.get(key, ())
+                         if (elsewhere or self.at[n][0] == root) and n != number]
+                if found:
+                    return min(found, key=lambda n: (
+                        unlike(part, self.at[n][1].split(" ")[0]),
+                        " " in self.at[n][1], n))
+        return None
+
+    @staticmethod
+    def tries(word, loosely):
+        """What WORD may be a headword as, and LOOSELY also without its ending."""
+        parts = word.split()
+        for part in parts if loosely else parts[:1]:
+            key = arabic_key(part)
+            keys = [key]
+            if key.startswith("\u0627\u0644") and len(key) > 4:
+                keys.append(key[2:])
+            if loosely:
+                keys += [k[:-len(e)] for k in list(keys) for e in ENDINGS
+                         if k.endswith(e) and len(k) - len(e) >= 3]
+            for one in keys:
+                if one:
+                    yield one, part
+
+    def resolve(self, number, text, spans):
+        """SPANS of the entry NUMBER, its references given their targets."""
+        out, kind, end, last = [], None, 0, None
+        for start, stop, what in spans:
+            if what not in "ax":
+                out.append((start, stop, what))
+                continue
+            word, before = text[start:stop], text[max(0, start - 20):start]
+            said = BEFORE.search(before)
+            if said:
+                kind = "art" if said[1] else "see"
+            elif not (kind and AND.match(text[end:start])):
+                kind = None
+            target = None
+            if what == "x":
+                target = self.entry(word, number, True)
+                # `X \u2193 WITH IT' refers to X.
+                if not target and last and re.match(r"^\u200e? ?\u2193 ?$",
+                                                    text[last[1]:start]):
+                    target = self.entry(text[last[0]:last[1]], number, True)
+            elif kind == "art":
+                target = self.root(word)
+            elif kind == "see":
+                target = self.entry(word, number, False)
+            out.append((start, stop, "x", target) if target
+                       else (start, stop, "a"))
+            last, end = (start, stop), stop
+        for said in FORMS.finditer(text):
+            # THE FORMS OF ANOTHER ROOT have its article after them.
+            if re.match(r"[^.;:\]]{0,30}\bart\.", text[said.end():]):
+                continue
+            for one in FORM.finditer(said[1]):
+                target = self.forms.get((self.at[number][0], one[0]))
+                if target and target != number:
+                    out.append((said.start(1) + one.start(),
+                                said.start(1) + one.end(), "x", target))
+        return sorted(out, key=lambda span: span[:3])
+
+
+def supplement(name, root, references):
+    """What an article that says `See Supplement' sends to, as (TEXT, SPANS)."""
+    text, spans = "See Supplement", []
+    for one in re.findall("[\u0621-\u0652\u0671]+", name):
+        target = references.root(one)
+        if target and target != -root:
+            text += ": " if not spans else ", "
+            spans.append((len(text), len(text) + len(one), "x", target))
+            text += one + "\u200e"
+    return text, spans
+
+
+def written_spans(spans):
+    """SPANS as Emacs reads them."""
+    return "(%s)" % " ".join(
+        "(%s %s)" % (span[2], " ".join(map(str, span[:2] + span[3:])))
+        for span in spans)
 
 
 def roots_of(body):
@@ -241,16 +391,18 @@ def word_keys(word, form):
 
 
 def articles(bodies):
-    """The articles of BODIES as [ROOT, PAGE, ENTRIES], each of them once.
+    """The articles of BODIES as [ROOT, PAGE, ENTRIES, PAGES], each of them once.
 
     The Supplement to qaf and to the beginning of kaf is in the text twice, in an
     older state and in a corrected one.  The longer of two is kept."""
     out, known, page = [], {}, 1
     for body in bodies:
         for name, entries in roots_of(body):
-            article = [name, page, entries]
+            pages = []
+            article = [name, page, entries, pages]
             size = 0
             for entry in entries:
+                pages.append(page)
                 fill_in(name, entry)
                 size += len("".join("".join(entry.itertext()).split()))
                 for pb in entry.iter("pb"):
@@ -261,7 +413,7 @@ def articles(bodies):
             at, before = known.get((name, words), (None, 0))
             if at is not None and abs(size - before) <= 20 + size // 10:
                 if size > before:
-                    out[at][2] = entries
+                    out[at][2:] = entries, pages
                     known[name, words] = at, size
                 continue
             known[name, words] = len(out), size
@@ -275,26 +427,35 @@ def write(out, bodies):
         os.remove(out)
     db = sqlite3.connect(out)
     db.executescript(SCHEMA)
-    number = 0
-    for name, page, entries in articles(bodies):
-        at = db.execute("INSERT INTO root (root, page) VALUES (?,?)",
-                        (name, page)).lastrowid
-        db.executemany("INSERT INTO root_key VALUES (?,?,?)",
-                       [(key, rank, at) for key, rank in root_keys(name)])
-        for n, entry in enumerate(entries):
-            number += 1
+    roots, rows, sent = [], [], []
+    for name, page, entries, pages in articles(bodies):
+        at = len(roots) + 1
+        roots.append((at, name, page))
+        for n, (entry, begins) in enumerate(zip(entries, pages)):
             text, spans = entry_text(entry)
             form = re.sub(r"\.(?=\S)", ". ",
                           (entry.findtext(".//itype") or "").strip())
-            word = headword(entry)
-            db.execute("INSERT INTO entry VALUES (?,?,?,?,?,?,?)",
-                       (number, at, n, form, word, text, spans))
-            own = word_keys(word, form)
-            sent = {arabic_key("".join(o.itertext())) for o in entry.iter("orth")
-                    if o.get("type") == "arrow"} - set(own) - {""}
-            db.executemany("INSERT INTO word VALUES (?,?,?)",
-                           [(key, 0, number) for key in own]
-                           + [(key, 1, number) for key in sorted(sent)])
+            rows.append((len(rows) + 1, at, form, headword(entry), text, spans,
+                         (n, begins)))
+            sent.append({arabic_key("".join(o.itertext())) for o in entry.iter("orth")
+                         if o.get("type") == "arrow"} - {""})
+    references = References(rows, [root[:2] for root in roots])
+    db.executemany("INSERT INTO root VALUES (?,?,?)", roots)
+    db.executemany("INSERT INTO root_key VALUES (?,?,?)",
+                   [(key, rank, at) for at, name, _ in roots
+                    for key, rank in root_keys(name)])
+    for number, at, form, word, text, spans, (n, begins) in rows:
+        if re.match(r"See Supplement\W*(\[\d+\])?$", text):
+            text, spans = supplement(roots[at - 1][1], at, references)
+        else:
+            spans = references.resolve(number, text, spans)
+        db.execute("INSERT INTO entry VALUES (?,?,?,?,?,?,?,?)",
+                   (number, at, n, form, word, text, written_spans(spans), begins))
+        own = word_keys(word, form)
+        db.executemany("INSERT INTO word VALUES (?,?,?)",
+                       [(key, 0, number) for key in own]
+                       + [(key, 1, number)
+                          for key in sorted(sent[number - 1] - set(own))])
     db.executemany("INSERT INTO meta VALUES (?,?)", [
         ("from", "https://github.com/naveedulislam/lan"),
         ("licence", "CC BY-SA 3.0 US"),
@@ -341,6 +502,19 @@ bent.</hi> \uff1d <milestone unit="sense" n="1"/>-A2- And \u2193 <orth type="arr
                             '\u0623\u064e1\u06522\u064e3\u064e</orth></entryFree>')
     fill_in("\u062f\u0628\u0631", pattern)
     filled = headword(pattern)
+    # A REFERENCE by its vowels, to a form, through `X \u2193 with it', to a root.
+    rows = [(1, 1, "1", "\u0646\u064e\u0641\u064f\u0633\u064e", "", [], None),
+            (2, 1, "", "\u0646\u064e\u0641\u0652\u0633\u064c", "", [], None),
+            (3, 1, "", "\u0646\u064e\u0641\u064e\u0633\u064c", "", [], None),
+            (4, 1, "4", "\u0627\u0646\u0641\u0633", "", [], None)]
+    known = References(rows, [(1, "\u0646\u0641\u0633"), (2, "\u0635\u0639\u062f")])
+    said = ("\u2193 \u0646\u064e\u0641\u064e\u0633 see 4. \u0646\u064e\u0641\u0652\u0633"
+            " \u2193 \u0628\u0647 art. \u0635\u0639\u062f")
+    spans_of = [(m.start(), m.end(), "x" if said[m.start() - 2] == "\u2193" else "a")
+                for m in re.finditer("[\u0621-\u0652]+", said)]
+    references = [rows[t - 1][3] if t > 0 and t != 4 else str(t)
+                  for _, _, kind, *t in known.resolve(1, said, spans_of)
+                  if kind == "x" for t in t]
     twice = ET.fromstring("<TEI.2>%s</TEI.2>" % "".join(
         '<div2 type="root"><head>\u0642\u062f</head><entryFree><orth lang="ar">'
         "\u0642\u062f</orth> %s</entryFree></div2>" % said
@@ -351,7 +525,9 @@ bent.</hi> \uff1d <milestone unit="sense" n="1"/>-A2- And \u2193 <orth type="arr
         (text, "2 \u062f\u0628\u0651\u062e\u200e, aor. \u0640\u064f\u200e, He bent."
          "\n\uff1d And \u2193 \u0641\u0650\u064a\u0647\u0650\u200e."
          "\n  \u2015 [844] End."),
-        (spans.split(")")[:2], ["((n 0 1", " (h 2 6"]),
+        (spans[:2], [(0, 1, "n"), (2, 6, "h")]),
+        (references, ["\u0646\u064e\u0641\u064e\u0633\u064c", "4",
+                      "\u0646\u064e\u0641\u0652\u0633\u064c", "-2"]),
         (entry_text(groups[1][1][0])[0].split("x")[1], "\n    one\n    two"),
         (dict(root_keys("\u0639\u0628"))["\u0639\u0628\u0628"], 1),
         (dict(root_keys("\u0633\u0639\u0648 and \u0633\u0639\u0649")),

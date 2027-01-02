@@ -25,14 +25,14 @@
                       name (string-join entries))))
     (concat "<TEI.2>"
             (root "نفس"
-                  (entry "1" "نَفُسَ" "<hi rend=\"ital\">It was precious.</hi>")
+                  (entry "1" "نَفُسَ" "<hi rend=\"ital\">It was precious.</hi> See 2.")
                   (entry "2" "نفّسهُ" "see <orth type=\"arrow\" lang=\"ar\">نَفَسٌ</orth>.")
                   (entry nil "نَفْسٌ" "<hi rend=\"ital\">The soul.</hi>")
                   (entry nil "نَفَسٌ" "<hi rend=\"ital\">Breath.</hi> <pb n=\"7\"/>"))
             (root "قوى"
                   (entry "1" "قَوِىَ" "strong")
                   (entry nil "فُوَّةٌ" "<hi rend=\"ital\">Strength.</hi>"))
-            (root "عب" (entry "1" "عَبَّ" "drank; see <foreign lang=\"ar\">نَفْسٌ</foreign>"))
+            (root "عب" (entry "1" "عَبَّ" "drank; see <foreign lang=\"ar\">نَفْسٌ</foreign>, and art. <foreign lang=\"ar\">قوى</foreign>"))
             "</TEI.2>"))
   "The text of the invented lexicon.")
 
@@ -109,7 +109,7 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
     (classicist-lane-lookup "nafs")
     (with-current-buffer "*Lane*"
       (should (looking-at-p "نَفْسٌ"))
-      (should (string-search "Lane, p. 1" (buffer-string)))
+      (should (string-search "3 of 4   Lane, p. 1" (classicist-lane--header)))
       (should (eq 'italic (save-excursion (search-forward "The soul")
                                           (get-text-property (1- (point)) 'face))))
       (classicist-lane-next)
@@ -118,22 +118,57 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
       (classicist-lane-previous)
       (classicist-lane-previous)
       (should (looking-at-p "2 نفّسهُ"))
-      ;; WHAT IT SENDS TO, in the same article.
-      (forward-button 1)
-      (push-button)
-      (should (looking-at-p "نَفَسٌ"))
       (classicist-lane-next-root)
-      (should (string-search "Lane, p. 7" (buffer-string)))
+      (should (string-search "Lane, p. 7" (classicist-lane--header)))
       (classicist-lane-next-root)
       (should-error (classicist-lane-next-root) :type 'user-error)
-      ;; AND IN ANOTHER.
-      (goto-char (point-min))
-      (search-forward "see ")
-      (classicist-lane-follow)
-      (should (looking-at-p "نَفْسٌ"))
-      (classicist-lane-back)
-      (should (string-prefix-p "عب" (buffer-string)))
       (should-error (classicist-lane-lookup "ktb") :type 'user-error))))
+
+(ert-deftest classicist-lane-follows-links-and-comes-back ()
+  (classicist-lane-test--with
+    (classicist-lane-lookup "n f s")
+    (with-current-buffer "*Lane*"
+      ;; IN THE SAME ARTICLE, which is not written again.
+      (let ((ticks (buffer-chars-modified-tick)) link)
+        (classicist-lane-next-link)
+        (should (looking-at-p "2\\."))
+        (classicist-lane-next-link)
+        (should (looking-at-p "نَفَسٌ"))
+        (should (string-search "Breath" (classicist-lane--preview
+                                         (classicist-lane--place
+                                          (get-text-property
+                                           (point) 'classicist-lane-place)))))
+        (setq link (point))
+        (push-button)
+        (should (looking-at-p "نَفَسٌ\u200e Breath"))
+        (should (= ticks (buffer-chars-modified-tick)))
+        ;; BACK TO THE LINK and not to the head of its entry, and there again.
+        (classicist-lane-back)
+        (should (= link (point)))
+        (classicist-lane-forward)
+        (should (looking-at-p "نَفَسٌ\u200e Breath"))
+        (should-error (classicist-lane-forward) :type 'user-error)
+        (classicist-lane-back))
+      ;; THE NUMBER OF A FORM, and a word and a root elsewhere.
+      (goto-char (point-min))
+      (search-forward "See 2")
+      (backward-char)
+      (classicist-lane-follow)
+      (should (looking-at-p "2 نفّسهُ"))
+      (classicist-lane-lookup "`abb")
+      (let (link)
+        (search-forward "see ")
+        (setq link (point))
+        (classicist-lane-follow)
+        (should (looking-at-p "نَفْسٌ"))
+        (classicist-lane-back)
+        (should (= link (point)))
+        (should (equal "عب" classicist-lane--name)))
+      (search-forward "art. ")
+      (classicist-lane-follow)
+      (should (equal "قوى" classicist-lane--name))
+      ;; A NEW WAY taken from here ends the one that led on.
+      (should-not classicist-lane--after))))
 
 (ert-deftest classicist-lane-is-asked-from-the-arabic ()
   (classicist-lane-test--with
