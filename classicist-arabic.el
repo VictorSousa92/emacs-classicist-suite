@@ -1045,6 +1045,10 @@ Nothing where the feature `arabic\=' is asleep."
 (with-eval-after-load 'evil
   (evil-set-initial-state 'classicist-arabic-text-mode 'emacs))
 
+;; FROM THE AUTOLOADS, so that a browser opened from a note or a result has the
+;; key: `classicist.el' need not have been loaded for that, and with a deferred
+;; package it has not been.
+;;;###autoload
 (with-eval-after-load 'classicist-browser
   (classicist-arabic-install))
 

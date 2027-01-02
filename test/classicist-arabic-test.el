@@ -71,6 +71,35 @@
   "The buffer of the text ID."
   (classicist-arabic--buffer (car (classicist-arabic--texts "id = ?" id))))
 
+(ert-deftest classicist-arabic-test-key-when-lazy ()
+  "The browser has both Arabic keys where `classicist.el\=' was never loaded."
+  (let* ((directory (file-name-directory (locate-library "classicist-arabic")))
+         (autoloads (make-temp-file "autoloads" nil ".el"))
+         (emacs (expand-file-name invocation-name invocation-directory)))
+    (unwind-protect
+        (with-temp-buffer
+          (delete-file autoloads)
+          (loaddefs-generate directory autoloads)
+          ;; BY THEIR NAMES ALONE, as in an installed package: written from
+          ;; another directory they are paths.
+          (with-temp-file autoloads
+            (insert-file-contents autoloads)
+            (while (re-search-forward "\"\\.\\./[^\"\n]*/\\([^\"/\n]+\\)\"" nil t)
+              (replace-match "\"\\1\"")))
+          (apply #'call-process emacs nil t nil "-Q" "--batch"
+                 (append
+                  (mapcan (lambda (d) (and (stringp d) (list "-L" d)))
+                          (copy-sequence load-path))
+                  (list "--eval" "(setq load-prefer-newer t classicist-features '(texts lexica arabic))"
+                        "-l" autoloads "-l" "classicist-browser" "--eval"
+                        (concat "(princ (format \"<%s %s %s>\" (featurep 'classicist)"
+                                " (keymap-lookup classicist-browser-mode-map \"C-c C-v\")"
+                                " (keymap-lookup classicist-browser-mode-map \"C-c C-r\")))"))))
+          (should (string-search
+                   "<nil classicist-arabic-here classicist-glossga-here>"
+                   (buffer-string))))
+      (delete-file autoloads))))
+
 (ert-deftest classicist-arabic-test-letters ()
   "Letters alone, as `letters\=' of graeco-arabic-index.py has them."
   (should (equal (classicist-arabic--letters "Ὁ λόγος, καὶ 12") "ολογοσκαι")))

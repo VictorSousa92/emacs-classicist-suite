@@ -744,9 +744,15 @@ loads, and harmless when called again."
 (with-eval-after-load 'evil
   (evil-set-initial-state 'classicist-glossga-mode 'emacs))
 
-(dolist (feature '(classicist-lookup classicist-browser))
-  (with-eval-after-load feature
-    (classicist-glossga-install)))
+;; FROM THE AUTOLOADS, so that a browser or an entry opened from a note or a
+;; result has the key: `classicist.el' need not have been loaded for that, and with a deferred
+;; package it has not been.
+;;;###autoload
+(with-eval-after-load 'classicist-browser
+  (classicist-glossga-install))
+;;;###autoload
+(with-eval-after-load 'classicist-lookup
+  (classicist-glossga-install))
 
 (provide 'classicist-glossga)
 ;;; classicist-glossga.el ends here
