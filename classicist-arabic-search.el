@@ -486,18 +486,14 @@ each of the WORDS nil, or what it is found by: (lemma . ID) or (root . ROOT)."
 (defun classicist-arabic--places-of (text hits length)
   "HITS of TEXT, each LENGTH words, as (BLOCK START END WORDS LABEL).
 START and END are in WORDS, the block\='s own, and LABEL is the division."
-  (let* (;; A TEXT WITHOUT DIVISIONS is cited by its pages, and one without
-         ;; those by the leaves of its manuscript.
-         (kind (seq-find (lambda (kind)
-                           (classicist-arabic--select
-                            "SELECT 1 FROM mark WHERE text = ? AND kind = ? LIMIT 1"
-                            text kind))
-                         '("division" "page" "folio")))
-         (marks (vconcat
+  (let* ((marks (vconcat
+                 ;; NO FURTHER THAN THE LAST OF THEM: of a long text as a rule
+                 ;; the first few places are shown.
                  (classicist-arabic--select
                   (concat "SELECT block, at, label FROM mark WHERE text = ?"
-                          " AND kind = ? ORDER BY block, at")
-                  text kind)))
+                          " AND block <= ? AND kind = ? ORDER BY block, at")
+                  text (or (caar (last hits)) 0)
+                  (classicist-arabic--cited-by text))))
          (next 0) (label nil) (out nil)
          (block nil) (words nil) (number 0))
     (with-temp-buffer

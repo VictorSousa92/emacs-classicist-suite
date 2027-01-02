@@ -137,8 +137,14 @@ the browser; a Greek word is looked up in the LSJ."
 (defvar classicist-arabic--connection nil
   "The open database, as (FILE MODIFIED . HANDLE).")
 
-(defun classicist-arabic--select (query &rest values)
-  "The rows QUERY gives with VALUES, the database opened where it has to be."
+(defvar classicist-arabic--checked nil
+  "What was found open last, as (DATABASE . TIME), not to ask the disk each time.")
+
+(defvar classicist-arabic--kinds (make-hash-table :test #'eql)
+  "What each text is cited by, as `classicist-arabic--cited-by\\=' found it.")
+
+(defun classicist-arabic--open ()
+  "The open database, opened where it has to be."
   (unless (and (fboundp 'sqlite-available-p) (sqlite-available-p))
     (user-error "This Emacs cannot read SQLite: 29 or later, built with it"))
   (let ((file (classicist-arabic--file)))
@@ -152,9 +158,39 @@ the browser; a Greek word is looked up in the LSJ."
                    (sqlitep (cddr classicist-arabic--connection)))
         (when (sqlitep (cddr classicist-arabic--connection))
           (sqlite-close (cddr classicist-arabic--connection)))
+        (clrhash classicist-arabic--kinds)
         (setq classicist-arabic--connection
-              (cons file (cons modified (sqlite-open file)))))
-      (sqlite-select (cddr classicist-arabic--connection) query values))))
+              (cons file (cons modified (sqlite-open file))))
+        ;; READ FROM MEMORY where the system has it there already.
+        (ignore-errors
+          (sqlite-pragma (cddr classicist-arabic--connection)
+                         "mmap_size = 2147483648")))
+      (cddr classicist-arabic--connection))))
+
+(defun classicist-arabic--select (query &rest values)
+  "The rows QUERY gives with VALUES, the database opened where it has to be."
+  ;; WHETHER THE FILE IS STILL THE SAME is asked once a second: a search makes
+  ;; thousands of queries, and asking took as long as some of them.
+  (let ((now (float-time)) (handle (cddr classicist-arabic--connection)))
+    (unless (and (sqlitep handle)
+                 (equal classicist-arabic-database (car classicist-arabic--checked))
+                 (< 0 (- now (or (cdr classicist-arabic--checked) 0)) 1))
+      (setq handle (classicist-arabic--open)
+            classicist-arabic--checked (cons classicist-arabic-database now)))
+    (sqlite-select handle query values)))
+
+(defun classicist-arabic--cited-by (text)
+  "The kind of mark the text numbered TEXT is cited by, or nil.
+Its divisions; its pages where it has none; and the leaves of its manuscript
+where it has neither."
+  (let ((known (gethash text classicist-arabic--kinds 'unknown)))
+    (if (not (eq known 'unknown)) known
+      (let ((kinds (mapcar #'car (classicist-arabic--select
+                                  "SELECT DISTINCT kind FROM mark WHERE text = ?"
+                                  text))))
+        (puthash text (seq-find (lambda (kind) (member kind kinds))
+                                '("division" "page" "folio"))
+                 classicist-arabic--kinds)))))
 
 (defconst classicist-arabic--columns
   '(:id :name :work :language :kind :author :title :english :translator :date
@@ -718,12 +754,19 @@ In their order; and not asked where there is only one."
                    nil t)))
       (or (cdr (assoc chosen rows)) (user-error "Nothing chosen")))))
 
+(defvar classicist-arabic--author-keys (make-hash-table :test #'equal)
+  "What each author is put in order by, once made.")
+
 (defun classicist-arabic--author-key (author)
   "What AUTHOR is put in order by: no marks, no article, and no `ps-\='.
 So `ps-Aristotle\=' follows Aristotle, and al-Fārābī is under F."
-  (let ((bare (classicist-glossga--bare (downcase (or author "")))))
-    (concat (replace-regexp-in-string "\\`\\(?:[ʿʾ]\\|ps-\\|al-\\)+" "" bare)
-            (and (string-prefix-p "ps-" bare) " ps"))))
+  (or (gethash author classicist-arabic--author-keys)
+      (puthash
+       author
+       (let ((bare (classicist-glossga--bare (downcase (or author "")))))
+         (concat (replace-regexp-in-string "\\`\\(?:[ʿʾ]\\|ps-\\|al-\\)+" "" bare)
+                 (and (string-prefix-p "ps-" bare) " ps")))
+       classicist-arabic--author-keys)))
 
 (defun classicist-arabic--ask-corpus ()
   "The Arabic texts of one corpus, which is asked for where there are two."

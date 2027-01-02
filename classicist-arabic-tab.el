@@ -163,15 +163,9 @@ Those of AUTHOR alone where one is given."
                     (classicist-arabic--texts "language = 'ar' AND author = ?" author)
                   (classicist-arabic--texts "language = 'ar'")))))
     (if author texts
-      ;; WHAT EACH IS PUT IN ORDER BY is made once for an author, and not at
-      ;; every comparison.
-      (let ((keys (make-hash-table :test #'equal)))
-        (dolist (text texts)
-          (let ((name (plist-get text :author)))
-            (unless (gethash name keys)
-              (puthash name (classicist-arabic--author-key name) keys))))
-        (seq-sort-by (lambda (text) (gethash (plist-get text :author) keys))
-                     #'string< texts)))))
+      (seq-sort-by (lambda (text)
+                     (classicist-arabic--author-key (plist-get text :author)))
+                   #'string< texts))))
 
 (defun classicist-arabic-tab--authors (type)
   "The authors of the corpus TYPE, as the authors pane has them."
@@ -351,16 +345,11 @@ first of TERMS has to appear."
 
 (defun classicist-arabic-tab--marks (text)
   "The divisions of TEXT as it is cited, a vector of (BLOCK AT LABEL).
-Its pages where it has none, and the leaves of the manuscript without those."
-  (let ((kind (seq-find (lambda (kind)
-                          (classicist-arabic--select
-                           "SELECT 1 FROM mark WHERE text = ? AND kind = ? LIMIT 1"
-                           text kind))
-                        '("division" "page" "folio"))))
-    (vconcat (classicist-arabic--select
-              (concat "SELECT block, at, label FROM mark WHERE text = ?"
-                      " AND kind = ? ORDER BY block, at")
-              text kind))))
+Of which kind, `classicist-arabic--cited-by\\=' says."
+  (vconcat (classicist-arabic--select
+            (concat "SELECT block, at, label FROM mark WHERE text = ?"
+                    " AND kind = ? ORDER BY block, at")
+            text (classicist-arabic--cited-by text))))
 
 (defun classicist-arabic-tab--label (marks block at)
   "The last label of MARKS at or before the letter AT of BLOCK, or nil."
@@ -432,8 +421,9 @@ Its pages where it has none, and the leaves of the manuscript without those."
 (defun classicist-arabic-tab--step (job)
   "Write the next passages of JOB, until a moment has passed.
 Nil where there are no more.  JOB is a plist, which is changed."
-  (let ((until (+ (float-time) 0.06)) (going t))
-    (while (and going (< (float-time) until))
+  (let ((until (+ (float-time) 0.15)) (going t))
+    ;; LONGER THAN A KEY SHOULD WAIT, and so cut short by one.
+    (while (and going (< (float-time) until) (not (input-pending-p)))
       (cond
        ((plist-get job :passages)
         (let* ((passage (pop (plist-get job :passages)))
