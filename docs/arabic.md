@@ -134,7 +134,7 @@ and `classicist-arabic-show-pages` whether the pages of the editions are shown.
 
 | From | Key | What it searches |
 |---|---|---|
-| anywhere | `M-x classicist-arabic-search`, or `sa` in the menu | all the Arabic texts (with `C-u`, those of one author) |
+| anywhere | `M-x classicist-arabic-search`, or `sA` in the menu | all the Arabic texts (with `C-u`, those of one author) |
 | an Arabic text | `s` | the same, the word at point being offered |
 
 A word is looked for, or several that follow each other. It is typed in Arabic

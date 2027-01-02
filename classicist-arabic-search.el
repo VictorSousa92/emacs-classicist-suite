@@ -1086,10 +1086,10 @@ The lemma is the likeliest of those that what was typed can be."
   (when (and (classicist-feature-p 'arabic)
              (get 'diogenes 'transient--prefix)
              (fboundp 'transient-append-suffix)
-             (not (ignore-errors (transient-get-suffix 'diogenes "sa"))))
+             (not (ignore-errors (transient-get-suffix 'diogenes "sA"))))
     (ignore-errors
       (transient-append-suffix 'diogenes "sm"
-        '("sa" "Search the Arabic translations"
+        '("sA" "Search the Arabic translations"
           classicist-arabic-search)))))
 
 (add-hook 'classicist-menu-defined-hook

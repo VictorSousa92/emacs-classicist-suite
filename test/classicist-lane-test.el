@@ -152,5 +152,27 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
                        classicist-glossga-mode-map))
       (should (eq #'classicist-lane-here (keymap-lookup map "L"))))))
 
+;; EVERY FEATURE AWAKE, where two modules may want the same key and the second
+;; gives way without a word.
+(ert-deftest classicist-lane-menu-has-all-the-arabic ()
+  ;; ANY FOLDER WILL DO for Diogenes, which the base only wants named.
+  (defvar diogenes-path)
+  (unless (bound-and-true-p diogenes-path)
+    (setq diogenes-path temporary-file-directory))
+  (skip-unless (and (require 'transient nil t) (require 'diogenes nil t)
+                    (require 'classicist nil t)))
+  (let ((classicist-features
+         '(texts lexica lemmata dictionaries diorisis treebank tei-corpora books
+           notes windows arabic)))
+    (classicist-define-menu)
+    (pcase-dolist (`(,key . ,command)
+                   '(("sA" . classicist-arabic-search)
+                     ("ba" . classicist-arabic-open)
+                     ("la" . classicist-glossga-lookup)
+                     ("ln" . classicist-lane-lookup)))
+      (should (string-search (symbol-name command)
+                             (format "%S" (transient-get-suffix
+                                           'diogenes key)))))))
+
 (provide 'classicist-lane-test)
 ;;; classicist-lane-test.el ends here
