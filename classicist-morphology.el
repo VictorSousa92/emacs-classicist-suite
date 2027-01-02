@@ -26,7 +26,14 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'seq)
-(require 'shr)                          ; for the shr-h1/h2/h3 faces used below
+
+;; FOR ITS FACES ONLY, `shr-h1\=' to `shr-h3\=', and so not before the menu is
+;; up: shr brings url, mail and image code with it, a good part of the time
+;; the first `M-x diogenes\=' takes.  A heading drawn before it has loaded takes
+;; its look when it has, a face being looked up at each redisplay.
+(unless (or noninteractive (featurep 'shr))
+  (run-with-idle-timer 1 nil #'require 'shr nil t))
+
 (require 'diogenes-lisp-utils)
 (require 'classicist-variants)  ; the spellings a word might be keyed under
 (require 'classicist-lexicon)   ; reading a dictionary file

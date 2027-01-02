@@ -1542,5 +1542,33 @@ number given is taken as it is."
                 (should (equal (apply #'concat (reverse given)) wanted)))
             (when (process-live-p process) (delete-process process))))))))
 
+;;;; What the first menu loads
+
+(ert-deftest classicist-search-test-menu-without-org ()
+  "Loading the browser and the note keys brings neither org nor shr with it."
+  (let ((answer
+         (with-temp-buffer
+           (apply #'call-process
+                  (expand-file-name invocation-name invocation-directory)
+                  nil t nil "-Q" "--batch"
+                  (append (mapcan (lambda (dir) (list "-L" dir))
+                                  (seq-filter #'file-directory-p load-path))
+                          (list "--eval"
+                                (prin1-to-string
+                                 `(progn
+                                    (setq diogenes-path ,temporary-file-directory
+                                          classicist-features (quote (texts notes)))
+                                    (require 'classicist-browser)
+                                    (require 'classicist-morphology)
+                                    (require 'diogenes-org-keys)
+                                    (diogenes-org-install-keys)
+                                    (princ (list 'loaded (featurep 'org)
+                                                 (featurep 'shr)
+                                                 (keymap-lookup
+                                                  classicist-browser-mode-map
+                                                  diogenes-org-note-key))))))))
+           (buffer-string))))
+    (should (string-search "(loaded nil nil diogenes-org-note)" answer))))
+
 (provide 'classicist-search-test)
 ;;; classicist-search-test.el ends here
