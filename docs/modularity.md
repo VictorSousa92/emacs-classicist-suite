@@ -28,7 +28,7 @@ one symbol to the list, with nothing to install.
 | `books` | a work opened at one of its books, *Theta* for `1045b27`. The corpora do not know books; the text carries their titles, and the suite reads them |
 | `notes` | the org commands: a note on a passage, and what has been said about the lines on screen |
 | `phi-notes` | the same three functions in [phi-notes][phi], with markdown, a frontmatter and wikilinks. An alternative to `notes`, not an addition |
-| `arabic` | what the mediaeval Arabic translators put for a Greek word, from the Glossarium Graeco-Arabicum, the Arabic translations read beside the Greek, works of the Arabic philosophers, and Lane's lexicon ([its page](arabic.md)) |
+| `arabic` | what the mediaeval Arabic translators put for a Greek word, from the Glossarium Graeco-Arabicum, the Arabic translations read beside the Greek, works of Arabic philosophy, medicine and theology, and Lane's lexicon ([its page](arabic.md)) |
 | `windows` | the suite placing buffers, instead of leaving that to the existing arrangement |
 
 ### Four need another

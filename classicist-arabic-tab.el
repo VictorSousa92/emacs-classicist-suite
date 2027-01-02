@@ -152,15 +152,26 @@ Those come first that INPUT can be a form of."
 
 ;;;; Authors and works
 
-(defun classicist-arabic-tab--texts (type)
-  "The Arabic texts of the corpus TYPE, `arabic\\=' or `openiti\\=', in order."
-  (seq-sort-by
-   (lambda (text) (classicist-arabic--author-key (plist-get text :author)))
-   #'string<
-   (seq-filter (lambda (text)
-                 (eq (equal type "openiti")
-                     (and (classicist-arabic--openiti-p text) t)))
-               (classicist-arabic--texts "language = 'ar'"))))
+(defun classicist-arabic-tab--texts (type &optional author)
+  "The Arabic texts of the corpus TYPE, `arabic\\=' or `openiti\\=', in order.
+Those of AUTHOR alone where one is given."
+  (let ((texts (seq-filter
+                (lambda (text)
+                  (eq (equal type "openiti")
+                      (and (classicist-arabic--openiti-p text) t)))
+                (if author
+                    (classicist-arabic--texts "language = 'ar' AND author = ?" author)
+                  (classicist-arabic--texts "language = 'ar'")))))
+    (if author texts
+      ;; WHAT EACH IS PUT IN ORDER BY is made once for an author, and not at
+      ;; every comparison.
+      (let ((keys (make-hash-table :test #'equal)))
+        (dolist (text texts)
+          (let ((name (plist-get text :author)))
+            (unless (gethash name keys)
+              (puthash name (classicist-arabic--author-key name) keys))))
+        (seq-sort-by (lambda (text) (gethash (plist-get text :author) keys))
+                     #'string< texts)))))
 
 (defun classicist-arabic-tab--authors (type)
   "The authors of the corpus TYPE, as the authors pane has them."
@@ -170,10 +181,20 @@ Those come first that INPUT can be a form of."
 
 (defun classicist-arabic-tab--works (type author)
   "The works of AUTHOR in the corpus TYPE, as the authors pane has them."
-  (cl-loop for text in (classicist-arabic-tab--texts type)
-           when (equal author (plist-get text :author))
+  (cl-loop for text in (classicist-arabic-tab--texts type author)
            collect (list (classicist-arabic-tab--title text)
                          (plist-get text :name))))
+
+(defun classicist-arabic-tab--subjects (type)
+  "The subjects of the corpus TYPE, each with its authors and their works."
+  (mapcar (pcase-lambda (`(,subject . ,texts))
+            (cons subject
+                  (mapcar (pcase-lambda (`(,author . ,those))
+                            (cons author (mapcar (lambda (text) (plist-get text :name))
+                                                 those)))
+                          (seq-group-by (lambda (text) (plist-get text :author))
+                                        texts))))
+          (classicist-arabic--subjects-of (classicist-arabic-tab--texts type))))
 
 (defun classicist-arabic-tab--title (text)
   "The title of TEXT, and of which translation or edition it is."
@@ -681,6 +702,7 @@ one, and a click on a word looks it up.
    :candidates #'classicist-arabic-tab--candidates
    :authors (lambda () (classicist-arabic-tab--authors type))
    :works (lambda (author) (classicist-arabic-tab--works type author))
+   :subjects (lambda () (classicist-arabic-tab--subjects type))
    :run #'classicist-arabic-tab--run
    :stop #'classicist-arabic-tab--stop
    :resume #'classicist-arabic-tab--resume

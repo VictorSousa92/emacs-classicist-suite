@@ -32,8 +32,9 @@
 ;; places the way is reckoned by length, which comes near and is not exact: in
 ;; a long chapter the sentence sought may be some lines off.
 ;;
-;; THE PHILOSOPHERS WHO READ THEM, al-Kindi, al-Farabi, Avicenna and Averroes, are
-;; in the same file, from OpenITI.  They have no Greek, and are read and searched
+;; THOSE WHO READ THEM, al-Kindi, al-Farabi, Avicenna, Averroes, the physicians and
+;; the theologians, are in the same file, from OpenITI, each work under a subject
+;; (`classicist-arabic--subjects\=').  They have no Greek, and are read and searched
 ;; as the translations are.  Their chapters have names and are marks of the kind
 ;; `heading\=', since the numbers the other texts count theirs by are not there.
 ;;
@@ -157,8 +158,25 @@ the browser; a Greek word is looked up in the LSJ."
 
 (defconst classicist-arabic--columns
   '(:id :name :work :language :kind :author :title :english :translator :date
-    :edition :source :licence)
+    :edition :source :licence :subject)
   "What a text is known by, in the order `classicist-arabic--texts\=' asks.")
+
+(defun classicist-arabic--subject-column ()
+  "What to ask for a text\\='s subject: an older file has none."
+  (if (classicist-arabic--select
+       "SELECT 1 FROM pragma_table_info('text') WHERE name = 'subject'")
+      "subject" "NULL"))
+
+(defconst classicist-arabic--subjects
+  '("Philosophy" "Medicine" "Sciences" "Theology" "Sufism and ethics"
+    "Sources on the translators")
+  "The subjects of the works from OpenITI, in the order they are offered in.")
+
+(defun classicist-arabic--subjects-of (texts)
+  "TEXTS by their subjects, as ((SUBJECT . TEXTS) ...); none has no subject."
+  (let ((by (seq-group-by (lambda (text) (plist-get text :subject)) texts)))
+    (delq nil (mapcar (lambda (subject) (assoc subject by))
+                      classicist-arabic--subjects))))
 
 (defun classicist-arabic--texts (&optional where &rest values)
   "The texts WHERE holds with VALUES, or all, as plists."
@@ -166,7 +184,8 @@ the browser; a Greek word is looked up in the LSJ."
    (lambda (row) (cl-mapcan #'list classicist-arabic--columns row))
    (apply #'classicist-arabic--select
           (concat "SELECT id, name, work, language, kind, author, title,"
-                  " english, translator, date, edition, source, licence"
+                  " english, translator, date, edition, source, licence, "
+                  (classicist-arabic--subject-column)
                   " FROM text " (and where (concat "WHERE " where))
                   " ORDER BY author, title, work, kind, name")
           values)))
@@ -712,11 +731,25 @@ So `ps-Aristotle\=' follows Aristotle, and al-Fārābī is under F."
          (openiti (seq-filter #'classicist-arabic--openiti-p texts))
          (parallel (seq-remove #'classicist-arabic--openiti-p texts)))
     (if (not (and openiti parallel)) texts
+      (let ((chosen (classicist-arabic--choose
+                     "Corpus: "
+                     (list (cons (concat "Parallel Greek-Arabic (Digital Corpus"
+                                         " for Graeco-Arabic Studies)")
+                                 parallel)
+                           (cons "OpenITI (works written in Arabic)" openiti)))))
+        (if (eq chosen openiti) (classicist-arabic--ask-subject openiti)
+          chosen)))))
+
+(defun classicist-arabic--ask-subject (texts)
+  "Those of TEXTS on one subject, which is asked for where there are several."
+  (let ((subjects (classicist-arabic--subjects-of texts)))
+    (if (null (cdr subjects)) texts
       (classicist-arabic--choose
-       "Corpus: "
-       (list (cons "Parallel Greek-Arabic (Digital Corpus for Graeco-Arabic Studies)"
-                   parallel)
-             (cons "OpenITI (Arabic philosophers)" openiti))))))
+       "Subject: "
+       (cons (cons (format "All (%d works)" (length texts)) texts)
+             (mapcar (pcase-lambda (`(,subject . ,those))
+                       (cons (format "%s (%d)" subject (length those)) those))
+                     subjects))))))
 
 (defun classicist-arabic--ask ()
   "An Arabic text: the corpus is asked for, the author, the work, the version.

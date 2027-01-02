@@ -18,10 +18,12 @@ WHAT IS TAKEN.  Every Arabic text, and the Greek of those works that have an
 Arabic one: some hundred and fifty files, fetched one at a time in two or
 three minutes.  The corpus's other Greek texts are in the TLG.
 
-THE PHILOSOPHERS WHO READ THEM.  Works of al-Kindi, al-Farabi, Avicenna and
-Averroes, one copy of each, come from OpenITI, whose releases are under CC
-BY-NC-SA 4.0.  OPENITI below says which, and from which state of its files; what
-it marks as uncorrected OCR is not among them.
+THOSE WHO READ THEM.  Some four hundred and thirty works in Arabic, of
+philosophy, medicine, the sciences, theology, Sufism and ethics, and on the
+translators, come from OpenITI, one copy of each; its releases are under CC
+BY-NC-SA 4.0.  OPENITI below and openiti-list.tsv beside this file say which, and
+from which state of its files; what it marks as uncorrected OCR is not among
+them.  `--openiti few' takes the 35 of OPENITI alone, `--openiti none' nothing.
 
 THE GRAMMAR.  Camel Morph MSA, of New York University Abu Dhabi, under CC BY
 4.0, is a dictionary of Arabic stems with what may stand before and after each.
@@ -40,9 +42,12 @@ Two texts of one work have divisions or pages in common, and those are what
 lets one be read beside the other.
 """
 
+import array
 import html
 import http.client
+import itertools
 import json
+import multiprocessing
 import os
 import re
 import sqlite3
@@ -51,6 +56,7 @@ import time
 import unicodedata
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 SITE = "https://www.graeco-arabic-studies.org"
 TRIES = 4
@@ -60,7 +66,8 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE text (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE, work TEXT, language TEXT,
   kind TEXT, author TEXT, title TEXT, english TEXT, greek TEXT, arabic TEXT,
-  translator TEXT, date TEXT, edition TEXT, source TEXT, licence TEXT);
+  translator TEXT, date TEXT, edition TEXT, source TEXT, licence TEXT,
+  subject TEXT);
 CREATE TABLE block (
   text INTEGER, n INTEGER, kind TEXT, words TEXT,
   PRIMARY KEY (text, n)) WITHOUT ROWID;
@@ -347,18 +354,51 @@ class Morphology:
         return common or lemmas
 
 
+AT_WORK = None
+
+
+def spread(function, things, size):
+    """FUNCTION of each of THINGS, in their order, SIZE of them to a process.
+
+    In half the processors, at most eight, where a process can be a copy of this
+    one; elsewhere one after another."""
+    global AT_WORK
+    AT_WORK, things = function, iter(things)
+    workers = min(8, (os.cpu_count() or 1) // 2)
+    if workers < 2 or "fork" not in multiprocessing.get_all_start_methods() \
+            or sys.platform == "darwin":
+        yield from map(function, things)
+        return
+    with multiprocessing.get_context("fork").Pool(workers) as pool:
+        # SOME AT A TIME, or all the texts would wait in memory.
+        while some := list(itertools.islice(things, size * workers * 4)):
+            yield from pool.map(at_work, some, size)
+
+
+def at_work(thing):
+    """What `spread' was given, of THING: a process can only be sent a name."""
+    return AT_WORK(thing)
+
+
 def write_words(db, rows, morphology):
-    """ROWS of Arabic, as (TEXT, BLOCK, WORDS), by their words into DB."""
+    """ROWS of Arabic, as (TEXT, BLOCK, WORDS), by their words into DB.
+
+    ROWS come in order.  A place is held as one number in an array of its
+    word's: thirty million of them as tuples would take gigabytes."""
     numbers, places = {}, []
     for text, block, words in rows:
         for n, word in enumerate(arabic_words(words)):
             if word[1] != ".":
-                places.append((numbers.setdefault(word, len(numbers) + 1),
-                               text, block, n))
+                number = numbers.setdefault(word, len(numbers) + 1)
+                if number > len(places):
+                    places.append(array.array("Q"))
+                places[number - 1].append(text << 48 | block << 24 | n)
     db.executemany("INSERT INTO word VALUES (?,?,?)",
                    [(n, spelled, key) for (spelled, key), n in numbers.items()])
-    places.sort()
-    db.executemany("INSERT INTO place VALUES (?,?,?,?)", places)
+    db.executemany("INSERT INTO place VALUES (?,?,?,?)",
+                   ((word, at >> 48, at >> 24 & 0xffffff, at & 0xffffff)
+                    for word, those in enumerate(places, 1) for at in those))
+    del places
     if not morphology:
         return
     numbered = {}
@@ -373,8 +413,9 @@ def write_words(db, rows, morphology):
                           for pair, table in enumerate(("AB", "BC", "AC"))
                           for one, others in morphology.tables[table].items()
                           for other in others))
-    forms = [(lemma, n) for (spelled, key), n in numbers.items()
-             for lemma in morphology.analyse(spelled, key)]
+    forms = [(lemma, n) for n, lemmas in zip(numbers.values(), spread(
+                 lambda word: sorted(morphology.analyse(*word)), numbers, 2000))
+             for lemma in lemmas]
     forms.sort()
     db.executemany("INSERT INTO form VALUES (?,?)", forms)
     db.executemany(
@@ -618,28 +659,57 @@ OPENITI = [
     (AVERROES, "TalkhisShicrLiAristutalis.GRAR000032-ara1",
      "Tal\u1e2b\u012b\u1e63 kit\u0101b al-\u0161i\u02bfr", "Middle commentary on the Poetics",
      "ed. Badaw\u012b 1953")]
+# AND MANY MORE, a work on a line, in a file beside this one, which
+# tools/openiti-list.py makes: its subject, its century and the state of that
+# century's files, the file, the author, the title, the same in Arabic.
+OPENITI_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "openiti-list.tsv")
 # WHERE OPENITI HAS EACH FROM, by the letters before the number of the file.
 LIBRARIES = {"ALCorpus": "Arabic and Latin Corpus, W\u00fcrzburg",
+             "ArabCommAph": "Arabic Commentaries on the Hippocratic Aphorisms, Manchester",
              "DARE": "Digital Averroes Research Environment, Cologne",
              "GRAR": "A Digital Corpus for Graeco-Arabic Studies",
+             "LAL": "Library of Arabic Literature",
              "MP": "muslimphilosophy.com", "JK": "al-\u01e6\u0101mi\u02bf al-kab\u012br",
-             "Shamela": "al-Maktabah al-\u0161\u0101milah", "Hindawi": "Hindawi",
+             "PAL": "Ptolemaeus Arabus et Latinus, Munich",
+             "SAWS": "Sharing Ancient Wisdoms",
+             "Sham": "al-Maktabah al-\u0161\u0101milah", "Hindawi": "Hindawi",
+             "Shia": "Shia Online Library",
              "EShia": "eShia", "Rafed": "Rafed", "PV": "Rafed"}
 
 
-def openiti():
-    """The texts of OPENITI, as `listing' has those of the site."""
+def library_of(version):
+    """Whom OpenITI has the file VERSION from; `ShamAY1' is as `Sham1'."""
+    letters = re.match("[A-Za-z]+", version)[0]
+    while letters and letters not in LIBRARIES:
+        letters = letters[:-1]
+    return LIBRARIES.get(letters, "OpenITI")
+
+
+def openiti(few=False):
+    """The texts of OPENITI, as `listing' has those of the site.
+
+    And those of OPENITI_LIST, but with FEW."""
+    those = [("Philosophy", century, OPENITI_AT[century], who + "." + file,
+              author, title, english, None, edition)
+             for (century, who, author), file, title, english, edition in OPENITI]
+    if not few:
+        with open(OPENITI_LIST, encoding="utf-8") as file:
+            for line in file:
+                subject, at, name, author, title, arabic, _ = line.rstrip("\n").split("\t")
+                those.append((subject, *at.split("@"), name, author, title,
+                              None, arabic, None))
     found = {}
-    for (century, who, author), file, title, english, edition in OPENITI:
-        book, version = file.split(".")[:2]
-        library = LIBRARIES[re.match("[A-Za-z]+", version)[0]]
-        found["openiti-%s.%s" % (who, file)] = {
-            "path": "%s/%s/%s/data/%s/%s.%s/%s.%s" % (
-                OPENITI_SITE, century, OPENITI_AT[century],
-                who, who, book, who, file),
+    for subject, century, commit, file, author, title, english, arabic, edition in those:
+        who, book, version = file.split(".")[:3]
+        library = library_of(version)
+        found["openiti-" + file] = {
+            "path": "%s/%s/%s/data/%s/%s.%s/%s" % (
+                OPENITI_SITE, century, commit, who, who, book, file),
             "work": "openiti_%s.%s" % (who, book), "author": author,
-            "title": title, "english": english, "edition": edition or library,
-            "source": "OpenITI, %s.%s, from %s" % (who, file, library)}
+            "title": title, "english": english, "arabic": arabic,
+            "edition": edition or library, "subject": subject,
+            "source": "OpenITI, %s, from %s" % (file, library)}
     return found
 
 
@@ -651,10 +721,23 @@ class Marked:
     ends; here a page is where it begins."""
 
     licence = OPENITI_LICENCE
-    PAGE = re.compile(r"PageV(\d+)P(\d+)")
-    # ITS OWN MARKS, pictures, and the numbers of notes that it does not have.
-    NOISE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|\bms\d+\b|</?\w+[^<>\n]*>|@QUR@"
+    # A LEAF OF A MANUSCRIPT has two, 12A and 12B.
+    PAGE = re.compile(r"PageV(\d+)P(\d+)([A-Z]?)")
+    # ITS OWN MARKS, pictures, and the numbers of notes that it does not have; a
+    # link may go on over the end of a line.  And the notes of an editor, below a
+    # line at the foot of a page.
+    NOISE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|\bms\d+\b|</?[A-Za-z]\w*[^<>]{0,400}>"
+                       r"|@QUR(?:@|\d+)|@NUM@|\$[A-Z]+_[A-Z]+\$|PageV(?!\d+P\d)[A-Z]\w*"
+                       r"|(?:Note|PageBeg)V\w+|\bQS\d+V\d+|&?\b[lg]t;"
+                       r"|(?<=\| )(?:AUTO|CHECK)\b|^# \u00ac__[\s\S]*?(?=PageV\d|\Z)"
                        r"|^###MOVED###.*$|\|PARATEXT\||\((?:\d+)\)", re.M)
+    # THE QURAN between its own brackets, a verse's halves apart, and what
+    # some libraries put for the end of a line.
+    SIGNS = ((re.compile("@QB@"), " \ufd3f"), (re.compile("@QE@"), "\ufd3e "),
+             (re.compile(r"%~%|(?<![\d%])%(?![\d%])"), "*"),
+             (re.compile(r"[|\u00ac\u2310^&_]|#\d*|(?<!\S)[$@]+(?!\S)"), " "))
+    # HOW LONG A PARAGRAPH may be: some files have a whole book as one.
+    LONG = 12000
 
     def __init__(self, data):
         whole = data.decode("utf-8-sig")
@@ -668,9 +751,9 @@ class Marked:
             lambda m: m[0] if numbered and m[0][0] == "(" else "", body)
         pages = [m for m in self.PAGE.finditer(body) if int(m[2])]
         several = len({int(m[1]) for m in pages}) > 1
-        self.pages = [("page", "%d.%d" % (int(m[1]), int(m[2])),
-                       ("%d, p. %d" if several else "p. %.0s%d")
-                       % (int(m[1]), int(m[2]))) for m in pages]
+        self.pages = [("page", "%d.%d%s" % (int(m[1]), int(m[2]), m[3].lower()),
+                       ("%d, p. %d%s" if several else "p. %.0s%d%s")
+                       % (int(m[1]), int(m[2]), m[3].lower())) for m in pages]
         self.waiting = self.pages[:1]
         self.turned = 1
         self.words, self.kind, self.broken, self.depth = "", "p", False, []
@@ -686,12 +769,13 @@ class Marked:
             line = re.sub(r"^[\s*]+|\s\*+(?=\s)", " ", head[2])
         elif line.startswith("#"):
             said = re.match(r"# \[(\d+)\] Textus/Commentum", line)
-            line = line.lstrip("#").lstrip(" |")
+            entry = line.startswith("##")
+            line = line.lstrip("#").lstrip(" |$~")
             if said:
                 self.close()
                 self.kind, self.level, line = "head", 9, "T. " + said[1]
             elif not re.fullmatch(r"[\s\d]*(?:PageV\d+P\d+)?[\s\d]*", line):
-                if not self.broken:
+                if entry or not self.broken:
                     self.close()
                 self.broken = False
         elif line.startswith("~~"):
@@ -703,16 +787,20 @@ class Marked:
             self.add(line[at:page.start()])
             at = page.end()
             if int(page[2]):
+                if self.kind == "p" and len(self.words) > self.LONG:
+                    self.close()
                 self.waiting += self.pages[self.turned:self.turned + 1]
                 self.turned += 1
                 # A PARAGRAPH THAT GOES ON over the page begins again in some.
-                self.broken = (self.kind == "p" and bool(self.words)
+                self.broken = (self.kind == "p" and bool(self.words.strip())
                                and self.words.rstrip()[-1] not in ".:!\u061f?\u061b")
         self.add(line[at:])
         if head and self.words.strip():
             self.close()
 
     def add(self, words):
+        for sign, other in self.SIGNS:
+            words = sign.sub(other, words)
         words = " ".join(words.split())
         if not words:
             return
@@ -737,7 +825,7 @@ class Marked:
                 len(self.blocks), 0, "heading",
                 ".".join(str(n) for n in self.depth if n),
                 words if len(words) < 60
-                else words[:words.rindex(" ", 0, 60)] + " \u2026"))
+                else words[:60].rsplit(" ", 1)[0] + " \u2026"))
         self.blocks.append((kind, words))
 
 
@@ -798,15 +886,26 @@ def ask(path):
     raise RuntimeError("%s: %s" % (path, last))
 
 
+def read(file):
+    """The text of FILE, (NAME, DATA), as (NAME, TEXT, None), or what is wrong."""
+    name, data = file
+    try:
+        return name, (Marked if name.startswith("openiti-") else Text)(data), None
+    except (ET.ParseError, ValueError) as problem:
+        return name, None, str(problem)
+
+
 def write(out, files, found, morphology=None):
     """FILES, as (NAME, DATA), into a database at OUT, with the MORPHOLOGY."""
     db = sqlite3.connect(out)
+    # NO JOURNAL: what is cut short is made anew, under a name of its own.
+    db.execute("PRAGMA journal_mode = OFF")
+    db.execute("PRAGMA synchronous = OFF")
     db.executescript(SCHEMA)
-    unread, arabic = [], []
-    for name, data in files:
-        try:
-            text = (Marked if name.startswith("openiti-") else Text)(data)
-        except (ET.ParseError, ValueError) as problem:
+    unread, several = [], False
+    for name, text, problem in spread(read, files, 2):
+        several = several or name.startswith("openiti-")
+        if problem:
             unread.append((name, problem))
             continue
         said = found.get(name) or {}
@@ -816,12 +915,13 @@ def write(out, files, found, morphology=None):
         cursor = db.execute(
             "INSERT INTO text (name, work, language, kind, author, title,"
             " english, greek, arabic, translator, date, edition, source,"
-            " licence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " licence, subject) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, work, language, kind, said.get("author"),
              said.get("title") or titles.get("la") or name,
-             said.get("english"), titles.get("gr"), titles.get("ar"),
+             said.get("english"), titles.get("gr"),
+             titles.get("ar") or said.get("arabic"),
              said.get("translator"), said.get("date"), said.get("edition"),
-             said.get("source"), text.licence))
+             said.get("source"), text.licence, said.get("subject")))
         key = cursor.lastrowid
         db.executemany("INSERT INTO block VALUES (?,?,?,?)",
                        [(key, n, k, w)
@@ -830,18 +930,19 @@ def write(out, files, found, morphology=None):
             db.executemany("INSERT INTO greek VALUES (?,?,?)",
                            [(key, n, letters(w))
                             for n, (k, w) in enumerate(text.blocks)])
-        else:
-            arabic += [(key, n, w) for n, (k, w) in enumerate(text.blocks)]
         db.executemany("INSERT INTO mark VALUES (?,?,?,?,?,?)",
                        [(key,) + m for m in text.marks])
-    write_words(db, arabic, morphology)
+    # THE WORDS FROM THE TABLE, so that the texts are not all held at once.
+    write_words(db, db.execute(
+        "SELECT text, n, words FROM block WHERE text IN"
+        " (SELECT id FROM text WHERE language = 'ar') ORDER BY text, n"), morphology)
     db.executemany("INSERT INTO meta VALUES (?,?)", [
         ("from", SITE),
         ("morphology", "Camel Morph MSA v1.0, (c) 2024 by New York University"
          " Abu Dhabi, CC BY 4.0" if morphology else ""),
         ("attribution", "A Digital Corpus for Graeco-Arabic Studies"
          + ("; OpenITI, CC BY-NC-SA 4.0"
-            if any(name.startswith("openiti-") for name, _ in files) else "")),
+            if several else "")),
         ("fetched", time.strftime("%Y-%m-%d"))])
     db.commit()
     db.execute("VACUUM")
@@ -924,18 +1025,28 @@ PageV01P005
 # 352 86
 ### |
 # [7] Textus/Commentum
-# six PageV02P001
+# six. PageV02P001
+# @QB@ x @QE@ a %~% b <a href="u"
+~~class="c">y</a> | 5% z#
+# \u00ac____
+# note
+PageV02P002A
+### $DIC_TOP$ entry
 """.encode("utf-8"))
     checks += [
         (marked.blocks, [("head", "A"), ("p", "one two three , four five."),
-                         ("head", "T. 7"), ("p", "six")]),
+                         ("head", "T. 7"), ("p", "six."),
+                         ("p", "\ufd3f x \ufd3e a * b y 5% z"), ("p", "entry")]),
         (marked.marks, [(0, 0, "heading", "1", "A"),
                         (0, 0, "page", "1.3", "1, p. 3"),
                         (1, 8, "page", "1.4", "1, p. 4"),
                         (1, 21, "page", "1.5", "1, p. 5"),
                         (2, 0, "heading", "1.1", "T. 7"),
-                        (2, 0, "page", "2.1", "2, p. 1")]),
-        (len(openiti()), len(OPENITI))]
+                        (2, 0, "page", "2.1", "2, p. 1"),
+                        (4, 0, "page", "2.2a", "2, p. 2a")]),
+        (len(openiti(True)), len(OPENITI)),
+        ({len(line.split("\t")) for line in open(OPENITI_LIST, encoding="utf-8")}, {7}),
+        (library_of("ShamAY0001-ara1"), LIBRARIES["Sham"])]
     wrong = [(got, should) for got, should in checks if got != should]
     for got, should in wrong:
         print("got       %r\nshould be %r" % (got, should))
@@ -955,9 +1066,9 @@ def main():
     chosen = openiti()
     if "--openiti" in arguments:
         at = arguments.index("--openiti")
-        if arguments[at + 1] != "none":
-            sys.exit("--openiti is followed by none")
-        chosen = {}
+        if arguments[at + 1] not in ("none", "few"):
+            sys.exit("--openiti is followed by none or few")
+        chosen = openiti(True) if arguments[at + 1] == "few" else {}
         del arguments[at:at + 2]
     if "--from" in arguments:
         at = arguments.index("--from")
@@ -980,20 +1091,31 @@ def main():
                  " data BLOB)")
     have = {row[0] for row in kept.execute("SELECT name FROM file")}
     started = time.time()
-    for done, name in enumerate(names, 1):
-        if name not in have:
-            local_copy = folder and os.path.join(
-                folder, name[8:] if name in chosen else name + ".xml")
-            if local_copy and os.path.exists(local_copy):
-                with open(local_copy, "rb") as file:
-                    data = file.read()
-            else:
-                data = ask(found[name]["path"])
-            kept.execute("INSERT INTO file VALUES (?, ?)", (name, data))
-            kept.commit()
-        if done % 25 == 0 or done == len(names):
-            print("   %3d of %d, %d s" % (done, len(names),
-                                          time.time() - started), flush=True)
+
+    def fetch(name):
+        local_copy = folder and os.path.join(
+            folder, name[8:] if name in chosen else name + ".xml")
+        if local_copy and os.path.exists(local_copy):
+            with open(local_copy, "rb") as file:
+                return file.read()
+        return ask(found[name]["path"])
+
+    # THE SITE ONE AT A TIME, and GitHub, which has OpenITI, a few at once.
+    done = 0
+    for at_once, those in ((1, [n for n in names if n not in chosen]),
+                           (8, [n for n in names if n in chosen])):
+        those = [name for name in those if name not in have]
+        with ThreadPoolExecutor(at_once) as pool:
+            # IN TENS, that what came is kept before more is asked for.
+            for at in range(0, len(those), 10):
+                ten = those[at:at + 10]
+                kept.executemany("INSERT INTO file VALUES (?, ?)",
+                                 list(zip(ten, pool.map(fetch, ten))))
+                kept.commit()
+                done += len(ten)
+                if done % 50 < 10:
+                    print("   %3d of %d, %d s" % (done, len(names) - len(have),
+                                                  time.time() - started), flush=True)
     morphology = None
     if grammar != "none":
         print("Reading the grammar, %s ..." % (grammar or "85 MB"), flush=True)
@@ -1010,9 +1132,10 @@ def main():
     made = out + ".new"
     if os.path.exists(made):
         os.remove(made)
-    counts, unread = write(made, [
+    print("Writing the texts and their words ...", flush=True)
+    counts, unread = write(made, (
         (name, kept.execute("SELECT data FROM file WHERE name = ?",
-                            (name,)).fetchone()[0]) for name in names], found, morphology)
+                            (name,)).fetchone()[0]) for name in names), found, morphology)
     kept.close()
     os.replace(made, out)
     os.remove(part)

@@ -9,8 +9,8 @@ hundred of the Arabic texts, and the Greek of some forty. The suite searches the
 first and reads the second from copies kept on the computer, and has Lane's
 *Arabic-English Lexicon* for the words.
 
-The same file of Arabic texts has works of four philosophers who read these
-translations: al-Kindī, al-Fārābī, Avicenna and Averroes.
+The same file of Arabic texts has some 430 works written in Arabic, from al-Kindī,
+al-Fārābī, Avicenna and Averroes to the physicians, the theologians and the Sufis.
 
 ## Installing it
 
@@ -29,9 +29,11 @@ directory of the suite:
     python3 wiktionary-index.py
 
 The first takes some fifteen minutes, since the server answers in pages of a
-hundred pairs, the second some four, the third one or two, and the last one. Any of them can
-be left out. `python3 graeco-arabic-index.py --openiti none` leaves out the
-philosophers. An interrupted
+hundred pairs, the second some ten, the third one or two, and the last one. Any of
+them can be left out. The second file takes about 1.2 GB with all its works, and
+while it is made some 350 MB more. `python3 graeco-arabic-index.py --openiti few`
+takes the 35 works of the four philosophers alone (160 MB), and `--openiti none` the
+translations alone. An interrupted
 download continues where it stopped when the command is given again. The results
 are `glossga.db` and `graeco-arabic.db` in `~/.local/share/classicist/`, which
 every Emacs of the same user reads. Another place can be given to each script as
@@ -98,8 +100,8 @@ results opens the Greek text at its line.
 | a text in the browser | `C-c C-v` | the Arabic of the passage, to its right |
 | anywhere | `ba` in the menu (*Browse Arabic corpora*), or `M-x classicist-arabic-open` | an Arabic text, with its Greek beside it where there is one |
 
-`ba` asks for the corpus first, the parallel Greek-Arabic one or OpenITI, then for
-the author, the work, and the version where there are several. The Greek is there
+`ba` asks for the corpus first, the parallel Greek-Arabic one or OpenITI, for the
+subject in the second, then for the author, the work, and the version where there are several. The Greek is there
 for 35 works of the parallel corpus. Its other texts, and those of OpenITI, are
 shown alone.
 
@@ -150,11 +152,28 @@ puts the browser away, and `C-c C-q` ends it.
 `classicist-arabic-follow` sets whether the other text moves along at first,
 and `classicist-arabic-show-pages` whether the pages of the editions are shown.
 
-## The philosophers
+## The works from OpenITI
 
-Thirty-five works come from [OpenITI][openiti], a corpus of texts written in the
-Islamicate world. They are opened with `ba` and searched with `sA`, as the
-translations are.
+Some 430 works, about thirty million words, come from [OpenITI][openiti], a corpus
+of texts written in the Islamicate world. They are opened with `ba` and searched
+with `sA`, as the translations are. Each is under one subject:
+
+| Subject | Works | Words | Among them |
+|---|---|---|---|
+| Philosophy | 85 | 7.1 million | al-Kindī, al-Fārābī, Avicenna, Averroes, Abū Bakr al-Rāzī, al-ʿĀmirī, al-Tawḥīdī, Miskawayh, the *Epistles* of the Iḫwān al-Ṣafāʾ, al-Ġazālī's logic and *Tahāfut*, Ibn Bāǧǧah, Ibn Ṭufayl, Mullā Ṣadrā |
+| Medicine | 29 | 4.2 million | al-Rāzī's *Ḥāwī* and *Manṣūrī*, Avicenna's *Qānūn*, Averroes' *Kulliyyāt*, al-Zahrāwī, Ibn al-Nafīs, Ibn al-Bayṭār, ten commentaries on the Hippocratic *Aphorisms* |
+| Sciences | 42 | 4.6 million | Ibn al-Hayṯam's *Optics*, al-Bīrūnī, Abū Maʿšar, al-Ǧāḥiẓ on animals, the geographers |
+| Theology | 229 | 10.1 million | al-Ašʿarī, al-Māturīdī, al-Bāqillānī, ʿAbd al-Ǧabbār, Ibn Ḥazm, al-Ġazālī, al-Šahrastānī, Faḫr al-Dīn al-Rāzī, al-Īǧī, Ibn Taymiyyah |
+| Sufism and ethics | 41 | 4.6 million | al-Muḥāsibī, al-Ḥakīm al-Tirmiḏī, al-Makkī, al-Qušayrī, al-Rāġib al-Iṣfahānī, al-Ġazālī's *Iḥyāʾ*, Ibn ʿArabī's *Futūḥāt* |
+| Sources on the translators | 4 | 0.5 million | Ibn al-Nadīm's *Fihrist*, al-Qifṭī, Ibn Abī Uṣaybiʿah, al-Bayhaqī |
+
+The works were chosen for this purpose, and the limits between subjects are
+approximate. Works later than 1300 AH and uncorrected machine readings were left
+out, and so were law, hadith, history, commentary on the Quran, grammar and
+literature. `openiti-list.tsv` lists every work with its file. Another selection is made
+with `tools/openiti-list.py`.
+
+Of the four philosophers who are closest to the translations there are:
 
 | | Works |
 |---|---|
@@ -182,7 +201,7 @@ included.
 
 | From | Key | What it searches |
 |---|---|---|
-| anywhere | `M-x classicist-arabic-search`, or `sA` in the menu | all the Arabic texts (with `C-u`, those of one author, the translations or the philosophers) |
+| anywhere | `M-x classicist-arabic-search`, or `sA` in the menu | all the Arabic texts (with `C-u`, those of one author, the translations, those of OpenITI or one subject) |
 | an Arabic text | `s` | the same, the word at point being offered |
 
 A word is looked for, or several that follow each other. It is typed in Arabic
@@ -220,7 +239,7 @@ In the results:
 | `l` | all forms of its lemma, and again to choose another lemma |
 | `r` | all words of its root |
 | `e` | count the spelling, or pass over it |
-| `a` | one author, the translations alone or the philosophers alone, or all |
+| `a` | one author, the translations, OpenITI or one subject, or all |
 | `x` | the word in the Glossarium |
 | `L` | the word in Lane |
 | `s` | another search |
@@ -261,7 +280,7 @@ needs. `python3 graeco-arabic-index.py` makes it again.
 
 The corpus row of the [search tab](searching.md) has two more corpora once the
 Arabic texts are there, *Graeco-Arabic* (the translations) and *OpenITI* (the
-philosophers). The terms stay when one is changed for the other. The feature
+works written in Arabic). The terms stay when one is changed for the other. The feature
 `arabic` has to be among `classicist-features`.
 
 A row is a word (`W`), a lemma (`L`) or a root (`R`), typed in Arabic or Latin
@@ -275,7 +294,9 @@ words (20 at first) or within a paragraph. A row can be set before, after or nea
 the first, or excluded, as in the Greek corpora.
 
 The forms panel, the authors, the concordance, citations, export, and stopping and
-resuming work as they do for Greek. In the concordance the word found stands in
+resuming work as they do for Greek. In the authors pane OpenITI has a
+button for each subject, which ticks all its works at once; several can be ticked,
+and single authors or works besides. In the concordance the word found stands in
 one column, with what comes before it on the right. The forms have no analyses
 there.
 

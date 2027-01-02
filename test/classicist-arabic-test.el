@@ -191,19 +191,57 @@
     (cl-flet ((found (author)
                 (classicist-arabic-search "العلم" author)
                 (with-current-buffer "*Arabic search*"
-                  (cons (string-search "the Arabic phil"
+                  (cons (string-search "the works from OpenITI"
                                        (classicist-arabic-search--header))
                         (mapcar (lambda (group) (plist-get (car group) :id))
                                 classicist-arabic-search--found)))))
       (should (equal '(2 5) (cdr (found nil))))
       (should (equal '(2) (cdr (found 'translations))))
       (should (equal '(5) (cdr (found "Ibn X"))))
-      (let ((those (found 'philosophers)))
+      (let ((those (found 'openiti)))
         (should (car those))
         (should (equal '(5) (cdr those))))
       (should (string-search "[p. 7]" (with-current-buffer "*Arabic search*"
                                         (buffer-string)))))
     (kill-buffer "*Arabic search*")))
+
+(ert-deftest classicist-arabic-test-subjects ()
+  "A subject is searched by itself, and ticked in the search tab as one."
+  (classicist-arabic-test--with
+    (let ((db (sqlite-open classicist-arabic-database)))
+      (should-not (classicist-arabic--subjects-of (classicist-arabic--texts)))
+      (sqlite-execute db "ALTER TABLE text ADD COLUMN subject TEXT")
+      (pcase-dolist (`(,id ,author ,subject) '((5 "X" "Theology") (6 "X" "Medicine")
+                                               (7 "Y" "Medicine") (8 "Z" "Theology")))
+        (sqlite-execute
+         db (concat "INSERT INTO text (id, name, work, language, kind, author,"
+                    " title, subject) VALUES (?, ?, 'w', 'ar', 'orig', ?, 'T', ?)")
+         (list id (format "openiti-%d" id) author subject)))
+      (sqlite-close db))
+    (setq classicist-arabic--connection nil)
+    (should (equal '("Medicine" "Theology")
+                   (mapcar #'car (classicist-arabic--subjects-of
+                                  (classicist-arabic--texts)))))
+    (should (equal '(5 8)
+                   (cl-loop for text in (classicist-arabic--texts)
+                            when (classicist-arabic-search--of-p
+                                  '(subject . "Theology") text)
+                            collect (plist-get text :id))))
+    (let* ((classicist-search-tab--subject-lists nil)
+           (classicist-search-tab--work-lists (make-hash-table :test #'equal))
+           (toggled (lambda (label pick)
+                      (classicist-search-tab--toggled-subject "openiti" label pick)))
+           (medicine (funcall toggled "Medicine" nil))
+           (both (funcall toggled "Theology" medicine)))
+      (should (equal '(("X" "openiti-6") ("Y" . all)) medicine))
+      (should (equal '(("X" . all) ("Y" . all) ("Z" . all)) both))
+      (should (equal '(("Medicine" "Theology"))
+                     (classicist-search-tab--pick-parted "openiti" both)))
+      (should (equal '(("Medicine") ("Z" . all))
+                     (classicist-search-tab--pick-parted
+                      "openiti" (append medicine '(("Z" . all))))))
+      (should (equal medicine (funcall toggled "Theology" both)))
+      (should-not (funcall toggled "Medicine" medicine)))))
 
 (ert-deftest classicist-arabic-test-there ()
   "A division is at its namesake, and what is between two is between them."

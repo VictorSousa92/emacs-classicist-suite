@@ -217,6 +217,7 @@ otherwise:
   `:candidates\\='  the lemmata for what is typed, as (GLOSS . LEMMA)
   `:authors\\='     the authors, as ((NAME ID) ...), the ids strings
   `:works\\='       the works of the author ID, the same
+  `:subjects\\='    its parts, as ((LABEL . PICK) ...), to be ticked at once
   `:run\\='         searches for ROWS
   `:stop\\='        whether it stopped a search that was running
   `:resume\\='      goes on with it
@@ -926,6 +927,16 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
     (widget-insert "\n\n")
     (classicist-search-tab--draw-authors-chips)))
 
+(defun classicist-search-tab--take-pick (pick)
+  "Have this form search PICK, and its authors pane show it where that is open."
+  (classicist-search-tab--put
+   :authors (classicist-search-tab--pick->corpus
+             pick (classicist-search-tab--get :corpus)))
+  (classicist-search-tab--put :pick pick)
+  (let ((pane (classicist-search-tab--get :authors-pane)))
+    (when (and (buffer-live-p pane) (get-buffer-window pane))
+      (classicist-search-tab--render-authors (current-buffer)))))
+
 (defun classicist-search-tab--draw-authors-chips ()
   "The authors searched, each a chip with a cross, and `+ choose\\='."
   (widget-insert (propertize " Authors " 'face 'shadow))
@@ -934,23 +945,38 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
                 (classicist-search-tab--get :authors))))
     (if (null pick)
         (widget-insert (propertize "the whole corpus " 'face 'shadow))
+      ;; A SUBJECT TICKED WHOLE is one chip, not one for each of its authors.
+      (let ((parted (classicist-search-tab--pick-parted corpus pick)))
+        (setq pick (cdr parted))
+        (dolist (subject (car parted))
+          (classicist-search-tab--button
+           (concat subject " ×")
+           (classicist-search-tab--redraw-after
+            (lambda (_)
+              (classicist-search-tab--take-pick
+               (classicist-search-tab--toggled-subject
+                corpus subject (classicist-search-tab--corpus->pick
+                                (classicist-search-tab--get :authors))))))
+           "Take this subject off")
+          (widget-insert " ")))
       (dolist (entry pick)
         (let ((num (car entry)))
           (classicist-search-tab--button
            (concat (classicist-search-tab--pick-said corpus entry) " ×")
            (classicist-search-tab--redraw-after
             (lambda (_)
-              (let ((pick (assoc-delete-all
-                           num (copy-sequence
-                                (classicist-search-tab--corpus->pick
-                                 (classicist-search-tab--get :authors))))))
-                (classicist-search-tab--put
-                 :authors (classicist-search-tab--pick->corpus pick corpus))
-                (classicist-search-tab--put :pick pick)
-                (let ((pane (classicist-search-tab--get :authors-pane)))
-                  (when (and (buffer-live-p pane) (get-buffer-window pane))
-                    (classicist-search-tab--render-authors
-                     (current-buffer)))))))
+              (let* ((pick (classicist-search-tab--corpus->pick
+                            (classicist-search-tab--get :authors)))
+                     (works (cdr (assoc num pick)))
+                     (off (cdr entry))
+                     ;; WHAT HE HAS IN A SUBJECT with a chip of its own stays.
+                     (left (and (not (eq off 'all))
+                                (seq-difference
+                                 (classicist-search-tab--all-works corpus num works)
+                                 off)))
+                     (pick (assoc-delete-all num (copy-sequence pick))))
+                (classicist-search-tab--take-pick
+                 (if left (append pick (list (cons num left))) pick)))))
            "Take this author off")
           (widget-insert " "))))
     (classicist-search-tab--button
@@ -970,9 +996,14 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
   (let* ((corpus (classicist-search-tab--get :corpus))
          (pick (classicist-search-tab--corpus->pick
                 (classicist-search-tab--get :authors))))
-    (cond ((null pick) "the whole corpus")
-          ((null (cdr pick)) (classicist-search-tab--pick-said corpus (car pick)))
-          (t (format "%d authors" (length pick))))))
+    (pcase-let ((`(,subjects . ,rest)
+                 (and pick (classicist-search-tab--pick-parted corpus pick))))
+      (cond ((null pick) "the whole corpus")
+            (subjects (concat (string-join subjects ", ")
+                              (and rest (format " and %d more author%s" (length rest)
+                                                (if (cdr rest) "s" "")))))
+            ((null (cdr pick)) (classicist-search-tab--pick-said corpus (car pick)))
+            (t (format "%d authors" (length pick)))))))
 
 ;;;; Authors and works
 
@@ -1100,6 +1131,99 @@ For Diorisis, from its own catalogue of texts."
             (cl-loop for (num . works) in pick
                      collect (intern (concat ":" num))
                      collect (if (eq works 'all) 1 (vconcat works)))))))
+
+;;;; Subjects
+
+;; A SUBJECT IS A PICK with a name, that the engine of a corpus gives: it is
+;; ticked and unticked whole, and what is searched is still a pick.
+
+(defvar classicist-search-tab-authors-width)
+
+(defvar classicist-search-tab--subject-lists nil
+  "The subjects of each corpus that has any, as ((TYPE . ((LABEL . PICK) ...))).")
+
+(defun classicist-search-tab--subjects (type)
+  "The subjects of corpus TYPE, as ((LABEL . PICK) ...), asked for once."
+  (when-let* ((ask (classicist-search-tab--engine :subjects type)))
+    (or (alist-get type classicist-search-tab--subject-lists nil nil #'equal)
+        (setf (alist-get type classicist-search-tab--subject-lists nil nil #'equal)
+              (ignore-errors (funcall ask))))))
+
+(defun classicist-search-tab--all-works (type num works)
+  "WORKS of author NUM in corpus TYPE, `all\\=' being every one by its number."
+  (if (eq works 'all)
+      (mapcar (lambda (work) (classicist-search-tab--num (cadr work) 3))
+              (classicist-search-tab--work-list type num))
+    works))
+
+(defun classicist-search-tab--subject-on-p (subject pick)
+  "Whether PICK has all of SUBJECT, (LABEL . PICK)."
+  (seq-every-p (pcase-lambda (`(,num . ,works))
+                 (let ((chosen (cdr (assoc num pick))))
+                   (or (eq chosen 'all)
+                       (and chosen (null (seq-difference works chosen))))))
+               (cdr subject)))
+
+(defun classicist-search-tab--pick-parted (type pick)
+  "PICK of corpus TYPE as (LABELS . REST): its whole subjects, and what is left."
+  (let* ((on (seq-filter (lambda (subject)
+                           (classicist-search-tab--subject-on-p subject pick))
+                         (classicist-search-tab--subjects type)))
+         (rest (if (null on) pick
+                 (cl-loop
+                  for (num . works) in pick
+                  for had = (mapcan (lambda (subject)
+                                      (copy-sequence (cdr (assoc num (cdr subject)))))
+                                    on)
+                  for left = (if (null had) works
+                               (seq-difference
+                                (classicist-search-tab--all-works type num works)
+                                had))
+                  when left collect (cons num left)))))
+    (cons (mapcar #'car on) rest)))
+
+(defun classicist-search-tab--toggled-subject (type label pick)
+  "PICK with all the works of the subject LABEL of corpus TYPE, or without them."
+  (let* ((subject (assoc label (classicist-search-tab--subjects type)))
+         (on (classicist-search-tab--subject-on-p subject pick))
+         (pick (copy-sequence pick)))
+    (pcase-dolist (`(,num . ,works) (cdr subject))
+      (let* ((chosen (classicist-search-tab--all-works
+                      type num (cdr (assoc num pick))))
+             (new (if on (seq-difference chosen works)
+                    (seq-union chosen works)))
+             (every (classicist-search-tab--all-works type num 'all))
+             (entry (and new (cons num (if (seq-difference every new) new 'all)))))
+        (setq pick (if (and entry (assoc num pick))
+                       (mapcar (lambda (one) (if (equal (car one) num) entry one))
+                               pick)
+                     (append (assoc-delete-all num pick) (and entry (list entry)))))))
+    pick))
+
+(defun classicist-search-tab--draw-subjects (form type pick)
+  "The subjects of corpus TYPE in the pane of FORM, those PICK has whole lit."
+  (when-let* ((subjects (classicist-search-tab--subjects type)))
+    (let ((column 1))
+      (widget-insert " ")
+      (dolist (subject subjects)
+        (let* ((label (car subject))
+               (on (classicist-search-tab--subject-on-p subject pick))
+               (said (if on (concat label " ×") label))
+               (width (+ 4 (string-width said))))
+          (when (and (> column 1)
+                     (> (+ column width) classicist-search-tab-authors-width))
+            (widget-insert "\n ")
+            (setq column 1))
+          (classicist-search-tab--button
+           said
+           (lambda (_)
+             (classicist-search-tab--pane-put
+              form :pick (classicist-search-tab--toggled-subject type label pick)))
+           (if on "Untick its works" "Tick all its works")
+           (if on 'classicist-search-tab-active nil))
+          (widget-insert " ")
+          (setq column (+ column width))))
+      (widget-insert "\n"))))
 
 ;;;; The authors pane
 
@@ -1335,6 +1459,8 @@ Hidden, it opens on the right when called for (`C-c C-a\\=')."
              (if value 'classicist-search-tab-active nil))
             (widget-insert " ")))
         (widget-insert "\n"))
+      ;; WHAT AN ENGINE PARTS ITS CORPUS INTO.
+      (classicist-search-tab--draw-subjects form type pick)
       ;; DIORISIS' OWN CATEGORIES, from its catalogue.
       (when (equal type "diorisis")
         (widget-insert " ")

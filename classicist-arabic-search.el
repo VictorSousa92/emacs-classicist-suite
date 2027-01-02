@@ -434,39 +434,34 @@ An alist of (TEXT (BLOCK . NUMBER)...), the numbers of blocks and of the words
 in them.  FORMS and EXACT as for `classicist-arabic--pattern\='.  LEMMAS has for
 each of the WORDS nil, or what it is found by: (lemma . ID) or (root . ROOT)."
   (classicist-arabic--check-tables)
-  (let ((found nil) (out nil))
-    (cl-loop
-     for word in words
-     for nth from 0
-     for (by . what) = (nth nth lemmas)
-     ;; A PLACE IS ONE NUMBER, that of where the first word would be, so that the
-     ;; places of several words are compared as such.
-     for places =
-     (mapcar
-      #'car
-      (apply
-       #'classicist-arabic--select
-       (concat
-        (format "SELECT DISTINCT (p.text << 40) | (p.block << 20) | (p.n - %d) AS at"
-                nth)
-        " FROM place p WHERE p.word IN ("
-        (pcase by
-          ('lemma "SELECT word FROM form WHERE lemma = ?")
-          ('root (concat "SELECT f.word FROM form f JOIN lemma l"
-                         " ON l.id = f.lemma WHERE l.root = ?"))
-          (_ (mapconcat #'number-to-string
-                        (classicist-arabic--word-ids word forms exact) ",")))
-        (format ") AND p.n >= %d" nth)
-        (and texts (format " AND p.text IN (%s)"
-                           (mapconcat #'number-to-string texts ",")))
-        " ORDER BY at")
-       (and by (list what))))
-     do (setq found
-              (if (= nth 0) places
-                (let ((here (make-hash-table :test #'eql)))
-                  (dolist (place places) (puthash place t here))
-                  (seq-filter (lambda (place) (gethash place here)) found))))
-     while found)
+  (let* ((values nil) (out nil)
+         ;; A PLACE IS ONE NUMBER, that of where the first word would be, so that
+         ;; the places of several words are compared as such, by SQLite itself: a
+         ;; small word alone has a million.
+         (queries
+          (cl-loop
+           for word in words
+           for nth from 0
+           for (by . what) = (nth nth lemmas)
+           when by do (push what values)
+           collect
+           (concat
+            (format "SELECT (p.text << 40) | (p.block << 20) | (p.n - %d) AS at" nth)
+            " FROM place p WHERE p.word IN ("
+            (pcase by
+              ('lemma "SELECT word FROM form WHERE lemma = ?")
+              ('root (concat "SELECT f.word FROM form f JOIN lemma l"
+                             " ON l.id = f.lemma WHERE l.root = ?"))
+              (_ (mapconcat #'number-to-string
+                            (classicist-arabic--word-ids word forms exact) ",")))
+            (format ") AND p.n >= %d" nth)
+            (and texts (format " AND p.text IN (%s)"
+                               (mapconcat #'number-to-string texts ","))))))
+         (found (mapcar #'car
+                        (apply #'classicist-arabic--select
+                               (concat (string-join queries " INTERSECT ")
+                                       " ORDER BY at")
+                               (nreverse values)))))
     (dolist (place found)
       (let ((text (ash place -40))
             (hit (cons (logand (ash place -20) #xfffff) (logand place #xfffff))))
@@ -590,7 +585,7 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
 
 (defconst classicist-arabic-search--parts
   '((translations . "the translations and their commentaries")
-    (philosophers . "the Arabic philosophers"))
+    (openiti . "the works from OpenITI"))
   "What can be searched alone besides one author, and what each is called.")
 
 (defun classicist-arabic-search--header ()
@@ -605,8 +600,9 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
              (length classicist-arabic-search--found)
              (if (= 1 (length classicist-arabic-search--found)) "" "s")
              (if-let* ((author (plist-get asked :author)))
-                 (format " of %s" (alist-get author classicist-arabic-search--parts
-                                             author nil #'equal))
+                 (format " of %s" (if (consp author) (downcase (cdr author))
+                                    (alist-get author classicist-arabic-search--parts
+                                               author nil #'equal)))
                "")
              (classicist-arabic-search--forms-name (plist-get asked :forms))
              (cond ((not (classicist-arabic-search--grammar-p))
@@ -714,17 +710,26 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
     (goto-char (point-min))
     (classicist-arabic-search-next)))
 
+(defun classicist-arabic-search--each ()
+  "How many places of each text are shown at first.
+That is `classicist-arabic-search-shown\\=', and fewer where many texts have some:
+a common word is in five hundred, and nobody reads ten thousand places."
+  (let ((texts (max 1 (length classicist-arabic-search--found))))
+    (min classicist-arabic-search-shown
+         (max 3 (/ (* 100 classicist-arabic-search-shown) texts)))))
+
 (defun classicist-arabic-search--draw ()
   "Write what was found into this buffer."
   (let ((inhibit-read-only t)
-        (length (length (classicist-arabic-search--sought))))
+        (length (length (classicist-arabic-search--sought)))
+        (each (classicist-arabic-search--each)))
     (erase-buffer)
     (pcase-dolist (`(,text . ,hits) classicist-arabic-search--found)
       (let* ((id (plist-get text :id))
              (all (or (memq id classicist-arabic-search--whole)
                       ;; ONE MORE is shown sooner than said to be there.
-                      (<= (length hits) (1+ classicist-arabic-search-shown))))
-             (shown (if all hits (take classicist-arabic-search-shown hits))))
+                      (<= (length hits) (1+ each))))
+             (shown (if all hits (take each hits))))
         (insert (propertize
                  (concat (propertize (or (plist-get text :author) "") 'face 'bold)
                          ", " (plist-get text :title)
@@ -819,7 +824,7 @@ What it is in Arabic letters is shown beside it while it is typed."
   "Search the Arabic texts for TYPED, a word or several in a row.
 Arabic letters, with or without vowel signs, or Latin ones as
 `classicist-arabic-input\=' has them.  With a prefix argument, ask for an AUTHOR
-whose texts alone are searched, or for the translations or the philosophers."
+whose texts alone are searched, or for one part of them."
   (interactive
    (list (classicist-arabic--read "Search the Arabic for")
          (and current-prefix-arg (classicist-arabic-search--ask-author))))
@@ -860,11 +865,13 @@ whose texts alone are searched, or for the translations or the philosophers."
         (set-window-point window (point))))))
 
 (defun classicist-arabic-search--of-p (author text)
-  "Whether TEXT is of AUTHOR, a name or one of `classicist-arabic-search--parts\='."
+  "Whether TEXT is of AUTHOR.
+That is a name, one of `classicist-arabic-search--parts\\=', or (subject . NAME)."
   (pcase author
     ('nil t)
     ('translations (not (classicist-arabic--openiti-p text)))
-    ('philosophers (classicist-arabic--openiti-p text))
+    ('openiti (classicist-arabic--openiti-p text))
+    (`(subject . ,subject) (equal subject (plist-get text :subject)))
     (_ (equal author (plist-get text :author)))))
 
 (defun classicist-arabic-search--ask-author ()
@@ -877,6 +884,12 @@ whose texts alone are searched, or for the translations or the philosophers."
            (mapcar (lambda (part) (cons (concat (upcase (substring (cdr part) 0 1))
                                            (substring (cdr part) 1)) (car part)))
                    classicist-arabic-search--parts))
+      (let ((subjects (classicist-arabic--subjects-of texts)))
+        (and (cdr subjects)
+             (mapcar (lambda (one)
+                       (cons (concat (car one) " (OpenITI)")
+                             (cons 'subject (car one))))
+                     subjects)))
       (mapcar (lambda (author) (cons author author))
               (seq-sort-by #'classicist-arabic--author-key #'string<
                            (seq-uniq (mapcar (lambda (text)
@@ -969,7 +982,7 @@ The lemma is the likeliest of those that what was typed can be."
   (classicist-arabic-search--set :forms 'root))
 
 (defun classicist-arabic-search-narrow ()
-  "Search one author alone, or the translations or philosophers, or all again."
+  "Search one author alone, the translations, OpenITI or a subject, or all again."
   (interactive nil classicist-arabic-search-mode)
   (classicist-arabic-search--set
    :author (and (not (plist-get classicist-arabic-search--asked :author))
