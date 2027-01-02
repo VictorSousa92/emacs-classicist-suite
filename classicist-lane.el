@@ -41,8 +41,9 @@
 (require 'classicist-glossga)
 (require 'classicist-arabic)
 (require 'classicist-arabic-search)
+(require 'classicist-wiktionary)
 
-(declare-function classicist-arabic-parse--heading "classicist-arabic-parse"
+(declare-function classicist-arabic-parse--over "classicist-arabic-parse"
                   (word place))
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function transient-get-suffix "transient" t t)
@@ -258,6 +259,20 @@ FULL as for `classicist-arabic--may-be-p\='.  Nil for a small word it lacks."
       (seq-uniq (append (and small (take 1 (classicist-lane--small-places small)))
                         (classicist-lane--find-word word full))))))
 
+(defun classicist-lane--by-others (word)
+  "Where WORD is by what the Wiktionary and the Glossarium know of it.
+The entry of a lemma it is a form of, or else the article of its root."
+  (pcase-let ((`(,lemmas . ,roots) (classicist-wiktionary--leads word)))
+    (let ((articles (mapcan (lambda (root)
+                              (classicist-lane--roots
+                               (classicist-glossga--arabic-key root)))
+                            roots)))
+      (or (seq-filter
+           ;; IN THE ARTICLE OF THE ROOT, where that is known.
+           (lambda (place) (or (null articles) (assq (car place) articles)))
+           (mapcan #'classicist-lane--entries lemmas))
+          articles))))
+
 (defun classicist-lane--find-word (word &optional full)
   "Where WORD is by its lemma, its letters or its root, the likeliest first.
 FULL as for `classicist-arabic--may-be-p\='."
@@ -288,6 +303,7 @@ FULL as for `classicist-arabic--may-be-p\='."
               (classicist-lane--entries word full))
              (seq-some (lambda (key) (classicist-lane--entries key))
                        (classicist-glossga--arabic-candidates word))
+             (classicist-lane--by-others word)
              (classicist-lane--entries word nil 1)
              (classicist-lane--roots
               (classicist-glossga--arabic-key word))))))))
@@ -468,8 +484,8 @@ it does in the LSJ; see `classicist-lookup-show-analysis\\='."
           classicist-lane--word word)
     (when-let* ((heading (and word
                               (bound-and-true-p classicist-lookup-show-analysis)
-                              (fboundp 'classicist-arabic-parse--heading)
-                              (classicist-arabic-parse--heading word (car what)))))
+                              (fboundp 'classicist-arabic-parse--over)
+                              (classicist-arabic-parse--over word (car what)))))
       (let ((start (classicist-lane--position (car what))))
         (goto-char start)
         ;; AFTER THE NAME OF THE ROOT, where no entry was found.
@@ -572,7 +588,8 @@ can be typed as letters apart."
       (classicist-lane--show places (and (not (string-search " " word)) word)))
      ;; WHAT THE GRAMMAR KNOWS, its English with it, where Lane has nothing.
      ((and (fboundp 'classicist-arabic-parse--readings)
-           (ignore-errors (classicist-arabic-parse--readings word)))
+           (or (ignore-errors (classicist-arabic-parse--readings word))
+               (classicist-wiktionary--find word)))
       (classicist-arabic-parse word)
       (message "Lane has no entry for %s; this is its analysis" word))
      (t (user-error "Nothing in Lane for %s" word)))))

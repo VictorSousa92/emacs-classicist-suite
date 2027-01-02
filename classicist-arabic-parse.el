@@ -464,6 +464,8 @@ LEMMA is a plist as `classicist-arabic--lemmas\\=' has it, without its number."
 
 (defvar-local classicist-arabic-parse--word nil "The word this buffer is about.")
 (defvar-local classicist-arabic-parse--all nil "Whether the rare lemmas are shown.")
+(defvar-local classicist-arabic-parse--others nil
+  "Whether the Wiktionary and the Glossarium are shown whatever the others have.")
 
 (defvar-keymap classicist-arabic-parse-mode-map
   :doc "Keys in the analysis of an Arabic word."
@@ -477,6 +479,7 @@ LEMMA is a plist as `classicist-arabic--lemmas\\=' has it, without its number."
   "s" #'classicist-arabic-parse
   "S" #'classicist-arabic-parse-search-texts
   "x" #'classicist-arabic-parse-glossarium
+  "w" #'classicist-arabic-parse-wiktionary
   "?" #'describe-mode)
 
 (define-derived-mode classicist-arabic-parse-mode special-mode "Arabic-Parse"
@@ -488,7 +491,7 @@ LEMMA is a plist as `classicist-arabic--lemmas\\=' has it, without its number."
   (setq truncate-lines nil
         word-wrap t)
   (setq header-line-format
-        " Parse   RET Lane   x Glossarium   S in the texts   a rare lemmas   s another word"))
+        " Parse   RET Lane   x Glossarium   S in the texts   w Wiktionary   a rare   s another word"))
 
 (defun classicist-arabic-parse--arabic (string &optional face)
   "STRING in Arabic letters, in FACE too, as it stands in a line of English."
@@ -574,6 +577,17 @@ links to theirs, without."
         (insert "\n")
         (buffer-string)))))
 
+(defun classicist-arabic-parse--over (word place)
+  "What stands over the entry PLACE of Lane for WORD, or nil.
+Its analysis, or what the others know where the grammar does not know it."
+  (or (classicist-arabic-parse--heading word place)
+      (with-temp-buffer
+        (insert (propertize "Not in the grammar: " 'face 'shadow)
+                (classicist-arabic-parse--arabic word) "\n")
+        (when (classicist-wiktionary--insert word t)
+          (insert "\n")
+          (buffer-string)))))
+
 (defun classicist-arabic-parse--common (groups)
   "GROUPS, lemmas with their readings, without the rare ones and the names.
 All of them where there are no others."
@@ -603,10 +617,16 @@ All of them where there are no others."
     (let ((first (point)))
       (mapc #'classicist-arabic-parse--insert shown)
       (cond ((null groups)
-             (insert "The grammar does not know this word.  It can be a Greek name, or a misprint.\n"))
+             (insert "The grammar does not know this word.  It can be a Greek name, or a misprint.\n\n"))
             ((> left 0)
              (insert (propertize (format "%d more, rare words and names (a)\n" left)
-                                 'face 'shadow))))
+                                 'face 'shadow)
+                     "\n")))
+      ;; WHAT THE OTHERS HAVE, where there is no going on to Lane.
+      (when (or classicist-arabic-parse--others (null groups)
+                (null (ignore-errors
+                        (classicist-lane--find classicist-arabic-parse--word))))
+        (classicist-wiktionary--insert classicist-arabic-parse--word))
       (goto-char first))
     readings))
 
@@ -626,7 +646,8 @@ Arabic letters, with or without vowel signs, or Latin ones as
       (unless (derived-mode-p 'classicist-arabic-parse-mode)
         (classicist-arabic-parse-mode))
       (setq classicist-arabic-parse--word word
-            classicist-arabic-parse--all nil)
+            classicist-arabic-parse--all nil
+            classicist-arabic-parse--others nil)
       (classicist-arabic-parse--draw)
       (setq place (point)))
     (classicist-glossga--display buffer)
@@ -678,6 +699,16 @@ Arabic letters, with or without vowel signs, or Latin ones as
   "Show the lemmas that are rare too, or hide them again."
   (interactive nil classicist-arabic-parse-mode)
   (setq classicist-arabic-parse--all (not classicist-arabic-parse--all))
+  (classicist-arabic-parse--draw))
+
+(defun classicist-arabic-parse-wiktionary ()
+  "Show what the Wiktionary and the Glossarium have too, or hide it again."
+  (interactive nil classicist-arabic-parse-mode)
+  (setq classicist-arabic-parse--others (not classicist-arabic-parse--others))
+  (when (and classicist-arabic-parse--others
+             (not (classicist-wiktionary--find classicist-arabic-parse--word)))
+    (setq classicist-arabic-parse--others nil)
+    (user-error "Nothing there for %s" classicist-arabic-parse--word))
   (classicist-arabic-parse--draw))
 
 (defun classicist-arabic-parse-next (&optional back)

@@ -26,9 +26,10 @@ directory of the suite:
     python3 glossga-index.py
     python3 graeco-arabic-index.py
     python3 lane-index.py
+    python3 wiktionary-index.py
 
 The first takes some fifteen minutes, since the server answers in pages of a
-hundred pairs, the second some four, and the third one or two. Any of them can
+hundred pairs, the second some four, the third one or two, and the last one. Any of them can
 be left out. `python3 graeco-arabic-index.py --openiti none` leaves out the
 philosophers. An interrupted
 download continues where it stopped when the command is given again. The results
@@ -47,7 +48,11 @@ the folder is given to the script and to Emacs:
 (setq classicist-lane-directory "/path/to/Lexica/Lane")
 ```
 
-The text is still being corrected against the print. The option `--fetch` after
+The Arabic of Wiktionary is a folder as well, `Wiktionary`, with the entries as
+they were fetched (70 MB) and the file `wiktionary.db` (20 MB). Its place is given
+to `wiktionary-index.py` and set in `classicist-wiktionary-directory` in the same way.
+
+The text of Lane is still being corrected against the print. The option `--fetch` after
 the folder fetches it again.
 
 ## Asking about a word
@@ -339,6 +344,25 @@ the grammar the search uses, so that لأنفسهم opens the article نفس at 
 word without an entry opens the article of its root. Where a word can be of
 several lemmas, the others are named at the top as buttons.
 
+### Words the grammar does not know
+
+About one word in a hundred of these texts is unknown to the grammar. Two other
+sources then lead to Lane. The English Wiktionary has full conjugations and
+plurals, so that a form is brought to its lemma, and the Glossarium
+Graeco-Arabicum records the root of most of its words. المتولد leads in this way to
+the fifth form of ولد, and السفاد to the article سفد. In a count of the 1,500
+commonest unknown words, Lane was reached for 43 in 100 of their occurrences, against
+10 before. What the two sources say stands over the entry, in place of the
+analysis.
+
+Where Lane has nothing either, the page of the analysis shows the Greek of the
+Glossarium and the entry of Wiktionary. This accounts for most of the small words
+Lane lacks and for some Greek names and terms. `w` shows the same for any word that
+is parsed.
+
+Prefixes and endings are taken off such a word by their letters alone, so that a
+wrong entry is possible. Searches and the list of lemmas do not use these sources.
+
 In an article:
 
 | Key | |
@@ -363,7 +387,8 @@ looks the word up.
 
 The text is that of the Perseus Digital Library (provided with funding from the
 U.S. Department of Education), as [corrected by Naveed ul Islam][lane], under
-CC BY-SA 3.0. A page begins where its number stands in the text. Lane finished the letters up to qāf, and the rest was published
+CC BY-SA 3.0. The entries of Wiktionary (CC BY-SA 4.0) are those extracted by
+[kaikki.org][kaikki]. In Lane, a page begins where its number stands in the text. Lane finished the letters up to qāf, and the rest was published
 from his notes, in part as a supplement, so that the last articles are short.
 
 ## Limits
@@ -401,6 +426,7 @@ use, and a file made with them is under the same terms. The suite does not inclu
 the data of any of them.
 
 [gga]: https://glossga.bbaw.de
+[kaikki]: https://kaikki.org/dictionary/Arabic/
 [lane]: https://github.com/naveedulislam/lan
 [camel]: https://github.com/CAMeL-Lab/camel_morph
 [beta]: https://github.com/PerseusDL/ArabicBetacode

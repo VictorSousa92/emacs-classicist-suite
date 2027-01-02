@@ -150,6 +150,7 @@ Please set it to the root directory of your Diogenes installation!")))
 (require 'classicist-glossga)      ; what the Arabic translators put for a word
 (require 'classicist-arabic)       ; their translations beside the Greek
 (require 'classicist-arabic-search) ; and a word searched for in them
+(require 'classicist-wiktionary)   ; what leads to the Arabic lexicon
 (require 'classicist-lane)         ; the Arabic lexicon
 (require 'classicist-arabic-parse) ; what an Arabic word can be
 ;; THE ARABIC IN THE SEARCH TAB, once there is a search tab.
