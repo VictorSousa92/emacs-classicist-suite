@@ -10,6 +10,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'classicist-arabic)
+(require 'classicist-arabic-search)
 
 (defmacro classicist-arabic-test--with (&rest body)
   "Run BODY with the invented corpus as the database."
@@ -25,6 +26,7 @@
              (dolist (table '("text (id INTEGER PRIMARY KEY, name, work, language, kind, author, title, english, greek, arabic, translator, date, edition, source, licence)"
                               "block (text, n, kind, words)"
                               "greek (text, block, letters)"
+                              "arabic (text, block, words)"
                               "mark (text, block, at, kind, value, label)"))
                (sqlite-execute db (concat "CREATE TABLE " table)))
              (pcase-dolist (`(,id ,work ,language ,kind ,edition)
@@ -48,6 +50,12 @@
                               (4 0 "p" "كتاب آخر")))
                (sqlite-execute db "INSERT INTO block VALUES (?,?,?,?)"
                                (list text n kind words))
+               (unless (= text 1)
+                 (sqlite-execute db "INSERT INTO arabic VALUES (?,?,?)"
+                                 (list text n
+                                       (mapconcat #'classicist-arabic--key
+                                                  (classicist-arabic--words words)
+                                                  " "))))
                (when (= text 1)
                  (sqlite-execute db "INSERT INTO greek VALUES (?,?,?)"
                                  (list text n
@@ -370,6 +378,132 @@ An accent, a comma or a word of another edition does not matter."
           (insert (propertize "μῆνιν ἄειδε θεὰ Πηληϊάδεω Ἀχιλῆος οὐλομένην\n"
                               'cit '("1")))
           (should-not (classicist-arabic--there 1 browser arabic)))))))
+
+;;;; The search
+
+(ert-deftest classicist-arabic-test-latin-letters ()
+  "ArabTeX and betacode make the same Arabic, and Arabic is left alone."
+  (pcase-dolist (`(,arabtex ,betacode ,arabic)
+                 '(("al-kitAb" "al-kit_ab" "الكتاب")
+                   ("bi-l-nafs" "bi-l-nafs" "بالنفس")
+                   ("li-l-nafs" "li-l-nafs" "للنفس")
+                   ("a^s-^sams" "a^s-^sams" "الشمس")
+                   ("madInaT" "mad_ina=t" "مدينة")
+                   ("quwwaT" "quwwa:t" "قوّة")
+                   (".hayawAn" "*hayaw_an" "حيوان")
+                   ("ma`nY" "ma`n/a" "معنى")
+                   ("h_a_dA" "h~a_d_a" "هذا")
+                   ("'insAn" "'ins_an" "إنسان")
+                   ("su'Al" "su'_al" "سؤال")
+                   ("^say'aN" "^say'a*n" "شيئًا")
+                   ("qirA'aT" "qir_a'a=t" "قراءة")
+                   ("qur'An" "qur'_an" "قرآن")))
+    (let ((bare (lambda (string)
+                  (replace-regexp-in-string "[\u064e-\u0650\u0670]" "" string)))
+          (arabic (ucs-normalize-NFC-string arabic)))
+      (should (equal arabic (funcall bare (classicist-arabic-to-script
+                                           arabtex 'arabtex))))
+      (should (equal arabic (funcall bare (classicist-arabic-to-script
+                                           betacode 'betacode))))))
+  (should (equal "كِتَاب" (classicist-arabic-to-script "كِتَاب")))
+  (should-error (classicist-arabic-to-script "xyz") :type 'user-error))
+
+(defun classicist-arabic-test--matches (word forms exact &rest printed)
+  "Those of PRINTED that a search for WORD finds, FORMS and EXACT as there."
+  (let ((pattern (concat "\\`\\(?:"
+                         (classicist-arabic--pattern word forms exact) "\\)\\'")))
+    (seq-filter (lambda (p)
+                  (string-match-p pattern (if exact (classicist-arabic--spelled p)
+                                            (classicist-arabic--key p))))
+                printed)))
+
+(ert-deftest classicist-arabic-test-pattern ()
+  "What is written onto a word is allowed for, and what is another word is not."
+  (let ((all '("نفس" "النفس" "والنفس" "بنفس" "للنفس" "نفسه" "نفسها" "نَفْس" "تنفس"
+               "نفسية" "أنفس")))
+    (should (equal (apply #'classicist-arabic-test--matches "نفس" 'attached nil all)
+                   '("نفس" "النفس" "والنفس" "بنفس" "للنفس" "نفسه" "نفسها" "نَفْس")))
+    (should (equal (apply #'classicist-arabic-test--matches "النفس" 'attached nil all)
+                   '("النفس" "والنفس" "للنفس")))
+    (should (equal (apply #'classicist-arabic-test--matches "نفس" 'word nil all)
+                   '("نفس" "نَفْس")))
+    (should (equal (apply #'classicist-arabic-test--matches "نفس" 'part nil all)
+                   all)))
+  ;; BEFORE A PRONOUN a ta marbuta is a ta, and the alif of a ya an alif.
+  (should (equal (classicist-arabic-test--matches
+                  "قوة" 'attached nil "قوّة" "قوته" "القوة" "قوت" "قوي")
+                 '("قوّة" "قوته" "القوة" "قوت")))
+  (should (equal (classicist-arabic-test--matches
+                  "معنى" 'attached nil "معنى" "معني" "معناه" "المعنى")
+                 '("معنى" "معني" "معناه" "المعنى")))
+  (should (equal (classicist-arabic-test--matches
+                  "اللغة" 'attached nil "اللغة" "للغة" "باللغة" "لغة")
+                 '("اللغة" "للغة" "باللغة"))))
+
+(ert-deftest classicist-arabic-test-pattern-exact ()
+  "By the spelling the letters are as typed, and a sign typed has to be there."
+  (should (equal (classicist-arabic-test--matches
+                  "في" 'word t "في" "فى" "فِي")
+                 '("في" "فِي")))
+  (should (equal (classicist-arabic-test--matches
+                  "قوّة" 'attached t "قوّة" "قوة" "والقوّة" "قوّته")
+                 '("قوّة" "والقوّة" "قوّته")))
+  (should (equal (classicist-arabic-test--matches
+                  "إنسان" 'attached t "إنسان" "انسان" "الإنسان" "[ال]إنسان")
+                 '("إنسان" "الإنسان" "[ال]إنسان"))))
+
+(ert-deftest classicist-arabic-test-search ()
+  "What is found, where it is, and that it is opened there with its Greek."
+  (classicist-arabic-test--with
+    (should (equal (classicist-arabic--search '("الناس") 'attached nil)
+                   '((2 (0 . 1)))))
+    (should (equal (classicist-arabic--search '("كتاب") 'attached nil)
+                   '((4 (0 . 0)))))
+    (should (equal (classicist-arabic--search '("الفصل" "الثاني") 'attached nil)
+                   '((2 (1 . 0)))))
+    (should-not (classicist-arabic--search '("الثاني" "الفصل") 'attached nil))
+    (should-not (classicist-arabic--search '("الناس") 'attached nil '(3 4)))
+    (pcase-let ((`((,block ,start ,end ,words ,label))
+                 (classicist-arabic--places-of 2 '((1 . 3)) 1)))
+      (should (equal (list block (substring words start end) label)
+                     '(1 "المبادئ" "II"))))
+    (cl-letf (((symbol-function 'classicist-display-buffer)
+               (lambda (buffer &rest _) (pop-to-buffer-same-window buffer))))
+      (delete-other-windows)
+      (unwind-protect
+          (progn
+            (classicist-arabic-search "al-mabAdi'")
+            (set-buffer (window-buffer))
+            (should (derived-mode-p 'classicist-arabic-search-mode))
+            (should (string-search "1 in 1 text" (classicist-arabic-search--header)))
+            (should (get-text-property (point) 'classicist-arabic-hit))
+            (classicist-arabic-search-toggle-exact)
+            (should (plist-get classicist-arabic-search--asked :exact))
+            (classicist-arabic-search-visit)
+            (should (equal 2 (plist-get classicist-arabic--text :id)))
+            (should (looking-at-p "المبادئ"))
+            (should classicist-arabic--other))
+        (kill-buffer "*Arabic search*")))))
+
+(ert-deftest classicist-arabic-test-search-more ()
+  "A text with many places shows some, and the rest when asked."
+  (classicist-arabic-test--with
+    (with-temp-buffer
+      (classicist-arabic-search-mode)
+      (let ((classicist-arabic-search-shown 2)
+            (count (lambda () (count-matches "^\u200f" (point-min) (point-max)))))
+        (setq classicist-arabic-search--asked
+              (list :words '("ا") :forms 'part))
+        (save-window-excursion
+          (switch-to-buffer (current-buffer))
+          (classicist-arabic-search--run)
+          (let ((few (funcall count)))
+            (goto-char (point-min))
+            (classicist-arabic-search-more)
+            (should (> (funcall count) few))
+            (goto-char (point-min))
+            (classicist-arabic-search-more)
+            (should (= (funcall count) few))))))))
 
 (provide 'classicist-arabic-test)
 ;;; classicist-arabic-test.el ends here

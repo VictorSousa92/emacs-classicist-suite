@@ -27,7 +27,7 @@ what `diogenes.el` itself does.
 | Books by their own names | a work opened at one of its books by the letter a classicist uses (*Theta*, for `1045b27`). The corpora do not know books; the text carries their titles, and the suite reads them |
 | Notes in org | a note on the passage in hand, and what has been said about these lines |
 | Notes in phi-notes | the same three functions in Bruno Conte's `phi-notes` instead, with markdown, a YAML-like frontmatter and wikilinks. It is an alternative to the org notes, since a reader keeps one Zettelkasten, and needs that package, which is separate |
-| Greek words in Arabic translation | what the mediaeval Arabic translators put for a Greek word, and the cards for the lines on the screen, from the [Glossarium Graeco-Arabicum](docs/arabic.md); and the Arabic translations themselves, read beside the Greek |
+| Greek words in Arabic translation | what the mediaeval Arabic translators put for a Greek word, and the cards for the lines on the screen, from the [Glossarium Graeco-Arabicum](docs/arabic.md); and the Arabic translations themselves, read beside the Greek and searched |
 | Windows and frames | where a buffer is displayed, and whether a perspective claims it |
 
 Two of these need no Diogenes data. Diorisis and the TEI editions read their

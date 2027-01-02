@@ -52,6 +52,9 @@ CREATE TABLE block (
 -- THE GREEK AGAIN, AS LETTERS, in a table to itself: a passage is looked for
 -- by going through all of it, and there is twice as much Arabic.
 CREATE TABLE greek (text INTEGER, block INTEGER, letters TEXT);
+-- AND THE ARABIC AS WORDS TO SEARCH, each folded by `arabic_key' and one space
+-- between any two: the third word here is the third that ARABIC_WORD finds.
+CREATE TABLE arabic (text INTEGER, block INTEGER, words TEXT);
 CREATE TABLE mark (
   text INTEGER, block INTEGER, at INTEGER, kind TEXT, value TEXT,
   label TEXT);
@@ -73,6 +76,38 @@ def letters(words):
     their accents, their commas and where their lines end."""
     bare = unicodedata.normalize("NFD", words).lower().replace("\u03c2", "\u03c3")
     return "".join(c for c in bare if c.isalpha())
+
+
+# WHAT A WORD IS, letters and their signs; what an editor has put within one, a
+# supplement in brackets, does not divide it.  classicist-arabic-search.el has
+# the same.
+ARABIC_LETTER = "[\u0620-\u065f\u066e-\u06d3\u200c-\u200f\u206a-\u206f\ufb50-\ufdff\ufe70-\ufefc]"
+ARABIC_WORD = re.compile("%s+(?:[][<>()*\u3008\u3009]+%s+)*"
+                         % (ARABIC_LETTER, ARABIC_LETTER))
+ARABIC_LETTERS = str.maketrans({
+    "\u0623": "\u0627", "\u0625": "\u0627", "\u0622": "\u0627", "\u0671": "\u0627",
+    "\u0649": "\u064a", "\u0624": "\u0648", "\u0626": "\u064a", "\u0640": None,
+    "\u0621": None, "\u06cc": "\u064a", "\u06a9": "\u0643", "\u06aa": "\u0643",
+    "\u06be": "\u0647"})
+
+
+def arabic_key(word):
+    """WORD as it is searched for: no signs, one alif, one ya, no lone hamza.
+
+    The texts also have letters of the old `presentation forms' and marks that
+    are not seen, which are made into what they stand for or taken out."""
+    whole = unicodedata.normalize("NFKC", word).translate(ARABIC_LETTERS)
+    return "".join(c for c in whole if c.isalpha()) or "."
+
+
+def arabic_words(words, known={}):
+    """The words of WORDS, each folded, with a space between them."""
+    out = []
+    for word in ARABIC_WORD.findall(words):
+        if word not in known:
+            known[word] = arabic_key(word)
+        out.append(known[word])
+    return " ".join(out)
 
 
 def work_of(name):
@@ -294,6 +329,10 @@ def write(out, files, found):
             db.executemany("INSERT INTO greek VALUES (?,?,?)",
                            [(key, n, letters(w))
                             for n, (k, w) in enumerate(text.blocks)])
+        else:
+            db.executemany("INSERT INTO arabic VALUES (?,?,?)",
+                           [(key, n, arabic_words(w))
+                            for n, (k, w) in enumerate(text.blocks)])
         db.executemany("INSERT INTO mark VALUES (?,?,?,?,?,?)",
                        [(key,) + m for m in text.marks])
     db.executemany("INSERT INTO meta VALUES (?,?)", [
@@ -330,6 +369,10 @@ def self_test():
                       (4, 3, "folio", "T:3r", "T 3r")]),
         (text.licence, "L"),
         (letters("\u1f49 \u03bb\u03cc\u03b3\u03bf\u03c2, \u03ba\u03b1\u1f76"), "\u03bf\u03bb\u03bf\u03b3\u03bf\u03c3\u03ba\u03b1\u03b9"),
+        (arabic_words("\u0641\u0649 \u0627\u0644\u0646\u064e\u0651\u0641\u0633\u060c "
+                      "[\u0623]\u062c\u0632\u0627\u0621 \u3008\u0627\u0644\u3009\u0643\u062a\u0627\u0628 \u206a \ufe9f"),
+         "\u0641\u064a \u0627\u0644\u0646\u0641\u0633 \u0627\u062c\u0632\u0627 "
+         "\u0627\u0644\u0643\u062a\u0627\u0628 . \u062c"),
         (work_of("arist_categ-transl-ar2"), ("arist_categ", "transl", "ar")),
         (work_of("anon_gal_detemp-summ_jumal-ar1"),
          ("anon_gal_detemp", "summ", "ar")),

@@ -113,7 +113,68 @@ puts the browser away, and `C-c C-q` ends it.
 `classicist-arabic-follow` sets whether the other text moves along at first,
 and `classicist-arabic-show-pages` whether the pages of the editions are shown.
 
+## Searching the Arabic
+
+| From | Key | What it searches |
+|---|---|---|
+| anywhere | `M-x classicist-arabic-search`, or `sa` in the menu | all the Arabic texts (with `C-u`, those of one author) |
+| an Arabic text | `s` | the same, the word at point being offered |
+
+A word is looked for, or several that follow each other. It is typed in Arabic
+letters, with or without vowel signs, or in Latin letters, and the prompt then
+shows the Arabic. Latin letters are read as by ArabTeX, arabluatex and
+arabxetex, or as Romanov's [Arabic betacode][beta] where `classicist-arabic-input`
+is `betacode`. The two differ as follows, and share the rest.
+
+| | ArabTeX | Betacode |
+|---|---|---|
+| ا و ي (long) | `A U I` | `_a _u _i` |
+| ح ص ض ط ظ غ | `.h .s .d .t .z .g` | `*h *s *d *t *z *g` |
+| ة | `T` | `=t` |
+| ى | `Y` | `/a` |
+| dagger alif | `_a` | `~a` |
+
+The last column is accepted in both, except for the long vowels and the dagger
+alif. The article is written `al-`, and after a particle `wa-l-`, `bi-l-`,
+`li-l-`.
+
+By default the vowel signs, the hamza on an alif and the dots of a final ya are
+passed over, since about nine words in ten are printed without signs, and
+editions differ in the rest. The word is also found with what is written onto
+it: *and*, *so*, *with*, *as* or *for*, the article, and a pronoun.
+
+In the results:
+
+| Key | |
+|---|---|
+| `RET` | open the place, with its Greek beside it |
+| `n`, `p` | the next place, the one before |
+| `N`, `P` | the next text, the one before |
+| `TAB` | all the places of a text, or the first twenty |
+| `f` | the word with particles and pronouns, the word alone, or any word that contains it |
+| `e` | count the spelling, or pass over it |
+| `a` | one author, or all |
+| `x` | the word in the Glossarium |
+| `s` | another search |
+
+With the spelling counted, the letters are as typed and a sign that was typed
+has to be printed. Signs that were not typed do not matter. From Latin letters
+only the doubling sign and the endings in *-n* count, the short vowels serving
+to place the hamza.
+
+`classicist-arabic-search-forms`, `classicist-arabic-search-shown` and
+`classicist-arabic-search-context` set what is found at first, how many places
+of a text are shown, and how much of each.
+
+A copy of the texts fetched before this search was added lacks the words it
+needs. `python3 graeco-arabic-index.py` makes it again.
+
 ## Limits
+
+- The search knows spellings and not grammar: the broken plural of a noun and
+  the other forms of a verb are searched for as words of their own. The
+  particles are recognised by their letters, so that a word which begins or
+  ends like one can be found as well.
 
 - One file of the corpus (a summary of Galen's *De temperamentis*) is not valid
   XML and is left out, which the script reports.
@@ -130,6 +191,7 @@ for Graeco-Arabic Studies are under [CC BY-SA 4.0][sa], a few under CC BY 4.0.
 The suite does not include the data of either.
 
 [gga]: https://glossga.bbaw.de
+[beta]: https://github.com/PerseusDL/ArabicBetacode
 [dcgas]: https://www.graeco-arabic-studies.org
 [sa]: https://creativecommons.org/licenses/by-sa/4.0/
 [cc]: https://creativecommons.org/licenses/by/4.0/
