@@ -85,6 +85,8 @@ In the texts:
 | `RET` | the word at point: Arabic in the Glossarium, Greek in the LSJ |
 | `i` | the edition, the translator and the licence |
 | `t` | another text |
+| `q` | close this text and go to the other, which takes the room of both |
+| `C-c C-q` | close both, the windows going back to what they showed before |
 
 Two texts are kept together by what they have in common. For Aristotle and Galen
 that is the chapters, for Alexander of Aphrodisias the pages of Bruns' edition,
@@ -103,6 +105,10 @@ author is cited. Each line in the browser is therefore found in it by its words,
 which the two editions share almost entirely. This works for the works whose
 Greek the corpus has. The *Sententiae* of Menander are an exception, since the
 verses are in another order and differ more.
+
+Two texts side by side are marked `Beside` in the mode line. While the browser
+is one of them, `q` and `C-c C-q` do the same in it as in the Arabic. `q` only
+puts the browser away, and `C-c C-q` ends it.
 
 `classicist-arabic-follow` sets whether the other text moves along at first,
 and `classicist-arabic-show-pages` whether the pages of the editions are shown.

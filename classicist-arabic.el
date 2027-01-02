@@ -50,6 +50,8 @@
 (declare-function classicist--parse-and-lookup "classicist-morphology" t)
 (declare-function classicist-browser-forward "classicist-browser" ())
 (declare-function classicist-browser-backward "classicist-browser" ())
+(declare-function evil-define-minor-mode-key "evil-core"
+                  (state mode key def &rest bindings))
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function transient-get-suffix "transient" t t)
 (declare-function transient-append-suffix "transient" t t)
@@ -213,6 +215,8 @@ Each of VECTOR is (HERE . THERE), in order in both.")
   "j" #'classicist-arabic-goto
   "i" #'classicist-arabic-about
   "t" #'classicist-arabic-open
+  "q" #'classicist-arabic-quit
+  "C-c C-q" #'classicist-arabic-quit-all
   "RET" #'classicist-arabic-word
   "C-c C-c" #'classicist-arabic-word
   "C-c C-n" #'classicist-arabic-next
@@ -230,8 +234,7 @@ common, and between two of these by their length.
   ;; TWO SIDE BY SIDE ARE NARROW, and Emacs cuts the lines of a narrow window.
   (setq-local truncate-partial-width-windows nil)
   (setq-local line-spacing 0.2)
-  (setq header-line-format '(:eval (classicist-arabic--header)))
-  (add-hook 'post-command-hook #'classicist-arabic--follow nil t))
+  (setq header-line-format '(:eval (classicist-arabic--header))))
 
 (defun classicist-arabic--place-at (position &optional kind)
   "The last of the places at or before POSITION, of KIND where it is given."
@@ -469,18 +472,164 @@ Nil where it has none, and WINDOW is then left as it is."
                      (derived-mode-p 'classicist-arabic-text-mode)))
           (set-window-buffer right buffer)
           right))
-      (with-selected-window window
-        (display-buffer buffer '((display-buffer-in-direction
-                                  display-buffer-pop-up-window)
-                                 (direction . right)
-                                 (inhibit-same-window . t))))))
+      (let* ((before (window-list-1 nil 'no-minibuffer t))
+             (new (with-selected-window window
+                    (display-buffer buffer '((display-buffer-in-direction
+                                              display-buffer-pop-up-window)
+                                             (direction . right)
+                                             (inhibit-same-window . t))))))
+        ;; A WINDOW MADE FOR THE TEXT goes when the text does.
+        (when (and new (not (memq new before)))
+          (set-window-parameter new 'classicist-arabic-made t))
+        new)))
 
 (defun classicist-arabic--join (one two)
   "Have the buffers ONE and TWO be each other\='s other text."
   (pcase-dolist (`(,this . ,that) (list (cons one two) (cons two one)))
     (with-current-buffer this
       (setq classicist-arabic--other that
-            classicist-arabic--last nil))))
+            classicist-arabic--last nil)
+      (classicist-arabic-pair-mode 1))))
+
+(defvar-keymap classicist-arabic-pair-mode-map
+  :doc "Keys in a text that is read beside another, the browser above all.
+Its own keys for quitting quit the one, or the two together."
+  "<remap> <quit-window>" #'classicist-arabic-quit
+  "<remap> <classicist-browser-quit>" #'classicist-arabic-quit-all)
+
+(define-minor-mode classicist-arabic-pair-mode
+  "On in two texts for as long as they are read side by side.
+\\<classicist-arabic-text-mode-map>\\[classicist-arabic-quit] then closes the \
+one and goes to the other, and
+\\[classicist-arabic-quit-all] closes both."
+  :lighter " Beside"
+  :interactive nil
+  (cond (classicist-arabic-pair-mode
+         (add-hook 'post-command-hook #'classicist-arabic--follow nil t)
+         (add-hook 'kill-buffer-hook #'classicist-arabic--part nil t))
+        (t
+         (remove-hook 'post-command-hook #'classicist-arabic--follow t)
+         (remove-hook 'kill-buffer-hook #'classicist-arabic--part t)
+         (setq classicist-arabic--other nil
+               classicist-arabic--greek nil))))
+
+(defun classicist-arabic--linked-p (buffer)
+  "Whether BUFFER is one that can be read beside another.
+A browser that has been given another work to show no longer is."
+  (and (buffer-live-p buffer)
+       (or (buffer-local-value 'classicist-arabic--text buffer)
+           (buffer-live-p (buffer-local-value 'classicist-arabic--greek buffer)))
+       t))
+
+(defun classicist-arabic--group (&optional buffer)
+  "BUFFER, or this one, and all that are read beside it, that one first.
+They can be more than two, a second version having been put beside the first."
+  (let* ((buffer (or buffer (current-buffer)))
+         (group (list buffer))
+         (todo (list buffer)))
+    (while todo
+      (let ((one (pop todo)))
+        (dolist (other (cons (buffer-local-value 'classicist-arabic--other one)
+                             (seq-filter
+                              (lambda (b)
+                                (eq one (buffer-local-value
+                                         'classicist-arabic--other b)))
+                              (buffer-list))))
+          (when (and other (not (memq other group))
+                     (classicist-arabic--linked-p other))
+            (setq group (append group (list other))
+                  todo (append todo (list other)))))))
+    group))
+
+(defun classicist-arabic--part ()
+  "Undo what joins this buffer to others.  They stay joined among themselves."
+  (let* ((here (current-buffer))
+         (greek classicist-arabic--greek)
+         (rest (cdr (classicist-arabic--group))))
+    (setq classicist-arabic--other nil)
+    (dolist (buffer rest)
+      (with-current-buffer buffer
+        (when (eq here classicist-arabic--other)
+          (setq classicist-arabic--other
+                (seq-find (lambda (b)
+                            (eq buffer (buffer-local-value
+                                        'classicist-arabic--other b)))
+                          (remq buffer rest))))))
+    (dolist (buffer rest)
+      (when (null (cdr (classicist-arabic--group buffer)))
+        (with-current-buffer buffer
+          (let ((its classicist-arabic--greek))
+            (classicist-arabic-pair-mode -1)
+            (classicist-arabic--drop its)))))
+    (classicist-arabic--drop greek)))
+
+(defun classicist-arabic--drop (greek)
+  "Kill GREEK, the text a browser was compared with, where nobody sees it."
+  (when (and (buffer-live-p greek)
+             (not (get-buffer-window greek t))
+             (null (cdr (classicist-arabic--group greek)))
+             (not (seq-some (lambda (b)
+                              (and (not (eq b (current-buffer)))
+                                   (eq greek (buffer-local-value
+                                              'classicist-arabic--greek b))))
+                            (buffer-list))))
+    (kill-buffer greek)))
+
+(defun classicist-arabic--close-window (window beside how)
+  "Take WINDOW away, or have it show what it did before.
+HOW is `kill\=' or `bury\=', as in `quit-restore-window\=': a frame made for it is
+deleted with the first and only hidden with the second.
+It goes where it was made for a text, and where BESIDE is non-nil, another of
+the texts being there to have its room."
+  (cond ((not (window-live-p window)))
+        ((and (or beside (window-parameter window 'classicist-arabic-made))
+              (eq t (window-deletable-p window)))
+         (delete-window window))
+        (t
+         (set-window-parameter window 'classicist-arabic-made nil)
+         (quit-restore-window window how))))
+
+(defun classicist-arabic-quit ()
+  "Close this text and go to the one beside it, which has the room of both.
+A browser is put away and not ended, as `q\\=' does with it elsewhere."
+  (interactive)
+  (let* ((here (current-buffer))
+         (text classicist-arabic--text)
+         (window (selected-window))
+         (next (seq-some #'get-buffer-window (cdr (classicist-arabic--group)))))
+    (classicist-arabic--part)
+    (classicist-arabic-pair-mode -1)
+    (classicist-arabic--close-window window next (if text 'kill 'bury))
+    (when (buffer-live-p here)
+      (if text (kill-buffer here) (bury-buffer here)))
+    (when (window-live-p next) (select-window next))))
+
+(defun classicist-arabic-quit-all ()
+  "Close this text and all that is read beside it, a browser included.
+The windows go back to what they showed before."
+  (interactive)
+  (let* ((group (classicist-arabic--group))
+         (greeks (delq nil (mapcar (lambda (b)
+                                     (buffer-local-value
+                                      'classicist-arabic--greek b))
+                                   group)))
+         (windows (mapcan (lambda (b) (get-buffer-window-list b nil t)) group))
+         ;; THOSE MADE FOR A TEXT FIRST, so that the one that was there stays.
+         (made (seq-filter (lambda (w)
+                             (window-parameter w 'classicist-arabic-made))
+                           windows)))
+    ;; PARTED FIRST, so that none of them has to see to it while it is killed.
+    (dolist (buffer group)
+      (with-current-buffer buffer
+        (classicist-arabic-pair-mode -1)
+        ;; ITS PERL PROCESS FIRST, or Emacs would ask about it.
+        (when-let* ((process (get-buffer-process buffer)))
+          (delete-process process))))
+    (dolist (window (append made (seq-difference windows made)))
+      (classicist-arabic--close-window window nil 'kill))
+    (dolist (buffer (seq-uniq (append group greeks)))
+      (when (buffer-live-p buffer)
+        (kill-buffer buffer)))))
 
 (defun classicist-arabic--choose (prompt rows)
   "What one of ROWS, each (LABEL . VALUE), has, asked for with PROMPT.
@@ -551,7 +700,9 @@ Where the corpus has not the Greek, the Arabic is shown alone."
   (let* ((greek (seq-find (lambda (o) (not (classicist-arabic--arabic-p o)))
                           (classicist-arabic--others text)))
          (arabic-buffer (classicist-arabic--buffer text))
-         (first (if greek (classicist-arabic--buffer greek) arabic-buffer)))
+         (first (if greek (classicist-arabic--buffer greek) arabic-buffer))
+         (before (and (derived-mode-p 'classicist-arabic-text-mode)
+                      (classicist-arabic--group))))
     (if (derived-mode-p 'classicist-arabic-text-mode)
         (switch-to-buffer first)
       (if (fboundp 'classicist-display-buffer)
@@ -562,18 +713,19 @@ Where the corpus has not the Greek, the Arabic is shown alone."
       (when-let* ((window (get-buffer-window first)))
         (classicist-arabic--beside arabic-buffer window)
         (select-window window)
-        (classicist-arabic--follow)))))
+        (classicist-arabic--follow)))
+    ;; THE TEXTS READ UNTIL NOW are closed where the new ones took their place.
+    (dolist (buffer before)
+      (when (and (buffer-live-p buffer)
+                 (buffer-local-value 'classicist-arabic--text buffer)
+                 (not (memq buffer (list first arabic-buffer)))
+                 (not (get-buffer-window buffer t)))
+        (kill-buffer buffer)))))
 
 (defun classicist-arabic-other ()
   "Go to the same place in the other text, which is opened if it has to be."
   (interactive)
-  (unless (and (buffer-live-p classicist-arabic--other)
-               ;; A BROWSER TURNED TO ANOTHER WORK is no longer beside this.
-               (or (buffer-local-value 'classicist-arabic--text
-                                       classicist-arabic--other)
-                   (buffer-live-p
-                    (buffer-local-value 'classicist-arabic--greek
-                                        classicist-arabic--other))))
+  (unless (classicist-arabic--linked-p classicist-arabic--other)
     (let ((other (car (classicist-arabic--others classicist-arabic--text))))
       (unless other
         (user-error "The corpus has no other text of this work"))
@@ -998,7 +1150,6 @@ With a prefix argument CHOOSE, ask which version, where there are several."
               one two)))
     (setq classicist-arabic--greek one)
     (classicist-arabic--join browser two)
-    (add-hook 'post-command-hook #'classicist-arabic--follow nil t)
     (let ((window (classicist-arabic--beside two (selected-window))))
       (with-selected-window window
         (goto-char to)
@@ -1043,7 +1194,17 @@ Nothing where the feature `arabic\=' is asleep."
 (classicist-arabic--add-to-diogenes-menu)
 
 (with-eval-after-load 'evil
-  (evil-set-initial-state 'classicist-arabic-text-mode 'emacs))
+  (evil-set-initial-state 'classicist-arabic-text-mode 'emacs)
+  ;; THE BROWSER IS IN NORMAL STATE, where `q' would record a macro.  Without
+  ;; Evil, or in its Emacs state, `classicist-arabic-pair-mode-map' does this.
+  (dolist (state '(normal motion))
+    (evil-define-minor-mode-key state 'classicist-arabic-pair-mode
+                                "q" #'classicist-arabic-quit)))
+
+;; AND SPACEMACS' OWN STATE for the buffers that are read and not written.
+(with-eval-after-load 'evil-evilified-state
+  (evil-define-minor-mode-key 'evilified 'classicist-arabic-pair-mode
+                              "q" #'classicist-arabic-quit))
 
 ;; FROM THE AUTOLOADS, so that a browser opened from a note or a result has the
 ;; key: `classicist.el' need not have been loaded for that, and with a deferred

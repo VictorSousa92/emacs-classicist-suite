@@ -212,6 +212,95 @@
                  '("Aristotle" "ps-Aristotle" "al-Fārābī" "Galen" "ps-Galen"
                    "Gregory" "Ḥunayn ibn Isḥāq"))))
 
+(defmacro classicist-arabic-test--pair (&rest body)
+  "Run BODY with an invented Greek text and its Arabic side by side."
+  `(classicist-arabic-test--with
+     (cl-letf (((symbol-function 'classicist-display-buffer)
+                (lambda (buffer &rest _) (pop-to-buffer-same-window buffer))))
+       (delete-other-windows)
+       (switch-to-buffer "*scratch*")
+       (classicist-arabic-open (car (classicist-arabic--texts "id = 2")))
+       ,@body)))
+
+(defun classicist-arabic-test--ids ()
+  "The texts that have a buffer."
+  (sort (delq nil (mapcar (lambda (b)
+                            (plist-get (buffer-local-value
+                                        'classicist-arabic--text b)
+                                       :id))
+                          (buffer-list)))
+        #'<))
+
+(ert-deftest classicist-arabic-test-quit-one ()
+  "`q\=' closes the one read, and the other has the focus and the room."
+  (classicist-arabic-test--pair
+   (should classicist-arabic-pair-mode)
+   (should (eq (key-binding "q") #'classicist-arabic-quit))
+   (classicist-arabic-quit)
+   (should (equal 2 (plist-get classicist-arabic--text :id)))
+   (should (eq (current-buffer) (window-buffer)))
+   (should (one-window-p))
+   (should-not classicist-arabic-pair-mode)
+   (should (equal '(2) (classicist-arabic-test--ids)))
+   ;; AND THE LAST OF THEM leaves what was there before.
+   (classicist-arabic-quit)
+   (should-not (classicist-arabic-test--ids))
+   (should (equal "*scratch*" (buffer-name (window-buffer))))))
+
+(ert-deftest classicist-arabic-test-quit-all ()
+  "`C-c C-q\=' closes both, from either, and a second version with them."
+  (dolist (from '(first second))
+    (classicist-arabic-test--pair
+     (when (eq from 'second) (classicist-arabic-other))
+     (should (eq (key-binding (kbd "C-c C-q")) #'classicist-arabic-quit-all))
+     (classicist-arabic-quit-all)
+     (should-not (classicist-arabic-test--ids))
+     (should (one-window-p))
+     (should (equal "*scratch*" (buffer-name (window-buffer))))))
+  (classicist-arabic-test--pair
+   (classicist-arabic-other)
+   (classicist-arabic--join (current-buffer) (classicist-arabic-test--buffer 3))
+   (should (= 3 (length (classicist-arabic--group))))
+   (classicist-arabic-quit-all)
+   (should-not (classicist-arabic-test--ids))))
+
+(ert-deftest classicist-arabic-test-killed ()
+  "One killed in another way leaves the other alone, and joined to nothing."
+  (classicist-arabic-test--pair
+   (let ((other classicist-arabic--other))
+     (kill-buffer)
+     (with-current-buffer other
+       (should-not classicist-arabic-pair-mode)
+       (should-not classicist-arabic--other)))))
+
+(ert-deftest classicist-arabic-test-quit-browser ()
+  "A browser is put away by `q\=' and closed by `C-c C-q\=', its Greek with it."
+  (dolist (all '(nil t))
+    (classicist-arabic-test--with
+      (delete-other-windows)
+      (let ((browser (get-buffer-create "*a browser*"))
+            (greek (classicist-arabic-test--buffer 1))
+            (arabic (classicist-arabic-test--buffer 2)))
+        (unwind-protect
+            (progn
+              (switch-to-buffer "*scratch*")
+              (switch-to-buffer browser)
+              (use-local-map (define-keymap "q" #'quit-window))
+              (setq classicist-arabic--greek greek)
+              (classicist-arabic--join browser arabic)
+              (classicist-arabic--beside arabic (selected-window))
+              (should (eq (key-binding "q") #'classicist-arabic-quit))
+              (if all (classicist-arabic-quit-all) (classicist-arabic-quit))
+              (should (eq all (not (buffer-live-p browser))))
+              (should-not (buffer-live-p greek))
+              (should (one-window-p))
+              (if all
+                  (should-not (classicist-arabic-test--ids))
+                (should (eq arabic (window-buffer)))
+                (should-not (buffer-local-value 'classicist-arabic-pair-mode
+                                                browser))))
+          (when (buffer-live-p browser) (kill-buffer browser)))))))
+
 (ert-deftest classicist-arabic-test-find ()
   "A passage is found by its letters, and the letter found is gone to.
 An accent, a comma or a word of another edition does not matter."
