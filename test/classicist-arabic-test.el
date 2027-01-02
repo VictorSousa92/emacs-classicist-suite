@@ -193,12 +193,65 @@ An accent, a comma or a word of another edition does not matter."
                            "τοῦ εἰδέναι, ὀρέγονται φύσει· σημεῖον δὲ ἡ τῶν"
                            " αἰσθήσεων ἀγάπησις")))))
       (should (equal (seq-take found 2) '(1 1))))
+    ;; AN AUTHOR WHO IS QUOTED is found in his own text, and where the corpus
+    ;; has nothing of his own, in the other's.
+    (let ((letters (classicist-arabic--letters
+                    "σημεῖον δ' ἡ τῶν αἰσθήσεων ἀγάπησις")))
+      (let ((classicist-arabic--authors '(("0001" . "a") ("0002" . "z"))))
+        (should (equal 1 (car (classicist-arabic--find letters "0001"))))
+        (should (equal 1 (car (classicist-arabic--find letters "0002"))))))
     (should-not (classicist-arabic--find
                  (classicist-arabic--letters
                   "μῆνιν ἄειδε θεὰ Πηληϊάδεω Ἀχιλῆος οὐλομένην")))
     (with-current-buffer (classicist-arabic-test--buffer 1)
-      (classicist-arabic--goto-letter 1 (length "παντεσανθρωποιτου"))
-      (should (looking-at-p " ?εἰδέναι")))))
+      (let ((letter (length "τιτλοσπαντεσανθρωποιτου")))
+        (goto-char (classicist-arabic--letter-position letter (current-buffer)))
+        (should (looking-at-p "εἰδέναι"))
+        (should (= letter (classicist-arabic--letter-at (point)
+                                                        (current-buffer))))))))
+
+(ert-deftest classicist-arabic-test-browser ()
+  "A browser with another edition is kept beside the Arabic, line by line."
+  (classicist-arabic-test--with
+    (let ((greek (classicist-arabic-test--buffer 1))
+          (arabic (classicist-arabic-test--buffer 2)))
+      (with-temp-buffer
+        (insert "Author, Work\n\n")
+        (pcase-dolist (`(,cit . ,line)
+                       '(("1" . "πάντες ἄνθρωποι τοῦ εἰδέναι ὀρέ-")
+                         ("2" . "γονται φύσει· σημεῖον δὲ ἡ τῶν αἰσθήσεων")
+                         ("3" . "ἀγάπησις. δεύτερον")
+                         ("4" . "κεφάλαιον περὶ τῶν ἀρχῶν")))
+          (insert (propertize (concat cit "   ") 'diogenes-citation t)
+                  (propertize (concat line "\n") 'cit (list cit))))
+        (setq classicist-arabic--greek greek)
+        (let ((line (lambda (n) (goto-char (point-min)) (forward-line (1+ n))
+                      (point)))
+              (browser (current-buffer))
+              (at (lambda (buffer regexp)
+                    (with-current-buffer buffer
+                      (goto-char (point-min))
+                      (re-search-forward regexp)
+                      (match-beginning 0)))))
+          (should (= (classicist-arabic--there (funcall line 1) browser greek)
+                     (funcall at greek "πάντες")))
+          ;; THE SAME LINE there and back, a word divided between two of them.
+          (dolist (n '(1 2 3 4))
+            (let ((here (funcall line n)))
+              (should (= here (classicist-arabic--there
+                               (classicist-arabic--there here browser greek)
+                               greek browser)))))
+          (should (= (funcall line 3)
+                     (classicist-arabic--there (funcall at arabic "\\[II\\]")
+                                               arabic browser)))
+          (should (<= (funcall at arabic "\\[II\\]")
+                      (classicist-arabic--there (funcall line 4)
+                                                browser arabic)))
+          ;; ANOTHER WORK in the browser has no place in the Arabic.
+          (erase-buffer)
+          (insert (propertize "μῆνιν ἄειδε θεὰ Πηληϊάδεω Ἀχιλῆος οὐλομένην\n"
+                              'cit '("1")))
+          (should-not (classicist-arabic--there 1 browser arabic)))))))
 
 (provide 'classicist-arabic-test)
 ;;; classicist-arabic-test.el ends here

@@ -32,9 +32,11 @@
 ;; places the way is reckoned by length, which comes near and is not exact: in
 ;; a long chapter the sentence sought may be some lines off.
 ;;
-;; FROM THE TLG, by the words.  The corpus does not give the lines by which an
-;; author is cited, so the passage in the browser is looked for in its Greek by
-;; its letters, a stretch at a time, editions differing here and there.
+;; WITH THE TLG, by the words.  The Greek of the corpus is as a rule an older
+;; edition than the TLG's, and does not give the lines by which an author is
+;; cited.  The two agree in nearly all their letters, though, so each line in the
+;; browser is looked for in that Greek by its letters, and the browser takes the
+;; place of the Greek beside the Arabic.
 
 ;;; Code:
 
@@ -46,6 +48,8 @@
 
 (declare-function classicist-display-buffer "classicist-windows" t t)
 (declare-function classicist--parse-and-lookup "classicist-morphology" t)
+(declare-function classicist-browser-forward "classicist-browser" ())
+(declare-function classicist-browser-backward "classicist-browser" ())
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function transient-get-suffix "transient" t t)
 (declare-function transient-append-suffix "transient" t t)
@@ -190,6 +194,9 @@ KEY is a string for what two texts can have in common, a division or a page.")
 
 (defvar-local classicist-arabic--other nil
   "The buffer with the text read beside this one, or nil.")
+
+(defvar-local classicist-arabic--greek nil
+  "In a browser, the buffer with the corpus\='s Greek of the work it shows.")
 
 (defvar-local classicist-arabic--pairs nil
   "Where this text and the other are at the same place, as (OTHER . VECTOR).
@@ -369,7 +376,25 @@ The two ends are always among them."
                (list (cons (1+ (buffer-size here)) (1+ (buffer-size there))))))))
 
 (defun classicist-arabic--there (position here there)
-  "Where POSITION of the buffer HERE is in the buffer THERE."
+  "Where POSITION of the buffer HERE is in the buffer THERE.
+Either can be the browser, which goes by way of the corpus\='s Greek; nil where
+the passage is not in both."
+  (let ((from (buffer-local-value 'classicist-arabic--greek here))
+        (to (buffer-local-value 'classicist-arabic--greek there)))
+    (cond
+     ((buffer-live-p from)
+      (when-let* ((letter (classicist-arabic--browser-letter position here)))
+        (classicist-arabic--there (classicist-arabic--letter-position letter from)
+                                  from there)))
+     ((buffer-live-p to)
+      (when-let* ((place (if (eq here to) position
+                           (classicist-arabic--there position here to))))
+        (classicist-arabic--browser-position
+         (classicist-arabic--letter-at place to) there)))
+     (t (classicist-arabic--between position here there)))))
+
+(defun classicist-arabic--between (position here there)
+  "Where POSITION of the text in HERE is in that in THERE, by what they share."
   (with-current-buffer here
     (unless (eq there (car classicist-arabic--pairs))
       (setq classicist-arabic--pairs
@@ -409,15 +434,18 @@ The two ends are always among them."
         (classicist-arabic--move window)))))
 
 (defun classicist-arabic--move (window)
-  "Show in WINDOW the place its text has for point, at the same height."
+  "Show in WINDOW the place its text has for point, at the same height.
+Nil where it has none, and WINDOW is then left as it is."
   (let* ((classicist-arabic--moving t)
          (to (classicist-arabic--there (point) (current-buffer)
                                        (window-buffer window)))
          (row (min (count-screen-lines (window-start) (point))
                    (1- (window-body-height window)))))
-    (with-selected-window window
-      (goto-char to)
-      (recenter (max 0 (1- row))))))
+    (when to
+      (with-selected-window window
+        (goto-char to)
+        (recenter (max 0 (1- row))))
+      t)))
 
 (defun classicist-arabic-toggle-follow ()
   "Have the other text move along with this one, or stand."
@@ -539,7 +567,13 @@ Where the corpus has not the Greek, the Arabic is shown alone."
 (defun classicist-arabic-other ()
   "Go to the same place in the other text, which is opened if it has to be."
   (interactive)
-  (unless (buffer-live-p classicist-arabic--other)
+  (unless (and (buffer-live-p classicist-arabic--other)
+               ;; A BROWSER TURNED TO ANOTHER WORK is no longer beside this.
+               (or (buffer-local-value 'classicist-arabic--text
+                                       classicist-arabic--other)
+                   (buffer-live-p
+                    (buffer-local-value 'classicist-arabic--greek
+                                        classicist-arabic--other))))
     (let ((other (car (classicist-arabic--others classicist-arabic--text))))
       (unless other
         (user-error "The corpus has no other text of this work"))
@@ -547,7 +581,8 @@ Where the corpus has not the Greek, the Arabic is shown alone."
                                (classicist-arabic--buffer other))))
   (let ((window (classicist-arabic--beside classicist-arabic--other
                                            (selected-window))))
-    (classicist-arabic--move window)
+    (unless (classicist-arabic--move window)
+      (message "The browser does not show this passage"))
     (select-window window)
     (pulse-momentary-highlight-one-line (point))))
 
@@ -665,66 +700,311 @@ property `cit\='."
           (setq at next)))
       out)))
 
-(defun classicist-arabic--find (letters)
+(defconst classicist-arabic--authors
+  '(("0086" . "arist") ("0057" . "gal") ("0627" . "hipp")
+    ("0732" . "alexaphrod") ("0541" . "psmenander"))
+  "The TLG\='s number of an author, and how the corpus\='s names for him begin.")
+
+(defun classicist-arabic--find (letters &optional author)
   "Where LETTERS are in the corpus\='s Greek, as (TEXT BLOCK OFFSET), or nil.
-OFFSET counts the letters of the block.  An author is quoted by others, so the
-text is the one in which more of the stretches are found, three being enough."
-  (let ((found nil) (best nil) (at 0))
+OFFSET counts the letters of the block.  The text is the one in which more of
+the stretches are found, three being enough.  AUTHOR is the TLG\='s number of the
+author, whose own text is taken before that of another who quotes it: Galen has
+all the Aphorisms in his commentary on them."
+  (let ((name (cdr (assoc author classicist-arabic--authors)))
+        (found nil) (best nil) (at 0))
     (while (and (<= (+ at classicist-arabic--probe) (length letters))
                 (< (length (cdr best)) 3))
       (pcase-dolist (`(,text ,block ,offset)
                      (classicist-arabic--select
                       (concat "SELECT text, block, instr(letters, ?1) FROM greek"
-                              " WHERE instr(letters, ?1) > 0")
-                      (substring letters at (+ at classicist-arabic--probe))))
+                              " WHERE instr(letters, ?1) > 0"
+                              " AND text IN (SELECT id FROM text"
+                              " WHERE name LIKE ?2)")
+                      (substring letters at (+ at classicist-arabic--probe))
+                      (if name (concat name "_%") "%")))
         (push (list text block (max 0 (- offset 1 at)))
               (alist-get text found)))
-      (setq best (car (seq-sort-by #'length #'> found))
+      ;; THE WHOLE OF A WORK comes before its parts in the corpus.
+      (setq best (car (seq-sort-by #'length #'> (seq-sort-by #'car #'< found)))
             at (+ at classicist-arabic--probe)))
-    (car (last (cdr best)))))
+    (or (car (last (cdr best)))
+        (and name (classicist-arabic--find letters)))))
 
-(defun classicist-arabic--goto-letter (block offset)
-  "Go to the letter OFFSET of BLOCK, the labels in the text not counted."
-  (goto-char (point-min))
-  (while (and (not (eobp))
-              (not (eql block (car (get-text-property
-                                    (point) 'classicist-arabic-at)))))
-    (goto-char (next-single-property-change (point) 'classicist-arabic-at nil
-                                            (point-max))))
-  (while (and (> offset 0) (not (eobp)))
-    (when (and (get-text-property (point) 'classicist-arabic-at)
-               (classicist-arabic--letter-p (char-after)))
-      (setq offset (1- offset)))
-    (forward-char 1)))
+;;;; The browser kept beside the Arabic
+
+(defvar-local classicist-arabic--index nil
+  "The Greek of this buffer by its letters, as (LETTERS . BLOCKS).
+LETTERS is all of it, and BLOCKS a vector of (NUMBER LETTER POSITION), where
+each block begins in LETTERS and in the buffer.")
+
+(defun classicist-arabic--index (buffer)
+  "The index of BUFFER, a Greek text, made where it is not there yet."
+  (with-current-buffer buffer
+    (or classicist-arabic--index
+        (let ((rows (classicist-arabic--select
+                     "SELECT block, letters FROM greek WHERE text = ? ORDER BY block"
+                     (plist-get classicist-arabic--text :id)))
+              (starts (make-hash-table))
+              (at (point-min)) (letter 0) (blocks nil))
+          (while (< at (point-max))
+            (when-let* ((place (get-text-property at 'classicist-arabic-at)))
+              (unless (gethash (car place) starts)
+                (puthash (car place) at starts)))
+            (setq at (next-single-property-change at 'classicist-arabic-at nil
+                                                  (point-max))))
+          (pcase-dolist (`(,n ,letters) rows)
+            (when-let* ((position (gethash n starts)))
+              (push (list n letter position) blocks))
+            (setq letter (+ letter (length letters))))
+          (setq classicist-arabic--index
+                (cons (mapconcat #'cadr rows "") (vconcat (nreverse blocks))))))))
+
+(defun classicist-arabic--last-before (vector value key)
+  "The last element of VECTOR whose KEY is not above VALUE, or the first.
+VECTOR is in the order of KEY."
+  (let ((low 0) (high (length vector)))
+    (while (< (1+ low) high)
+      (let ((middle (/ (+ low high) 2)))
+        (if (<= (funcall key (aref vector middle)) value)
+            (setq low middle)
+          (setq high middle))))
+    (and (> (length vector) 0) (aref vector low))))
+
+(defun classicist-arabic--text-letter-p (position)
+  "Whether a letter of the text is at POSITION, a label being none of it."
+  (and (get-text-property position 'classicist-arabic-at)
+       (classicist-arabic--letter-p (char-after position))))
+
+(defun classicist-arabic--letter-position (letter buffer)
+  "Where the letter numbered LETTER of the Greek in BUFFER is."
+  (let ((block (classicist-arabic--last-before
+                (cdr (classicist-arabic--index buffer)) letter #'cadr)))
+    (with-current-buffer buffer
+      (let ((left (- letter (nth 1 block)))
+            (at (nth 2 block)))
+        (while (and (< at (point-max))
+                    (or (> left 0) (not (classicist-arabic--text-letter-p at))))
+          (when (classicist-arabic--text-letter-p at)
+            (setq left (1- left)))
+          (setq at (1+ at)))
+        at))))
+
+(defun classicist-arabic--letter-at (position buffer)
+  "The number of the letter at or after POSITION of the Greek in BUFFER."
+  (let* ((block (classicist-arabic--last-before
+                 (cdr (classicist-arabic--index buffer)) position #'caddr))
+         (letter (nth 1 block)))
+    (with-current-buffer buffer
+      (cl-loop for at from (nth 2 block) below (min position (point-max))
+               when (classicist-arabic--text-letter-p at) do (cl-incf letter)))
+    letter))
+
+(defvar-local classicist-arabic--lines nil
+  "The lines of this browser in the corpus\='s Greek, as (TICK GREEK . LINES).
+LINES is a vector of (POSITION OWN LETTER) for each line found: where it begins
+in the buffer, how many letters the browser has before it, and the number of its
+first letter in the Greek.")
+
+(defconst classicist-arabic--far 1500
+  "How many letters beyond a line that was found a place is still reckoned.")
+
+(defun classicist-arabic--own-lines ()
+  "The lines of text in this browser, as (LETTERS . ((POSITION . OWN)...))."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((parts nil) (lines nil) (own 0))
+      (while (not (eobp))
+        (let* ((end (pos-eol))
+               (from (if (get-text-property (point) 'cit) (point)
+                       (next-single-property-change (point) 'cit nil end))))
+          (when (< from end)
+            (let ((letters (classicist-arabic--letters
+                            (buffer-substring-no-properties from end))))
+              (push (cons (point) own) lines)
+              (push letters parts)
+              (setq own (+ own (length letters))))))
+        (forward-line 1))
+      (cons (apply #'concat (nreverse parts)) (nreverse lines)))))
+
+(defun classicist-arabic--locate (stretch text last)
+  "Where STRETCH is in TEXT: soon after LAST, or where it is there only once."
+  (or (and last
+           (when-let* ((at (string-search stretch text last)))
+             (and (< (- at last) (* 2 classicist-arabic--far)) at)))
+      (when-let* ((at (string-search stretch text)))
+        (and (not (string-search stretch text (1+ at))) at))))
+
+(defun classicist-arabic--lines (browser)
+  "The lines of BROWSER that are in the corpus\='s Greek, looked for once.
+They are looked for again when the browser has shown more."
+  (with-current-buffer browser
+    (let ((tick (buffer-chars-modified-tick))
+          (greek classicist-arabic--greek))
+      (unless (and (eql tick (car classicist-arabic--lines))
+                   (eq greek (cadr classicist-arabic--lines)))
+        (let* ((text (car (classicist-arabic--index greek)))
+               (own (classicist-arabic--own-lines))
+               (size classicist-arabic--probe)
+               (last nil) (found nil))
+          (pcase-dolist (`(,position . ,start) (cdr own))
+            ;; SOME WAY INTO THE LINE where its beginning is otherwise in the
+            ;; other edition.
+            (when-let* ((at (cl-loop
+                             for into in '(0 8 16 24)
+                             for from = (+ start into)
+                             when (<= (+ from size) (length (car own)))
+                             thereis (when-let*
+                                         ((at (classicist-arabic--locate
+                                               (substring (car own) from
+                                                          (+ from size))
+                                               text last)))
+                                       (max 0 (- at into))))))
+              (setq last at)
+              (push (cons (list position start) at) found)))
+          (setq classicist-arabic--lines
+                (cons tick
+                      (cons greek
+                            (vconcat
+                             (mapcar (lambda (pair)
+                                       (append (car pair) (list (cdr pair))))
+                                     (classicist-arabic--in-order
+                                      (nreverse found)))))))))
+      (cddr classicist-arabic--lines))))
+
+(defun classicist-arabic--browser-letter (position browser)
+  "The number in the corpus\='s Greek of the line at POSITION of BROWSER, or nil."
+  (when-let* ((line (classicist-arabic--last-before
+                     (classicist-arabic--lines browser) position #'car)))
+    (with-current-buffer browser
+      (let* ((first (car line))
+             (bol (save-excursion (goto-char position) (pos-bol)))
+             (between (length (classicist-arabic--letters
+                               (classicist-arabic--text-between
+                                (min first bol) (max first bol)))))
+             (letter (+ (nth 2 line) (if (< bol first) (- between) between))))
+        (and (< between classicist-arabic--far)
+             (<= 0 letter
+                 (length (car (classicist-arabic--index
+                               classicist-arabic--greek))))
+             letter)))))
+
+(defun classicist-arabic--browser-position (letter browser)
+  "Where BROWSER has the letter numbered LETTER of the corpus\='s Greek, or nil."
+  (let* ((lines (classicist-arabic--lines browser))
+         (line (classicist-arabic--last-before lines letter #'caddr)))
+    (when line
+      (with-current-buffer browser
+        (let ((left (- letter (nth 2 line))) (at nil))
+          (save-excursion
+            (goto-char (car line))
+            (when (>= left 0)
+              (while (and (not at) (not (eobp)))
+                (let* ((next (min (point-max) (1+ (pos-eol))))
+                       (size (length (classicist-arabic--letters
+                                      (classicist-arabic--text-between
+                                       (point) next)))))
+                  (if (< left size)
+                      (setq at (point))
+                    (setq left (- left size))
+                    (goto-char next))))))
+          (or at
+              (progn (classicist-arabic--more letter line left) nil)))))))
+
+(defvar-local classicist-arabic--asked nil
+  "What the browser held when more of the text was last asked for.")
+
+(defun classicist-arabic--more (letter line left)
+  "Have this browser show more where LETTER is a little beyond what it shows.
+LINE is the line nearest to it, and LEFT how far it is past the end, or below
+none before the beginning.  The browser then goes to it."
+  (let ((tick (buffer-chars-modified-tick))
+        (process (get-buffer-process (current-buffer))))
+    (when (and (< (abs (if (< left 0) (- letter (nth 2 line)) left))
+                  (* 2 classicist-arabic--far))
+               (process-live-p process)
+               (not (eql tick classicist-arabic--asked)))
+      (setq classicist-arabic--asked tick)
+      (save-excursion
+        (if (< left 0) (classicist-browser-backward)
+          (classicist-browser-forward)))
+      (run-with-timer 0.2 nil #'classicist-arabic--catch-up (current-buffer) 15))))
+
+(defun classicist-arabic--catch-up (browser tries)
+  "Move BROWSER to the selected text\='s place, once it shows more.
+Diogenes takes its time to answer, and is waited for TRIES times."
+  (when (and (buffer-live-p browser)
+             (eq browser (buffer-local-value 'classicist-arabic--other
+                                             (window-buffer))))
+    (if (with-current-buffer browser
+          (eql classicist-arabic--asked (buffer-chars-modified-tick)))
+        (when (> tries 0)
+          (run-with-timer 0.2 nil #'classicist-arabic--catch-up browser
+                          (1- tries)))
+      (with-current-buffer (window-buffer)
+        (setq classicist-arabic--last nil)
+        (classicist-arabic--follow)))))
+
+(defun classicist-arabic--text-between (from to)
+  "The browser\='s text between FROM and TO, without the citations."
+  (let ((out nil))
+    (while (< from to)
+      (let ((next (next-single-property-change from 'cit nil to)))
+        (when (get-text-property from 'cit)
+          (push (buffer-substring-no-properties from next) out))
+        (setq from next)))
+    (apply #'concat (nreverse out))))
 
 ;;;###autoload
-(defun classicist-arabic-here ()
+(defun classicist-arabic-here (&optional choose)
   "Show the Arabic translation of the passage in the browser, beside it.
-The line at point and those after it are looked for in the Greek the corpus has.
-`classicist-arabic-other\=' in the Arabic then goes to that Greek."
-  (interactive)
+The two then move together, as an Arabic text and the corpus\='s Greek do.
+With a prefix argument CHOOSE, ask which version, where there are several."
+  (interactive "P")
   (unless (derived-mode-p 'classicist-browser-mode)
     (user-error "This asks about a passage, in the browser"))
-  (let* ((letters (classicist-arabic--letters
+  (let* ((browser (current-buffer))
+         (letters (classicist-arabic--letters
                    (classicist-arabic--text-from-here 600)))
-         (found (or (classicist-arabic--find letters)
+         (found (or (classicist-arabic--find
+                     letters (bound-and-true-p classicist--browser-author))
                     (user-error "The Graeco-Arabic corpus has not this passage")))
          (greek (car (classicist-arabic--texts "id = ?" (car found))))
-         (arabic (or (seq-find #'classicist-arabic--arabic-p
-                               (classicist-arabic--others greek))
-                     (user-error "The corpus has no Arabic of this work")))
+         (versions (or (seq-filter #'classicist-arabic--arabic-p
+                                   (classicist-arabic--others greek))
+                       (user-error "The corpus has no Arabic of this work")))
+         (shown (and (buffer-live-p classicist-arabic--other)
+                     (plist-get (buffer-local-value 'classicist-arabic--text
+                                                    classicist-arabic--other)
+                                :id)))
+         (arabic (if choose
+                     (classicist-arabic--choose
+                      "Version: "
+                      (mapcar (lambda (text)
+                                (cons (classicist-arabic--describe text) text))
+                              versions))
+                   ;; THE VERSION THAT IS THERE ALREADY stays.
+                   (or (seq-find (lambda (text)
+                                   (equal shown (plist-get text :id)))
+                                 versions)
+                       (car versions))))
          (one (classicist-arabic--buffer greek))
          (two (classicist-arabic--buffer arabic))
-         (to nil))
-    (classicist-arabic--join one two)
-    (with-current-buffer one
-      (classicist-arabic--goto-letter (nth 1 found) (nth 2 found))
-      (setq to (classicist-arabic--there (point) one two)))
+         (block (seq-find (lambda (b) (eql (car b) (nth 1 found)))
+                          (cdr (classicist-arabic--index one))))
+         (to (classicist-arabic--between
+              (classicist-arabic--letter-position (+ (nth 1 block) (nth 2 found))
+                                                  one)
+              one two)))
+    (setq classicist-arabic--greek one)
+    (classicist-arabic--join browser two)
+    (add-hook 'post-command-hook #'classicist-arabic--follow nil t)
     (let ((window (classicist-arabic--beside two (selected-window))))
       (with-selected-window window
         (goto-char to)
         (recenter (/ (window-body-height) 3))
         (pulse-momentary-highlight-one-line (point)))
+      (classicist-arabic--follow)
       (message "%s: %s, near %s" (plist-get arabic :title)
                (classicist-arabic--describe arabic)
                (with-current-buffer two
