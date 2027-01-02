@@ -588,6 +588,11 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
     ('root "the whole root")
     (_ "with particles and pronouns")))
 
+(defconst classicist-arabic-search--parts
+  '((translations . "the translations and their commentaries")
+    (philosophers . "the Arabic philosophers"))
+  "What can be searched alone besides one author, and what each is called.")
+
 (defun classicist-arabic-search--header ()
   "The header line: what was asked, how, and how much there is."
   (let ((asked classicist-arabic-search--asked))
@@ -600,7 +605,9 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
              (length classicist-arabic-search--found)
              (if (= 1 (length classicist-arabic-search--found)) "" "s")
              (if-let* ((author (plist-get asked :author)))
-                 (format " of %s" author) "")
+                 (format " of %s" (alist-get author classicist-arabic-search--parts
+                                             author nil #'equal))
+               "")
              (classicist-arabic-search--forms-name (plist-get asked :forms))
              (cond ((not (classicist-arabic-search--grammar-p))
                     (if (plist-get asked :exact) "exact spelling" "any spelling"))
@@ -681,11 +688,9 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
   (let* ((asked classicist-arabic-search--asked)
          (author (plist-get asked :author))
          (texts (classicist-arabic--texts "language = 'ar'"))
-         (texts (if author
-                    (seq-filter (lambda (text)
-                                  (equal author (plist-get text :author)))
-                                texts)
-                  texts))
+         (texts (seq-filter (lambda (text)
+                              (classicist-arabic-search--of-p author text))
+                            texts))
          (grammar (classicist-arabic-search--grammar-p))
          (found (classicist-arabic--search
                  (classicist-arabic-search--sought)
@@ -811,10 +816,10 @@ What it is in Arabic letters is shown beside it while it is typed."
 
 ;;;###autoload
 (defun classicist-arabic-search (typed &optional author)
-  "Search the Arabic translations for TYPED, a word or several in a row.
+  "Search the Arabic texts for TYPED, a word or several in a row.
 Arabic letters, with or without vowel signs, or Latin ones as
 `classicist-arabic-input\=' has them.  With a prefix argument, ask for an AUTHOR
-whose texts alone are searched."
+whose texts alone are searched, or for the translations or the philosophers."
   (interactive
    (list (classicist-arabic--read "Search the Arabic for")
          (and current-prefix-arg (classicist-arabic-search--ask-author))))
@@ -854,15 +859,29 @@ whose texts alone are searched."
       (when-let* ((window (get-buffer-window)))
         (set-window-point window (point))))))
 
+(defun classicist-arabic-search--of-p (author text)
+  "Whether TEXT is of AUTHOR, a name or one of `classicist-arabic-search--parts\='."
+  (pcase author
+    ('nil t)
+    ('translations (not (classicist-arabic--openiti-p text)))
+    ('philosophers (classicist-arabic--openiti-p text))
+    (_ (equal author (plist-get text :author)))))
+
 (defun classicist-arabic-search--ask-author ()
-  "An author of the Arabic texts, asked for."
-  (classicist-arabic--choose
-   "Author: "
-   (mapcar (lambda (author) (cons author author))
-           (seq-sort-by #'classicist-arabic--author-key #'string<
-                        (seq-uniq (mapcar (lambda (text) (plist-get text :author))
-                                          (classicist-arabic--texts
-                                           "language = 'ar'")))))))
+  "An author of the Arabic texts, or a part of them, asked for."
+  (let ((texts (classicist-arabic--texts "language = 'ar'")))
+    (classicist-arabic--choose
+     "Author: "
+     (append
+      (and (seq-some #'classicist-arabic--openiti-p texts)
+           (mapcar (lambda (part) (cons (concat (upcase (substring (cdr part) 0 1))
+                                           (substring (cdr part) 1)) (car part)))
+                   classicist-arabic-search--parts))
+      (mapcar (lambda (author) (cons author author))
+              (seq-sort-by #'classicist-arabic--author-key #'string<
+                           (seq-uniq (mapcar (lambda (text)
+                                               (plist-get text :author))
+                                             texts))))))))
 
 (defun classicist-arabic-search--set (key value)
   "Have KEY of what is asked be VALUE, and search again."
@@ -950,7 +969,7 @@ The lemma is the likeliest of those that what was typed can be."
   (classicist-arabic-search--set :forms 'root))
 
 (defun classicist-arabic-search-narrow ()
-  "Search one author alone, who is asked for, or all again."
+  "Search one author alone, or the translations or philosophers, or all again."
   (interactive nil classicist-arabic-search-mode)
   (classicist-arabic-search--set
    :author (and (not (plist-get classicist-arabic-search--asked :author))
@@ -1089,7 +1108,7 @@ The lemma is the likeliest of those that what was typed can be."
              (not (ignore-errors (transient-get-suffix 'diogenes "sA"))))
     (ignore-errors
       (transient-append-suffix 'diogenes "sm"
-        '("sA" "Search the Arabic translations"
+        '("sA" "Search the Arabic texts"
           classicist-arabic-search)))))
 
 (add-hook 'classicist-menu-defined-hook

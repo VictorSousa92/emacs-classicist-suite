@@ -150,7 +150,7 @@ and Windows.
 | [Reading a text](docs/reading.md) | the browser, `C-c C-c` on anything, the TEI editions |
 | [Looking a word up](docs/dictionaries.md) | the dictionaries, the scans, and what to do when an analysis is wrong |
 | [The Diorisis corpus and the treebank](docs/diorisis.md) | ten million parsed words, and a sentence as a tree |
-| [Greek words in Arabic translation](docs/arabic.md) | the Glossarium Graeco-Arabicum, the Arabic translations read beside the Greek, and Lane's lexicon |
+| [Greek words in Arabic translation](docs/arabic.md) | the Glossarium Graeco-Arabicum, the Arabic translations read beside the Greek, works of the Arabic philosophers, and Lane's lexicon |
 | [Notes joined to passages](docs/notes.md) | org-roam or phi-notes, filed by author and work |
 | [The keys, and evil](docs/keys.md) | the list of keys, the search tab's keys, the global keys, choosing with the mouse, and evil |
 | [Where the windows go](docs/windows.md) | behaviours, presets, and the configuration builder |

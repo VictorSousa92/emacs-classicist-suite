@@ -9,6 +9,9 @@ hundred of the Arabic texts, and the Greek of some forty. The suite searches the
 first and reads the second from copies kept on the computer, and has Lane's
 *Arabic-English Lexicon* for the words.
 
+The same file of Arabic texts has works of four philosophers who read these
+translations: al-Kindī, al-Fārābī, Avicenna and Averroes.
+
 ## Installing it
 
 The feature is called `arabic`:
@@ -25,8 +28,9 @@ directory of the suite:
     python3 lane-index.py
 
 The first takes some fifteen minutes, since the server answers in pages of a
-hundred pairs, the second some three, and the third one or two. Any of them can
-be left out. An interrupted
+hundred pairs, the second some four, and the third one or two. Any of them can
+be left out. `python3 graeco-arabic-index.py --openiti none` leaves out the
+philosophers. An interrupted
 download continues where it stopped when the command is given again. The results
 are `glossga.db` and `graeco-arabic.db` in `~/.local/share/classicist/`, which
 every Emacs of the same user reads. Another place can be given to each script as
@@ -130,11 +134,39 @@ puts the browser away, and `C-c C-q` ends it.
 `classicist-arabic-follow` sets whether the other text moves along at first,
 and `classicist-arabic-show-pages` whether the pages of the editions are shown.
 
+## The philosophers
+
+Thirty-five works come from [OpenITI][openiti], a corpus of texts written in the
+Islamicate world. They are opened with `ba` and searched with `sA`, as the
+translations are.
+
+| | Works |
+|---|---|
+| al-Kindī | *On the intellect*, *On sleep and dream* |
+| al-Fārābī | *Opinions of the people of the virtuous city*, *Book of letters*, *Enumeration of the sciences*, *Utterances employed in logic*, *On interpretation*, *On the intellect*, *On politics* |
+| Avicenna | the *Šifāʾ* (Logic, Physics, Metaphysics, and the *De anima* in Rahman's edition), *Salvation*, *Notes*, the logic of the *Pointers and reminders*, three treatises |
+| Averroes | the long commentaries on the *Metaphysics* and the *Posterior Analytics*, eight middle commentaries, the epitome of the *De anima*, the *Incoherence of the incoherence*, the *Decisive treatise*, three short pieces |
+
+`n` and `p` go by the chapters, and `j` takes the name of a chapter or a page
+(`p. 22`, or `4, p. 188` where a work has volumes). In the long commentary on the
+*Metaphysics* `T. 7` is the seventh text of its book with the commentary on it.
+
+Averroes' middle commentary on the *Parva naturalia*, al-Fārābī on the poets and
+Avicenna's *Poetics* are among the texts of the Graeco-Arabic corpus already, and
+are not taken twice. A search finds the *De anima* of the *Šifāʾ* twice, in
+Rahman's edition and in the Physics, and its *Poetics* also in the Logic.
+
+OpenITI gathers its texts from digital libraries, and the editor is not always
+named. `i` in a text says where it is from. The collected treatises of al-Kindī
+and several works of al-Fārābī and Avicenna exist there only as uncorrected
+machine reading and were left out. The critical notes of the editions are not
+included.
+
 ## Searching the Arabic
 
 | From | Key | What it searches |
 |---|---|---|
-| anywhere | `M-x classicist-arabic-search`, or `sA` in the menu | all the Arabic texts (with `C-u`, those of one author) |
+| anywhere | `M-x classicist-arabic-search`, or `sA` in the menu | all the Arabic texts (with `C-u`, those of one author, the translations or the philosophers) |
 | an Arabic text | `s` | the same, the word at point being offered |
 
 A word is looked for, or several that follow each other. It is typed in Arabic
@@ -172,7 +204,7 @@ In the results:
 | `l` | all forms of its lemma, and again to choose another lemma |
 | `r` | all words of its root |
 | `e` | count the spelling, or pass over it |
-| `a` | one author, or all |
+| `a` | one author, the translations alone or the philosophers alone, or all |
 | `x` | the word in the Glossarium |
 | `L` | the word in Lane |
 | `s` | another search |
@@ -278,12 +310,16 @@ from his notes, in part as a supplement, so that the last articles are short.
 The Glossarium Græco-Arabicum is published by the Berlin-Brandenburg Academy of
 Sciences and Humanities under [CC BY 4.0][cc]. The texts of the Digital Corpus
 for Graeco-Arabic Studies are under [CC BY-SA 4.0][sa], a few under CC BY 4.0.
-The suite does not include the data of either.
+The releases of OpenITI are under [CC BY-NC-SA 4.0][nc], which excludes commercial
+use, and a file made with them is under the same terms. The suite does not include
+the data of any of them.
 
 [gga]: https://glossga.bbaw.de
 [lane]: https://github.com/naveedulislam/lan
 [camel]: https://github.com/CAMeL-Lab/camel_morph
 [beta]: https://github.com/PerseusDL/ArabicBetacode
 [dcgas]: https://www.graeco-arabic-studies.org
+[openiti]: https://github.com/OpenITI
+[nc]: https://creativecommons.org/licenses/by-nc-sa/4.0/
 [sa]: https://creativecommons.org/licenses/by-sa/4.0/
 [cc]: https://creativecommons.org/licenses/by/4.0/

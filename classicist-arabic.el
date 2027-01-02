@@ -32,6 +32,11 @@
 ;; places the way is reckoned by length, which comes near and is not exact: in
 ;; a long chapter the sentence sought may be some lines off.
 ;;
+;; THE PHILOSOPHERS WHO READ THEM, al-Kindi, al-Farabi, Avicenna and Averroes, are
+;; in the same file, from OpenITI.  They have no Greek, and are read and searched
+;; as the translations are.  Their chapters have names and are marks of the kind
+;; `heading\=', since the numbers the other texts count theirs by are not there.
+;;
 ;; WITH THE TLG, by the words.  The Greek of the corpus is as a rule an older
 ;; edition than the TLG's, and does not give the lines by which an author is
 ;; cited.  The two agree in nearly all their letters, though, so each line in the
@@ -158,6 +163,17 @@
   "Whether TEXT, a plist, is an Arabic one."
   (equal (plist-get text :language) "ar"))
 
+(defun classicist-arabic--openiti-p (text)
+  "Whether TEXT, a plist, is from OpenITI, and not a translation or its Greek."
+  (string-prefix-p "openiti-" (or (plist-get text :name) "")))
+
+(defun classicist-arabic--credit (text)
+  "Who publishes TEXT, and under which licence."
+  (if (classicist-arabic--openiti-p text) "OpenITI, CC BY-NC-SA 4.0"
+    (concat "A Digital Corpus for Graeco-Arabic Studies, "
+            (if (string-search "by-sa" (or (plist-get text :licence) ""))
+                "CC BY-SA 4.0" "CC BY 4.0"))))
+
 (defun classicist-arabic--others (text)
   "The other texts of the work TEXT is of, those in the other language first."
   (let ((others (classicist-arabic--texts "work = ? AND id <> ?"
@@ -178,7 +194,9 @@
          (delq nil (list (pcase (plist-get text :kind)
                      ("transl" nil)
                      ("orig" (if (classicist-arabic--arabic-p text)
-                                 "Arabic original" "Greek"))
+                                 (and (not (classicist-arabic--openiti-p text))
+                                      "Arabic original")
+                               "Greek"))
                      ("summ" "summary")
                      ("comm" "commentary")
                      (kind kind))
@@ -248,12 +266,16 @@ common, and between two of these by their length.
 (defun classicist-arabic--header ()
   "The header line: the author, the title, the version, and where point is."
   (let* ((text classicist-arabic--text)
-         (place (classicist-arabic--place-at (point) "division")))
+         (place (or (classicist-arabic--place-at (point) "division")
+                    (classicist-arabic--place-at (point) "heading")))
+         (page (and (classicist-arabic--openiti-p text)
+                    (classicist-arabic--place-at (point) "page"))))
     (string-replace
      "%" "%%"
      (concat " " (propertize (or (plist-get text :author) "") 'face 'bold)
              ", " (plist-get text :title)
-             (and place (concat "  " (propertize (nth 2 place) 'face 'bold)))
+             (and place (concat "  " (propertize (nth 2 place) 'face 'bold) "\u200e"))
+             (and page (concat "  " (nth 2 page)))
              "   " (classicist-arabic--describe text)))))
 
 (defun classicist-arabic--buffer-name (text)
@@ -280,6 +302,10 @@ common, and between two of these by their length.
         (goto-char (point-min))
         (current-buffer))))
 
+(defconst classicist-arabic--long 2000
+  "How many letters a paragraph of OpenITI has before a page begins a new line.
+Some are of forty thousand, and Emacs is slow far into a line.")
+
 (defun classicist-arabic--fill ()
   "Write the text of this buffer into it, and note what begins where."
   (let* ((inhibit-read-only t)
@@ -296,7 +322,9 @@ common, and between two of these by their length.
                     "SELECT n, kind, words FROM block WHERE text = ? ORDER BY n"
                     id))
       (let ((done 0)
-            (start (point)))
+            (start (point))
+            (long (and (classicist-arabic--openiti-p classicist-arabic--text)
+                       (length> words classicist-arabic--long))))
         (cl-flet ((write (to)
                     (insert (propertize (substring words done to)
                                         'classicist-arabic-at (cons n done)))
@@ -304,8 +332,12 @@ common, and between two of these by their length.
           (while (and marks (= n (caar marks)))
             (pcase-let ((`(,_ ,at ,sort ,value ,label) (pop marks)))
               (write at)
+              (when (and long (equal sort "page")
+                         (> (- (point) (pos-bol)) classicist-arabic--long))
+                (insert "\n"))
               (push (list (point) (concat sort " " value) label) places)
-              (cond ((equal sort "division")
+              (cond ((equal sort "heading")) ; it is what follows
+                    ((equal sort "division")
                      (insert (propertize (concat "[" label "] ") 'face
                                          'classicist-arabic-division)))
                     (classicist-arabic-show-pages
@@ -321,12 +353,7 @@ common, and between two of these by their length.
           ("quote" (add-face-text-property start (point)
                                            'classicist-arabic-quotation t)))))
     (insert (propertize
-             (concat "A Digital Corpus for Graeco-Arabic Studies, "
-                     (if (string-search "by-sa" (or (plist-get
-                                                     classicist-arabic--text
-                                                     :licence)
-                                                    ""))
-                         "CC BY-SA 4.0." "CC BY 4.0."))
+             (concat (classicist-arabic--credit classicist-arabic--text) ".")
              'face 'shadow)
             "\n")
     (setq classicist-arabic--places (vconcat (nreverse places)))))
@@ -764,7 +791,8 @@ Where the corpus has not the Greek, the Arabic is shown alone."
   (interactive "p")
   (let* ((n (or n 1))
          (starts (seq-filter (lambda (place)
-                               (string-prefix-p "division" (cadr place)))
+                               (string-match-p "\\`\\(?:division\\|heading\\) "
+                                               (cadr place)))
                              classicist-arabic--places))
          (starts (delete-dups (mapcar #'car starts))))
     (unless starts (user-error "This text has no divisions"))
@@ -782,7 +810,7 @@ Where the corpus has not the Greek, the Arabic is shown alone."
   (classicist-arabic-next (- (or n 1))))
 
 (defun classicist-arabic-goto (label)
-  "Go to LABEL, a division or a page of an edition."
+  "Go to LABEL, a division, a chapter or a page of an edition."
   (interactive
    (list (completing-read "Go to: "
                           (delete-dups
@@ -808,7 +836,7 @@ Where the corpus has not the Greek, the Arabic is shown alone."
                                     (if-let* ((date (plist-get text :date)))
                                         (format " (%s)" date) "")))
                           (plist-get text :source)
-                          (format "A Digital Corpus for Graeco-Arabic Studies, %s"
+                          (format "%s, %s" (classicist-arabic--credit text)
                                   (plist-get text :licence))))
               "\n"))))
 
@@ -1186,7 +1214,7 @@ Nothing where the feature `arabic\=' is asleep."
              (not (ignore-errors (transient-get-suffix 'diogenes "ba"))))
     (ignore-errors
       (transient-append-suffix 'diogenes "bm"
-        '("ba" "Browse an Arabic translation beside its Greek"
+        '("ba" "Browse an Arabic text, with its Greek beside it"
           classicist-arabic-open)))))
 
 (add-hook 'classicist-menu-defined-hook

@@ -6,6 +6,7 @@
     python3 graeco-arabic-index.py --from DIR      # of XML already fetched
     python3 graeco-arabic-index.py --morphology FILE   # fetched already, or
     python3 graeco-arabic-index.py --morphology none   # done without
+    python3 graeco-arabic-index.py --openiti none      # translations alone
 
 WHAT IT IS.  A Digital Corpus for Graeco-Arabic Studies, at
 https://www.graeco-arabic-studies.org, has the mediaeval Arabic translations
@@ -16,6 +17,11 @@ of each is kept with it, and so is the edition it was made from.
 WHAT IS TAKEN.  Every Arabic text, and the Greek of those works that have an
 Arabic one: some hundred and fifty files, fetched one at a time in two or
 three minutes.  The corpus's other Greek texts are in the TLG.
+
+THE PHILOSOPHERS WHO READ THEM.  Works of al-Kindi, al-Farabi, Avicenna and
+Averroes, one copy of each, come from OpenITI, whose releases are under CC
+BY-NC-SA 4.0.  OPENITI below says which, and from which state of its files; what
+it marks as uncorrected OCR is not among them.
 
 THE GRAMMAR.  Camel Morph MSA, of New York University Abu Dhabi, under CC BY
 4.0, is a dictionary of Arabic stems with what may stand before and after each.
@@ -454,6 +460,230 @@ class Text:
             self.close()
 
 
+# ------------------------------------------------------------ OpenITI
+
+OPENITI_SITE = "https://raw.githubusercontent.com/OpenITI"
+OPENITI_LICENCE = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+# THE FILES AS THEY WERE when they were read through for this, by their commits.
+OPENITI_AT = {"0275AH": "4062e52abe3e15aa12ba492a6cdbd7da57706b3d",
+              "0350AH": "9f61352b2c0add43c5290070d6d2a6c48fb0a4dd",
+              "0450AH": "5afe2b902fe207f95adcddb603f41d16b959515e",
+              "0600AH": "04b9bfef72b663b2acd33b52e7e0180b5db63bc0"}
+KINDI = "0275AH", "0256IbnIshaqKindi", "al-Kind\u012b"
+FARABI = "0350AH", "0339AbuNasrFarabi", "al-F\u0101r\u0101b\u012b"
+AVICENNA = "0450AH", "0428IbnSina", "Ibn S\u012bn\u0101"
+AVERROES = "0600AH", "0595IbnRushdHafid", "Ibn Ru\u0161d"
+# AUTHOR, FILE, TITLE, ENGLISH and EDITION, the last as the file itself has it.
+# Not here: what the translations' own corpus has (al-Farabi on poets, Avicenna's
+# Poetics, Averroes on the Parva naturalia), and parts of the Shifa' that stand
+# in its Physics or its Logic, but for the De anima, which is cited by Rahman.
+OPENITI = [
+    (KINDI, "FiCaql.ALCorpus00008-ara1", "Ris\u0101lah f\u012b l-\u02bfaql",
+     "On the intellect", "ed. Ab\u016b R\u012bdah 1950"),
+    (KINDI, "NawmWaRuya.ALCorpus00010-ara1",
+     "Ris\u0101lah f\u012b m\u0101hiyyat al-nawm wa-l-ru\u02bey\u0101", "On sleep and dream",
+     "ed. Ab\u016b R\u012bdah 1950"),
+    (FARABI, "AlfazMustacmalaFiMantiq.JK010713-ara1.completed",
+     "al-Alf\u0101\u1e93 al-musta\u02bfmalah f\u012b l-man\u1e6diq",
+     "Utterances employed in logic", None),
+    (FARABI, "AraAhlMadina.EShia0010461-ara1",
+     "\u0100r\u0101\u02be ahl al-mad\u012bnah al-f\u0101\u1e0dilah",
+     "Opinions of the people of the virtuous city", "ed. B\u016b Mul\u1e25im"),
+    (FARABI, "FiCaql.ALCorpus00026-ara1", "Ris\u0101lah f\u012b l-\u02bfaql",
+     "On the intellect", "ed. Bouyges 1938"),
+    (FARABI, "FiCibara.JK010717-ara1.completed",
+     "Kit\u0101b f\u012b l-man\u1e6diq: al-\u02bfIb\u0101rah", "On interpretation", None),
+    (FARABI, "Huruf.JK010697-ara1.completed", "Kit\u0101b al-\u1e24ur\u016bf",
+     "Book of letters", None),
+    (FARABI, "IhsaCulum.ALCorpus00036-ara1", "I\u1e25\u1e63\u0101\u02be al-\u02bful\u016bm",
+     "Enumeration of the sciences", "ed. Am\u012bn 1968"),
+    (FARABI, "Siyasa.Shamela0007228-ara1", "Ris\u0101lah f\u012b l-siy\u0101sah",
+     "On politics", "ed. \u02bfAbd al-Mun\u02bfim A\u1e25mad"),
+    (AVICENNA, "IsharatWaTanbihat.Shamela0006534BK1-ara1.mARkdown",
+     "al-I\u0161\u0101r\u0101t wa-l-tanb\u012bh\u0101t: al-Man\u1e6diq",
+     "Pointers and reminders, logic", "ed. Duny\u0101"),
+    (AVICENNA, "MaHiyaCishq.Hindawi053714184-ara1",
+     "Ris\u0101lah f\u012b m\u0101hiyyat al-\u02bfi\u0161q", "On love", None),
+    (AVICENNA, "MacrifatNafsNatiq.Hindawi018403864-ara1",
+     "Ris\u0101lah f\u012b ma\u02bfrifat al-nafs al-n\u0101\u1e6diqah",
+     "On the rational soul", None),
+    (AVICENNA, "Najat.MP002-ara1", "al-Na\u01e7\u0101h", "Salvation", None),
+    (AVICENNA, "ShifaIlahiyyat.ALCorpus00013-ara1",
+     "Kit\u0101b al-\u0161if\u0101\u02be: al-Il\u0101hiyy\u0101t", "Metaphysics",
+     "ed. Marmura 2005"),
+    (AVICENNA, "ShifaMantiq.JK010704-ara1.completed",
+     "Kit\u0101b al-\u0161if\u0101\u02be: al-Man\u1e6diq", "Logic", None),
+    (AVICENNA, "ShifaNafs.ALCorpus00004-ara1",
+     "Kit\u0101b al-\u0161if\u0101\u02be: al-Nafs", "De anima", "ed. Rahman 1959"),
+    (AVICENNA, "ShifaTabiciyyat.PV20230224-ara1.completed",
+     "Kit\u0101b al-\u0161if\u0101\u02be: al-\u1e6cab\u012b\u02bfiyy\u0101t", "Physics",
+     "ed. Z\u0101yid"),
+    (AVICENNA, "Siyasa.Shamela0007227-ara1.completed",
+     "Ris\u0101lah f\u012b l-siy\u0101sah", "On politics",
+     "ed. \u02bfAbd al-Mun\u02bfim A\u1e25mad"),
+    (AVICENNA, "Tacliqat.Rafed0001723-ara1", "al-Ta\u02bfl\u012bq\u0101t", "Notes",
+     "ed. Badaw\u012b"),
+    (AVERROES, "FaslMaqal.Shamela0012727-ara1", "Fa\u1e63l al-maq\u0101l",
+     "Decisive treatise", "ed. \u02bfIm\u0101rah"),
+    (AVERROES, "MaqalaCalaSamacLiAristu.DARE00017-ara1",
+     "Maq\u0101lah \u02bfal\u0101 l-s\u0101bi\u02bfah wa-l-\u1e6f\u0101minah min al-sam\u0101\u02bf",
+     "On Physics VII and VIII", None),
+    (AVERROES, "MaqalaFiBudhur.DARE00016-ara1",
+     "Maq\u0101lah f\u012b l-bu\u1e0f\u016br wa-l-zur\u016b\u02bf", "On seeds", None),
+    (AVERROES, "MaqayisMukhtalata.DARE00112-ara1",
+     "Mas\u02bealah f\u012b l-maq\u0101y\u012bs al-mu\u1e2btali\u1e6dah", "On mixed syllogisms",
+     None),
+    (AVERROES, "RisalatNafs.Shamela0009737-ara1", "Ris\u0101lat al-nafs",
+     "Epitome of the De anima", None),
+    (AVERROES, "SharhBurhan.DARE00027-ara1", "\u0160ar\u1e25 kit\u0101b al-burh\u0101n",
+     "Long commentary on the Posterior Analytics", None),
+    (AVERROES, "SharhMaBacdTabica.DARE00024-ara1",
+     "\u0160ar\u1e25 m\u0101 ba\u02bfd al-\u1e6dab\u012b\u02bfah",
+     "Long commentary on the Metaphysics", None),
+    (AVERROES, "TahafudTahafud.DARE00025-ara1", "Tah\u0101fut al-tah\u0101fut",
+     "Incoherence of the incoherence", None),
+    (AVERROES, "TalkhisBurhan.DARE00108-ara1", "Tal\u1e2b\u012b\u1e63 kit\u0101b al-burh\u0101n",
+     "Middle commentary on the Posterior Analytics", None),
+    (AVERROES, "TalkhisCibara.DARE00018-ara1", "Tal\u1e2b\u012b\u1e63 kit\u0101b al-\u02bfib\u0101rah",
+     "Middle commentary on De interpretatione", None),
+    (AVERROES, "TalkhisKawnWaFasad.DARE00021-ara1",
+     "Tal\u1e2b\u012b\u1e63 kit\u0101b al-kawn wa-l-fas\u0101d",
+     "Middle commentary on De generatione et corruptione", None),
+    (AVERROES, "TalkhisKhitaba.Shamela0000698-ara1", "Tal\u1e2b\u012b\u1e63 al-\u1e2ba\u1e6d\u0101bah",
+     "Middle commentary on the Rhetoric", None),
+    (AVERROES, "TalkhisQiyas.DARE00107-ara1", "Tal\u1e2b\u012b\u1e63 kit\u0101b al-qiy\u0101s",
+     "Middle commentary on the Prior Analytics", None),
+    (AVERROES, "TalkhisSafsata.Shamela0021503-ara1", "Tal\u1e2b\u012b\u1e63 al-safsa\u1e6dah",
+     "Middle commentary on the Sophistici elenchi", "ed. S\u0101lim 1972"),
+    (AVERROES, "TalkhisSamaWaCalam.DARE00109-ara1",
+     "Tal\u1e2b\u012b\u1e63 kit\u0101b al-sam\u0101\u02be wa-l-\u02bf\u0101lam",
+     "Middle commentary on De caelo", None),
+    (AVERROES, "TalkhisShicrLiAristutalis.GRAR000032-ara1",
+     "Tal\u1e2b\u012b\u1e63 kit\u0101b al-\u0161i\u02bfr", "Middle commentary on the Poetics",
+     "ed. Badaw\u012b 1953")]
+# WHERE OPENITI HAS EACH FROM, by the letters before the number of the file.
+LIBRARIES = {"ALCorpus": "Arabic and Latin Corpus, W\u00fcrzburg",
+             "DARE": "Digital Averroes Research Environment, Cologne",
+             "GRAR": "A Digital Corpus for Graeco-Arabic Studies",
+             "MP": "muslimphilosophy.com", "JK": "al-\u01e6\u0101mi\u02bf al-kab\u012br",
+             "Shamela": "al-Maktabah al-\u0161\u0101milah", "Hindawi": "Hindawi",
+             "EShia": "eShia", "Rafed": "Rafed", "PV": "Rafed"}
+
+
+def openiti():
+    """The texts of OPENITI, as `listing' has those of the site."""
+    found = {}
+    for (century, who, author), file, title, english, edition in OPENITI:
+        book, version = file.split(".")[:2]
+        library = LIBRARIES[re.match("[A-Za-z]+", version)[0]]
+        found["openiti-%s.%s" % (who, file)] = {
+            "path": "%s/%s/%s/data/%s/%s.%s/%s.%s" % (
+                OPENITI_SITE, century, OPENITI_AT[century],
+                who, who, book, who, file),
+            "work": "openiti_%s.%s" % (who, book), "author": author,
+            "title": title, "english": english, "edition": edition or library,
+            "source": "OpenITI, %s.%s, from %s" % (who, file, library)}
+    return found
+
+
+class Marked:
+    """A text in OpenITI's mARkdown, read into blocks and marks as a Text is.
+
+    A line with `# ' begins a paragraph, `~~' goes on with it, and `### |' is a
+    heading, with a stroke for each step down.  PageV01P023 stands where page 23
+    ends; here a page is where it begins."""
+
+    licence = OPENITI_LICENCE
+    PAGE = re.compile(r"PageV(\d+)P(\d+)")
+    # ITS OWN MARKS, pictures, and the numbers of notes that it does not have.
+    NOISE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|\bms\d+\b|</?\w+[^<>\n]*>|@QUR@"
+                       r"|^###MOVED###.*$|\|PARATEXT\||\((?:\d+)\)", re.M)
+
+    def __init__(self, data):
+        whole = data.decode("utf-8-sig")
+        body = whole.partition("#META#Header#End#")[2]
+        if not body:
+            raise ValueError("it has no header")
+        self.titles, self.blocks, self.marks = {}, [], []
+        # A NUMBER THAT BEGINS A PARAGRAPH is the paragraph's.
+        numbered = len(re.findall(r"^# \(\d+\) ", body, re.M)) > 20
+        body = self.NOISE.sub(
+            lambda m: m[0] if numbered and m[0][0] == "(" else "", body)
+        pages = [m for m in self.PAGE.finditer(body) if int(m[2])]
+        several = len({int(m[1]) for m in pages}) > 1
+        self.pages = [("page", "%d.%d" % (int(m[1]), int(m[2])),
+                       ("%d, p. %d" if several else "p. %.0s%d")
+                       % (int(m[1]), int(m[2]))) for m in pages]
+        self.waiting = self.pages[:1]
+        self.turned = 1
+        self.words, self.kind, self.broken, self.depth = "", "p", False, []
+        for line in body.split("\n"):
+            self.line(line)
+        self.close()
+
+    def line(self, line):
+        head = re.match(r"### (\|+)(.*)", line)
+        if head:
+            self.close()
+            self.broken, self.kind, self.level = False, "head", len(head[1])
+            line = re.sub(r"^[\s*]+|\s\*+(?=\s)", " ", head[2])
+        elif line.startswith("#"):
+            said = re.match(r"# \[(\d+)\] Textus/Commentum", line)
+            line = line.lstrip("#").lstrip(" |")
+            if said:
+                self.close()
+                self.kind, self.level, line = "head", 9, "T. " + said[1]
+            elif not re.fullmatch(r"[\s\d]*(?:PageV\d+P\d+)?[\s\d]*", line):
+                if not self.broken:
+                    self.close()
+                self.broken = False
+        elif line.startswith("~~"):
+            line = line[2:]
+        if self.kind == "p" and re.fullmatch(r"[\s\d-]+", line):
+            return
+        at = 0
+        for page in self.PAGE.finditer(line):
+            self.add(line[at:page.start()])
+            at = page.end()
+            if int(page[2]):
+                self.waiting += self.pages[self.turned:self.turned + 1]
+                self.turned += 1
+                # A PARAGRAPH THAT GOES ON over the page begins again in some.
+                self.broken = (self.kind == "p" and bool(self.words)
+                               and self.words.rstrip()[-1] not in ".:!\u061f?\u061b")
+        self.add(line[at:])
+        if head and self.words.strip():
+            self.close()
+
+    def add(self, words):
+        words = " ".join(words.split())
+        if not words:
+            return
+        self.words += " " if self.words else ""
+        for mark in self.waiting:
+            self.marks.append((len(self.blocks), len(self.words)) + mark)
+        self.waiting = []
+        self.words += words
+
+    def close(self):
+        words, kind = self.words, self.kind
+        self.words, self.kind = "", "p"
+        if not words:
+            return
+        if kind == "head":
+            del self.depth[self.level:]
+            self.depth += [0] * (self.level - len(self.depth))
+            self.depth[-1] += 1
+            first = next((i for i, m in enumerate(self.marks)
+                          if m[0] == len(self.blocks)), len(self.marks))
+            self.marks.insert(first, (
+                len(self.blocks), 0, "heading",
+                ".".join(str(n) for n in self.depth if n),
+                words if len(words) < 60
+                else words[:words.rindex(" ", 0, 60)] + " \u2026"))
+        self.blocks.append((kind, words))
+
+
 # ------------------------------------------------------------ the site's list
 
 def listing(page):
@@ -518,11 +748,13 @@ def write(out, files, found, morphology=None):
     unread, arabic = [], []
     for name, data in files:
         try:
-            text = Text(data)
+            text = (Marked if name.startswith("openiti-") else Text)(data)
         except (ET.ParseError, ValueError) as problem:
             unread.append((name, problem))
             continue
-        said, (work, kind, language) = found.get(name) or {}, work_of(name)
+        said = found.get(name) or {}
+        work, kind, language = ((said["work"], "orig", "ar") if "work" in said
+                                else work_of(name))
         titles = text.titles
         cursor = db.execute(
             "INSERT INTO text (name, work, language, kind, author, title,"
@@ -550,7 +782,9 @@ def write(out, files, found, morphology=None):
         ("from", SITE),
         ("morphology", "Camel Morph MSA v1.0, (c) 2024 by New York University"
          " Abu Dhabi, CC BY 4.0" if morphology else ""),
-        ("attribution", "A Digital Corpus for Graeco-Arabic Studies"),
+        ("attribution", "A Digital Corpus for Graeco-Arabic Studies"
+         + ("; OpenITI, CC BY-NC-SA 4.0"
+            if any(name.startswith("openiti-") for name, _ in files) else "")),
         ("fetched", time.strftime("%Y-%m-%d"))])
     db.commit()
     db.execute("VACUUM")
@@ -612,6 +846,34 @@ def self_test():
          ("anon_gal_detemp", "summ", "ar")),
         (wanted(["a-orig-gr1", "a-transl-ar1", "b-orig-gr1", "c-orig-ar1"]),
          ["a-orig-gr1", "a-transl-ar1", "c-orig-ar1"])]
+    # OPENITI: a page from where it begins, a paragraph over two pages, a note's
+    # number out, a heading in its place, and what is no text left out.
+    marked = Marked("""######OpenITI#
+#META# x
+#META#Header#End#
+
+# PageV00P000
+### || * A (1)
+# one ms001
+~~two PageV01P003 three (2) , four
+PageV01P004
+# five.
+PageV01P005
+# 352 86
+### |
+# [7] Textus/Commentum
+# six PageV02P001
+""".encode("utf-8"))
+    checks += [
+        (marked.blocks, [("head", "A"), ("p", "one two three , four five."),
+                         ("head", "T. 7"), ("p", "six")]),
+        (marked.marks, [(0, 0, "heading", "1", "A"),
+                        (0, 0, "page", "1.3", "1, p. 3"),
+                        (1, 8, "page", "1.4", "1, p. 4"),
+                        (1, 21, "page", "1.5", "1, p. 5"),
+                        (2, 0, "heading", "1.1", "T. 7"),
+                        (2, 0, "page", "2.1", "2, p. 1")]),
+        (len(openiti()), len(OPENITI))]
     wrong = [(got, should) for got, should in checks if got != should]
     for got, should in wrong:
         print("got       %r\nshould be %r" % (got, should))
@@ -628,6 +890,13 @@ def main():
         at = arguments.index("--morphology")
         grammar = arguments[at + 1]
         del arguments[at:at + 2]
+    chosen = openiti()
+    if "--openiti" in arguments:
+        at = arguments.index("--openiti")
+        if arguments[at + 1] != "none":
+            sys.exit("--openiti is followed by none")
+        chosen = {}
+        del arguments[at:at + 2]
     if "--from" in arguments:
         at = arguments.index("--from")
         folder = arguments[at + 1]
@@ -640,6 +909,10 @@ def main():
     print("%d texts, %d to take" % (len(found), len(names)), flush=True)
     if not names:
         sys.exit("The site's list could not be read; it may have changed.")
+    found.update(chosen)
+    names += chosen
+    if chosen:
+        print("and %d of OpenITI" % len(chosen), flush=True)
     kept = sqlite3.connect(part)
     kept.execute("CREATE TABLE IF NOT EXISTS file (name TEXT PRIMARY KEY,"
                  " data BLOB)")
@@ -647,7 +920,8 @@ def main():
     started = time.time()
     for done, name in enumerate(names, 1):
         if name not in have:
-            local_copy = folder and os.path.join(folder, name + ".xml")
+            local_copy = folder and os.path.join(
+                folder, name[8:] if name in chosen else name + ".xml")
             if local_copy and os.path.exists(local_copy):
                 with open(local_copy, "rb") as file:
                     data = file.read()

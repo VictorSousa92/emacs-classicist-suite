@@ -155,6 +155,55 @@
       (with-current-buffer (classicist-arabic-test--buffer 1)
         (should-not (string-search "[G 2]" (buffer-string)))))))
 
+(ert-deftest classicist-arabic-test-philosophers ()
+  "A text of OpenITI goes by its chapters\=' names and by pages, and is searched."
+  (classicist-arabic-test--with
+    (let ((db (sqlite-open classicist-arabic-database)))
+      (sqlite-execute
+       db (concat "INSERT INTO text (id, name, work, language, kind, author, title,"
+                  " edition, licence) VALUES (5, 'openiti-x', 'openiti_x', 'ar',"
+                  " 'orig', 'Ibn X', 'Book', 'ed. D', 'by-nc-sa')"))
+      (sqlite-execute db "INSERT INTO block VALUES (5, 0, 'head', 'فصل في العلم')")
+      (sqlite-execute db "INSERT INTO block VALUES (5, 1, 'p', 'إن العلم واحد')")
+      (sqlite-execute db "INSERT INTO mark VALUES (5,0,0,'heading','1','فصل في العلم')")
+      (sqlite-execute db "INSERT INTO mark VALUES (5,1,3,'page','1.7','p. 7')")
+      (sqlite-execute db (concat "INSERT INTO place SELECT min(id), 5, 1, 1"
+                                 " FROM word WHERE spelled = 'العلم'"))
+      (sqlite-close db))
+    (save-current-buffer
+      (switch-to-buffer (classicist-arabic-test--buffer 5))
+      ;; THE NAME IS NOT WRITTEN TWICE.
+      (should (string-prefix-p "فصل في العلم\n\nإن [p. 7] العلم" (buffer-string)))
+      (should (string-search "OpenITI, CC BY-NC-SA 4.0." (buffer-string)))
+      (goto-char (point-max))
+      (let ((header (classicist-arabic--header)))
+        (should (string-search "فصل في العلم" header))
+        (should (string-search "p. 7" header))
+        (should-not (string-search "original" header)))
+      (classicist-arabic-previous)
+      (should (bobp)))
+    ;; A LONG PARAGRAPH begins a new line with a page.
+    (kill-buffer (classicist-arabic-test--buffer 5))
+    (let ((classicist-arabic--long 2))
+      (with-current-buffer (classicist-arabic-test--buffer 5)
+        (should (string-search "إن \n[p. 7] العلم" (buffer-string)))))
+    (cl-flet ((found (author)
+                (classicist-arabic-search "العلم" author)
+                (with-current-buffer "*Arabic search*"
+                  (cons (string-search "the Arabic phil"
+                                       (classicist-arabic-search--header))
+                        (mapcar (lambda (group) (plist-get (car group) :id))
+                                classicist-arabic-search--found)))))
+      (should (equal '(2 5) (cdr (found nil))))
+      (should (equal '(2) (cdr (found 'translations))))
+      (should (equal '(5) (cdr (found "Ibn X"))))
+      (let ((those (found 'philosophers)))
+        (should (car those))
+        (should (equal '(5) (cdr those))))
+      (should (string-search "[p. 7]" (with-current-buffer "*Arabic search*"
+                                        (buffer-string)))))
+    (kill-buffer "*Arabic search*")))
+
 (ert-deftest classicist-arabic-test-there ()
   "A division is at its namesake, and what is between two is between them."
   (classicist-arabic-test--with

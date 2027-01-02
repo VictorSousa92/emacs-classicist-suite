@@ -626,7 +626,7 @@ A word that is no link is looked for in this article first."
      (car (split-string (classicist-lane--label (cons nil entry)) " ")))))
 
 (defun classicist-lane-search-texts ()
-  "Search the Arabic translations for the headword of this entry, by lemma."
+  "Search the Arabic texts for the headword of this entry, by lemma."
   (interactive nil classicist-lane-mode)
   (let ((classicist-arabic-search-forms 'lemma))
     (classicist-arabic-search (classicist-lane--headword-here))))
