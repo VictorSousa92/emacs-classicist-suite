@@ -91,18 +91,12 @@ results opens the Greek text at its line.
 | From | Key | What it shows |
 |---|---|---|
 | a text in the browser | `C-c C-v` | the Arabic of the passage, to its right |
-| anywhere | `ba` in the menu (*Browse Arabic corpora*), or `M-x classicist-arabic-menu` | a menu of what there is to read |
+| anywhere | `ba` in the menu (*Browse Arabic corpora*), or `M-x classicist-arabic-open` | an Arabic text, with its Greek beside it where there is one |
 
-The menu separates the texts that are read beside their Greek from those that are
-read alone. In each group the author is asked for, then the work, and the version
-where there are several.
-
-| Key | |
-|---|---|
-| `g` | translations with their Greek, the two moving together |
-| `t` | the other translations, whose Greek the corpus does not have, and the summaries and commentaries |
-| `p` | the Arabic philosophers |
-| `a` | any Arabic text (`M-x classicist-arabic-open`) |
+`ba` asks for the corpus first, the parallel Greek-Arabic one or OpenITI, then for
+the author, the work, and the version where there are several. The Greek is there
+for 35 works of the parallel corpus. Its other texts, and those of OpenITI, are
+shown alone.
 
 In the texts:
 
@@ -116,7 +110,7 @@ In the texts:
 | `RET` | the word at point: Arabic in the Glossarium, Greek in the LSJ |
 | `L` | the Arabic word at point in Lane |
 | `i` | the edition, the translator and the licence |
-| `t` | another text, from the same menu |
+| `t` | another text |
 | `q` | close this text and go to the other, which takes the room of both |
 | `C-c C-q` | close both, the windows going back to what they showed before |
 
@@ -148,7 +142,7 @@ and `classicist-arabic-show-pages` whether the pages of the editions are shown.
 ## The philosophers
 
 Thirty-five works come from [OpenITI][openiti], a corpus of texts written in the
-Islamicate world. They are opened with `ba p` and searched with `sA`, as the
+Islamicate world. They are opened with `ba` and searched with `sA`, as the
 translations are.
 
 | | Works |

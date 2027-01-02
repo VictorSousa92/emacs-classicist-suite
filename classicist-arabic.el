@@ -48,7 +48,6 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
-(require 'transient)
 (require 'classicist-groups)
 (require 'classicist-glossga)
 
@@ -233,7 +232,7 @@ Each of VECTOR is (HERE . THERE), in order in both.")
   "p" #'classicist-arabic-previous
   "j" #'classicist-arabic-goto
   "i" #'classicist-arabic-about
-  "t" #'classicist-arabic-menu
+  "t" #'classicist-arabic-open
   "q" #'classicist-arabic-quit
   "C-c C-q" #'classicist-arabic-quit-all
   "RET" #'classicist-arabic-word
@@ -689,33 +688,26 @@ So `ps-Aristotle\=' follows Aristotle, and al-Fārābī is under F."
     (concat (replace-regexp-in-string "\\`\\(?:[ʿʾ]\\|ps-\\|al-\\)+" "" bare)
             (and (string-prefix-p "ps-" bare) " ps"))))
 
-(defun classicist-arabic--texts-of (part)
-  "The Arabic texts of PART: `beside\=', `alone\=', `philosophers\=', or nil for all.
-Beside are those of works whose Greek is here too.  The philosophers have all
-they wrote, whichever corpus it is from, and alone is what is left."
+(defun classicist-arabic--ask-corpus ()
+  "The Arabic texts of one corpus, which is asked for where there are two."
   (let* ((texts (classicist-arabic--texts "language = 'ar'"))
-         (greek (mapcar #'car (classicist-arabic--select
-                               "SELECT DISTINCT work FROM text WHERE language = 'gr'")))
-         (authors (mapcar (lambda (text) (plist-get text :author))
-                          (seq-filter #'classicist-arabic--openiti-p texts))))
-    (if (null part) texts
-      (seq-filter
-       (lambda (text)
-         (eq part (cond ((member (plist-get text :work) greek) 'beside)
-                        ((member (plist-get text :author) authors) 'philosophers)
-                        (t 'alone))))
-       texts))))
+         (openiti (seq-filter #'classicist-arabic--openiti-p texts))
+         (parallel (seq-remove #'classicist-arabic--openiti-p texts)))
+    (if (not (and openiti parallel)) texts
+      (classicist-arabic--choose
+       "Corpus: "
+       (list (cons "Parallel Greek-Arabic (Digital Corpus for Graeco-Arabic Studies)"
+                   parallel)
+             (cons "OpenITI (Arabic philosophers)" openiti))))))
 
-(defun classicist-arabic--ask (&optional part)
-  "An Arabic text: the author is asked for, the work, and then the version.
-The last only where the work has several.  PART is as for
-`classicist-arabic--texts-of\='."
+(defun classicist-arabic--ask ()
+  "An Arabic text: the corpus is asked for, the author, the work, the version.
+The last only where the work has several."
   (let* ((by-author (seq-sort-by
                      (lambda (group) (classicist-arabic--author-key (car group)))
                      #'string<
                      (seq-group-by (lambda (text) (plist-get text :author))
-                                   (or (classicist-arabic--texts-of part)
-                                       (user-error "The file of Arabic texts has none of these")))))
+                                   (classicist-arabic--ask-corpus))))
          (texts (classicist-arabic--choose "Author: " by-author))
          (author (plist-get (car texts) :author))
          (versions (classicist-arabic--choose
@@ -740,8 +732,8 @@ The last only where the work has several.  PART is as for
 ;;;###autoload
 (defun classicist-arabic-open (text)
   "Open TEXT, an Arabic one, with its Greek beside it.
-The author is asked for, then the work, and the version where it has several.
-Where the corpus has not the Greek, the Arabic is shown alone."
+The corpus is asked for, the author, the work, and the version where it has
+several.  Where the corpus has not the Greek, the Arabic is shown alone."
   (interactive
    (list (classicist-arabic--ask)))
   (let* ((greek (seq-find (lambda (o) (not (classicist-arabic--arabic-p o)))
@@ -768,38 +760,6 @@ Where the corpus has not the Greek, the Arabic is shown alone."
                  (not (memq buffer (list first arabic-buffer)))
                  (not (get-buffer-window buffer t)))
         (kill-buffer buffer)))))
-
-;;;###autoload
-(defun classicist-arabic-open-beside ()
-  "Open an Arabic translation with its Greek beside it, the two moving together."
-  (interactive)
-  (classicist-arabic-open (classicist-arabic--ask 'beside)))
-
-;;;###autoload
-(defun classicist-arabic-open-alone ()
-  "Open an Arabic text whose Greek is not here: translations, summaries and others."
-  (interactive)
-  (classicist-arabic-open (classicist-arabic--ask 'alone)))
-
-;;;###autoload
-(defun classicist-arabic-open-philosophers ()
-  "Open a work of an Arabic philosopher."
-  (interactive)
-  (classicist-arabic-open (classicist-arabic--ask 'philosophers)))
-
-;; THE COOKIE NAMES THE COMMAND and does not copy the form, which the autoloads
-;; could not read.
-;;;###autoload (autoload 'classicist-arabic-menu "classicist-arabic" nil t)
-(transient-define-prefix classicist-arabic-menu ()
-  "The Arabic corpora: what is read beside its Greek, and what is read alone."
-  ["Beside the Greek, moving together"
-   ("g" "Translations with their Greek" classicist-arabic-open-beside)]
-  ["Arabic alone"
-   ("t" "Other translations, summaries and commentaries"
-    classicist-arabic-open-alone)
-   ("p" "Arabic philosophers" classicist-arabic-open-philosophers)]
-  ["Both"
-   ("a" "Any Arabic text, by author" classicist-arabic-open)])
 
 (defun classicist-arabic-other ()
   "Go to the same place in the other text, which is opened if it has to be."
@@ -1266,7 +1226,7 @@ Nothing where the feature `arabic\=' is asleep."
              (not (ignore-errors (transient-get-suffix 'diogenes "ba"))))
     (ignore-errors
       (transient-append-suffix 'diogenes "bm"
-        '("ba" "Browse Arabic corpora" classicist-arabic-menu)))))
+        '("ba" "Browse Arabic corpora" classicist-arabic-open)))))
 
 (add-hook 'classicist-menu-defined-hook
           #'classicist-arabic--add-to-diogenes-menu)

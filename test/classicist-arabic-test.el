@@ -258,32 +258,26 @@
       (should (= 1 (length (window-list))))
       (should-error (classicist-arabic-other) :type 'user-error))))
 
-(ert-deftest classicist-arabic-test-parts ()
-  "What is read beside its Greek, what alone, and the philosophers, each once."
+(ert-deftest classicist-arabic-test-corpora ()
+  "Which corpus is asked first, where there are two, and has its own texts."
   (classicist-arabic-test--with
-    (let ((db (sqlite-open classicist-arabic-database)))
-      ;; ONE OF OPENITI, and one by the same author from the other corpus.
-      (pcase-dolist (`(,id ,name ,author) '((5 "openiti-x" "Ibn X") (6 "c6" "Ibn X")))
-        (sqlite-execute
-         db (concat "INSERT INTO text (id, name, work, language, kind, author, title)"
-                    " VALUES (?, ?, ?, 'ar', 'orig', ?, 'Book')")
-         (list id name name author)))
-      (sqlite-close db))
-    (cl-flet ((ids (part) (sort (mapcar (lambda (text) (plist-get text :id))
-                                        (classicist-arabic--texts-of part))
-                                #'<)))
-      (should (equal '(2 3) (ids 'beside)))
-      (should (equal '(4) (ids 'alone)))
-      (should (equal '(5 6) (ids 'philosophers)))
-      (should (equal '(2 3 4 5 6) (ids nil)))))
-  (pcase-dolist (`(,key . ,command)
-                 '(("g" . classicist-arabic-open-beside)
-                   ("t" . classicist-arabic-open-alone)
-                   ("p" . classicist-arabic-open-philosophers)
-                   ("a" . classicist-arabic-open)))
-    (should (string-search (symbol-name command)
-                           (format "%S" (transient-get-suffix
-                                         'classicist-arabic-menu key))))))
+    (let (asked)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (prompt rows &rest _)
+                   (push prompt asked)
+                   (car (last (all-completions "" rows))))))
+        (cl-flet ((ids () (mapcar (lambda (text) (plist-get text :id))
+                                  (classicist-arabic--ask-corpus))))
+          (should (equal '(2 3 4) (ids)))
+          (should-not asked)
+          (let ((db (sqlite-open classicist-arabic-database)))
+            (sqlite-execute
+             db (concat "INSERT INTO text (id, name, work, language, kind, author,"
+                        " title) VALUES (5, 'openiti-x', 'x', 'ar', 'orig', 'X', 'B')"))
+            (sqlite-close db))
+          (should (equal '(5) (ids)))
+          (should (equal '("Corpus: ") asked))
+          (should (equal 5 (plist-get (classicist-arabic--ask) :id))))))))
 
 (ert-deftest classicist-arabic-test-ask ()
   "Authors, their works, and the versions of one that has several."
