@@ -552,6 +552,11 @@ height."
   "The corpus row: a chip for each corpus, the one searched filled."
   (widget-insert (propertize " Corpus  " 'face 'shadow))
   (dolist (corpus classicist-search-tab--corpora)
+    ;; A SECOND ROW where the window has no room for the chip and its border.
+    (when (> (+ (current-column) (string-width (cdr corpus)) 4)
+             (let ((window (get-buffer-window (current-buffer) t)))
+               (if window (window-width window) 100)))
+      (widget-insert "\n         "))
     (if (equal (car corpus) (classicist-search-tab--get :corpus))
         (classicist-search-tab--chip (cdr corpus) 'classicist-search-tab-active)
       (let ((type (car corpus)))
@@ -2255,6 +2260,7 @@ left is kept, and the new language\\='s own query, if it had one, comes back."
     (dolist (key '(:pick :filters :allowed :open :name-filter))
       (classicist-search-tab--put key nil))
     (classicist-search-tab--put :corpus corpus)
+    (classicist-search-tab-chooser-close)
     (classicist-search-tab--render)
     (let ((pane (classicist-search-tab--get :authors-pane)))
       (when (and (buffer-live-p pane) (get-buffer-window pane))

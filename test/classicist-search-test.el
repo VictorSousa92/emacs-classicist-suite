@@ -408,6 +408,34 @@ SKIPPED WHERE THE COMPLETION CANNOT LOAD in batch."
           (should-not (classicist-search-tab--chooser-open-p))
           (should (equal (string-trim (widget-value field)) "λέγνη")))))))
 
+(ert-deftest classicist-search-test-corpora-rows ()
+  "The corpora go on to a second row where the window is narrow."
+  (cl-flet ((rows (width)
+              (cl-letf (((symbol-function 'get-buffer-window) (lambda (&rest _) t))
+                        ((symbol-function 'window-width) (lambda (&rest _) width)))
+                (with-temp-buffer
+                  (setq-local classicist-search-tab--state (list :corpus "tlg"))
+                  (classicist-search-tab--draw-corpora)
+                  (should (string-search "Diorisis" (buffer-string)))
+                  (split-string (buffer-string) "\n" t "[ \t]+")))))
+    (should (length= (rows 200) 1))
+    (should (> (length (rows 50)) 1))
+    (dolist (row (rows 50))
+      (should (<= (string-width row) 50)))))
+
+(ert-deftest classicist-search-test-switch-closes-chooser ()
+  "Another corpus closes the list of lemmata offered for the one left."
+  (let ((closed nil))
+    (cl-letf (((symbol-function 'classicist-search-tab--sync) #'ignore)
+              ((symbol-function 'classicist-search-tab--render) #'ignore)
+              ((symbol-function 'classicist-search-tab-chooser-close)
+               (lambda () (setq closed t))))
+      (with-temp-buffer
+        (setq-local classicist-search-tab--state (list :corpus "tlg"))
+        (classicist-search-tab-switch "phi")
+        (should (equal "phi" (classicist-search-tab--get :corpus)))
+        (should closed)))))
+
 ;;;; The concordance
 
 (ert-deftest classicist-search-test-concordance-location ()
