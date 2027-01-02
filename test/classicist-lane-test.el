@@ -170,6 +170,46 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
       ;; A NEW WAY taken from here ends the one that led on.
       (should-not classicist-lane--after))))
 
+(ert-deftest classicist-lane-by-a-click ()
+  "A click looks a word up, with the gesture of the browser, and only a word."
+  (classicist-lane-test--with
+    (let* ((map (copy-keymap classicist-arabic-text-mode-map))
+           (classicist-arabic-text-mode-map map)
+           (classicist-browser-mouse-keys '(("<mouse-1>" . classicist-browser-lookup)))
+           (looked nil))
+      (defvar classicist-browser-mouse-keys)
+      (with-temp-buffer
+        (classicist-arabic-text-mode)
+        (should (eq #'classicist-arabic-click (keymap-lookup map "<mouse-1>")))
+        (setq classicist-arabic--text '(:language "ar"))
+        (let ((inhibit-read-only t))
+          (insert "[p. 7] " (propertize "قال والنفس هي" 'classicist-arabic-at '(0 . 0))))
+        (cl-letf (((symbol-function 'mouse-set-point) #'goto-char)
+                  ((symbol-function 'classicist-glossga-lookup)
+                   (lambda (word) (push word looked)))
+                  ((symbol-function 'classicist--parse-and-lookup)
+                   (lambda (word language) (push (list word language) looked))))
+          ;; THE PAGE, and a space.
+          (dolist (at '(2 11))
+            (classicist-arabic-click at)
+            (should-not (get-buffer "*Lane*")))
+          (save-window-excursion
+            (classicist-arabic-click 14)
+            (with-current-buffer "*Lane*"
+              (should (equal "نفس" classicist-lane--name))))
+          (let ((classicist-arabic-click-dictionary 'glossarium))
+            (classicist-arabic-click 14))
+          ;; LANE NOT THERE, and a Greek text.
+          (let ((classicist-lane-directory "/nonexistent/"))
+            (classicist-arabic-click 14))
+          (should (equal '("والنفس" "والنفس") looked))
+          (setq classicist-arabic--text '(:language "gr"))
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert (propertize "ψυχὴ" 'classicist-arabic-at '(0 . 0))))
+          (classicist-arabic-click 2)
+          (should (equal '("ψυχὴ" "greek") (car looked))))))))
+
 (ert-deftest classicist-lane-is-asked-from-the-arabic ()
   (classicist-lane-test--with
     (with-temp-buffer

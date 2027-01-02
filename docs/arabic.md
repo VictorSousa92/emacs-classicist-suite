@@ -109,10 +109,15 @@ In the texts:
 | `j` | a division or a page of an edition, by its name |
 | `RET` | the word at point: Arabic in the Glossarium, Greek in the LSJ |
 | `L` | the Arabic word at point in Lane |
+| a click | the word clicked: Arabic in Lane, Greek in the LSJ |
 | `i` | the edition, the translator and the licence |
 | `t` | another text |
 | `q` | close this text and go to the other, which takes the room of both |
 | `C-c C-q` | close both, the windows going back to what they showed before |
+
+The click is the one set for the browser, in `classicist-browser-mouse-keys`, which
+has none at first. With `classicist-arabic-click-dictionary` set to `glossarium`, or
+without Lane's lexicon, it looks Arabic up in the Glossarium.
 
 Two texts are kept together by what they have in common. For Aristotle and Galen
 that is the chapters, for Alexander of Aphrodisias the pages of Bruns' edition,

@@ -53,6 +53,9 @@
 
 (declare-function classicist-display-buffer "classicist-windows" t t)
 (declare-function classicist--parse-and-lookup "classicist-morphology" t)
+(declare-function classicist-lane-here "classicist-lane" ())
+(declare-function classicist-lane--directory "classicist-lane" ())
+(defvar classicist-browser-mouse-keys)
 (declare-function classicist-browser-forward "classicist-browser" ())
 (declare-function classicist-browser-backward "classicist-browser" ())
 (declare-function evil-define-minor-mode-key "evil-core"
@@ -84,6 +87,15 @@
 (defcustom classicist-arabic-show-pages t
   "Whether the pages of the editions are shown in the text, as `[Bruns 106]\='."
   :type 'boolean
+  :group 'classicist-arabic)
+
+(defcustom classicist-arabic-click-dictionary 'lane
+  "Where a click on an Arabic word looks it up.
+Lane\='s lexicon, or the Glossarium where that is chosen or Lane is not there.
+Which click it is, if any, `classicist-browser-mouse-keys\=' says, as it does for
+the browser; a Greek word is looked up in the LSJ."
+  :type '(choice (const :tag "Lane's lexicon" lane)
+                 (const :tag "The Glossarium Graeco-Arabicum" glossarium))
   :group 'classicist-arabic)
 
 (defcustom classicist-arabic-browser-key "C-c C-v"
@@ -251,6 +263,12 @@ common, and between two of these by their length.
         word-wrap t)
   ;; TWO SIDE BY SIDE ARE NARROW, and Emacs cuts the lines of a narrow window.
   (setq-local truncate-partial-width-windows nil)
+  ;; THE CLICKS OF THE BROWSER, read here, since a configuration can set them
+  ;; after this file was loaded.
+  (dolist (cell (bound-and-true-p classicist-browser-mouse-keys))
+    (when (and (car cell) (cdr cell))
+      (keymap-set classicist-arabic-text-mode-map (car cell)
+                  #'classicist-arabic-click)))
   (setq-local line-spacing 0.2)
   (setq header-line-format '(:eval (classicist-arabic--header))))
 
@@ -860,6 +878,22 @@ several.  Where the corpus has not the Greek, the Arabic is shown alone."
           ((fboundp 'classicist--parse-and-lookup)
            (classicist--parse-and-lookup word "greek"))
           (t (user-error "Looking a word up wants the feature `lexica'")))))
+
+(defun classicist-arabic-click (event)
+  "Look up the word that EVENT is a click on, and nothing beside a word.
+Greek in the LSJ, and Arabic as `classicist-arabic-click-dictionary\=' says."
+  (interactive "e" classicist-arabic-text-mode)
+  (mouse-set-point event)
+  ;; THE NUMBER OF A PAGE is not of the text.
+  (when (and (get-text-property (point) 'classicist-arabic-at)
+             (looking-at-p "[[:alpha:]\u064b-\u0652\u0670]"))
+    (if (and (eq classicist-arabic-click-dictionary 'lane)
+             (classicist-arabic--arabic-p classicist-arabic--text)
+             (require 'classicist-lane nil t)
+             (file-readable-p (expand-file-name "lane.db"
+                                                (classicist-lane--directory))))
+        (classicist-lane-here)
+      (classicist-arabic-word))))
 
 ;;;; From the browser
 
