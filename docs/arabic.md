@@ -273,10 +273,16 @@ vowels it would have. A word need not be in the texts.
 | `a` | the rare lemmas and the names too |
 | `s` | another word |
 
+The parser, Lane, the Glossarium and the LSJ use one window, or one frame where new
+buffers get frames, and `q` goes back to what it showed before.
+
 Most words are printed without vowels and have several analyses, and the case is
 often not visible in writing. The parser does not read the sentence, so that it
 lists what is possible and does not choose. A vowel, a doubling sign or a hamza
-that is printed is taken into account. The order of the lemmas follows their
+that is printed is taken into account. When a word is looked up in Lane, by a click
+or a key, its analysis stands over the entry, as over an entry of the LSJ, and the
+other lemmas it can belong to are links to theirs
+(`classicist-lookup-show-analysis` set to nil leaves it out). The order of the lemmas follows their
 frequency in modern Arabic. Energetic forms, and a question asked by a prefixed
 *a-*, are given only where the word can be nothing else.
 

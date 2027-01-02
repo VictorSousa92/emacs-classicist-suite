@@ -100,6 +100,22 @@
     (should (string-search "does not know" (classicist-arabic-parse-test--text "قلم")))
     (should-error (classicist-arabic-parse "12") :type 'user-error)))
 
+(ert-deftest classicist-arabic-parse-stands-over-an-entry ()
+  (classicist-arabic-parse-test--with
+    (cl-letf (((symbol-function 'classicist-lane--of-lemma)
+               (lambda (lemma)
+                 (and (equal "شَيّ" (plist-get lemma :lemma)) '((1 . 2))))))
+      (let ((text (classicist-arabic-parse--heading "شي" '(1 . 2))))
+        ;; THE LEMMA OF THE ENTRY with its forms, the others named.
+        (should (string-match-p "Analysis of شي.*\n.*grilling\n +masc" text))
+        (should (string-match-p "^or شَيْء.* thing$" text))
+        (should-not (string-search "nothing" text)))
+      (should-not (classicist-arabic-parse--heading "قلم" nil))
+      ;; WITHOUT THE GRAMMAR nothing, and no complaint.
+      (cl-letf (((symbol-function 'classicist-arabic-parse--fits)
+                 (lambda () (user-error "No grammar"))))
+        (should-not (classicist-arabic-parse--heading "شي" nil))))))
+
 (ert-deftest classicist-arabic-parse-knows-verbs ()
   (classicist-arabic-parse-test--with
     (let ((text (classicist-arabic-parse-test--text "كتب")))

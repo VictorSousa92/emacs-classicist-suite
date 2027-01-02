@@ -10,6 +10,9 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'classicist-lane)
+(require 'classicist-arabic-parse)
+
+(defvar classicist-lookup-show-analysis)
 
 (defconst classicist-lane-test--script
   (expand-file-name "../lane-index.py"
@@ -123,6 +126,57 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
       (classicist-lane-next-root)
       (should-error (classicist-lane-next-root) :type 'user-error)
       (should-error (classicist-lane-lookup "ktb") :type 'user-error))))
+
+(ert-deftest classicist-lane-has-the-analysis-over-the-entry ()
+  "What a word was parsed as stands over the entry it led to, and goes with it."
+  (classicist-lane-test--with
+    (let ((classicist-lookup-show-analysis t))
+      (cl-letf (((symbol-function 'classicist-arabic-parse--heading)
+                 (lambda (word place)
+                   (format "Analysis of %s: %s\n" word
+                           (classicist-lane--label place)))))
+        (classicist-lane-lookup "نَفَس")
+        (with-current-buffer "*Lane*"
+          (should (looking-at-p "Analysis of نَفَس: نَفَسٌ\nنَفَسٌ"))
+          ;; IT IS OF THE ENTRY, for going about and for what the keys act on.
+          (let ((entry (classicist-lane--entry-here)))
+            (classicist-lane-previous)
+            (should (looking-at-p "نَفْسٌ"))
+            (classicist-lane-next)
+            (should (looking-at-p "Analysis"))
+            (should (equal entry (classicist-lane--entry-here))))
+          ;; GONE WITH THE WORD, and there again on the way back.
+          (classicist-lane-lookup "ق و ي")
+          (should-not (string-search "Analysis" (buffer-string)))
+          (classicist-lane-back)
+          (should (looking-at-p "Analysis of نَفَس"))))
+      (let ((classicist-lookup-show-analysis nil))
+        (classicist-lane-lookup "نَفَس")
+        (with-current-buffer "*Lane*"
+          (should-not (string-search "Analysis" (buffer-string))))))))
+
+(ert-deftest classicist-lane-shares-the-window-of-the-dictionaries ()
+  (require 'classicist-windows)
+  (let ((pop-up-frames nil) (classicist-window-behaviour 'defer)
+        (buffers nil))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer "*scratch*")
+          (let ((text (selected-window)))
+            (dolist (one '(("*t-lane*" . classicist-lane-mode)
+                           ("*t-glossarium*" . classicist-glossga-mode)
+                           ("*t-parse*" . classicist-arabic-parse-mode)))
+              (let ((buffer (get-buffer-create (car one))))
+                (push buffer buffers)
+                (with-current-buffer buffer (funcall (cdr one)))
+                (should (eq 'lookup (classicist--buffer-role buffer)))
+                (select-window text)
+                (classicist-glossga--display buffer)
+                (should (eq buffer (window-buffer)))
+                (should (length= (window-list) 2))))
+            (should (equal "*scratch*" (buffer-name (window-buffer text))))))
+      (mapc #'kill-buffer buffers))))
 
 (ert-deftest classicist-lane-follows-links-and-comes-back ()
   (classicist-lane-test--with

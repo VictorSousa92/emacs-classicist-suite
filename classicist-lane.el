@@ -42,7 +42,8 @@
 (require 'classicist-arabic)
 (require 'classicist-arabic-search)
 
-(declare-function classicist-display-buffer "classicist-windows" t t)
+(declare-function classicist-arabic-parse--heading "classicist-arabic-parse"
+                  (word place))
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function transient-get-suffix "transient" t t)
 (declare-function transient-append-suffix "transient" t t)
@@ -366,8 +367,13 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
                      (or (get-text-property (point) 'classicist-lane-page)
                          classicist-lane--page))))))
 
-(defun classicist-lane--draw (what)
-  "Write the article of WHAT, as `classicist-lane--shown\=' has it, here."
+(defvar-local classicist-lane--word nil
+  "The word that was looked up, whose analysis stands over its entry, or nil.")
+
+(defun classicist-lane--draw (what &optional word)
+  "Write the article of WHAT, as `classicist-lane--shown\\=' has it, here.
+The analysis of WORD, if that is what was looked up, stands over its entry, as
+it does in the LSJ; see `classicist-lookup-show-analysis\\='."
   (pcase-let ((inhibit-read-only t)
               (`((,name ,page))
                (classicist-lane--select
@@ -395,7 +401,25 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
       (push id classicist-lane--ids)
       (classicist-lane--insert-entry id text (car (read-from-string spans)) page))
     (setq classicist-lane--ids (nreverse classicist-lane--ids)
-          classicist-lane--shown what)
+          classicist-lane--shown what
+          classicist-lane--word word)
+    (when-let* ((heading (and word
+                              (bound-and-true-p classicist-lookup-show-analysis)
+                              (fboundp 'classicist-arabic-parse--heading)
+                              (classicist-arabic-parse--heading word (car what)))))
+      (let ((start (classicist-lane--position (car what))))
+        (goto-char start)
+        ;; AFTER THE NAME OF THE ROOT, where no entry was found.
+        (when (bobp)
+          (goto-char (or (next-single-property-change start 'classicist-lane-entry)
+                         (point-max)))
+          (setq start (point)))
+        (insert heading)
+        ;; ONE WITH THE ENTRY, so that going from entry to entry counts one.
+        (add-text-properties
+         start (point)
+         (list 'classicist-lane-entry (get-text-property (point) 'classicist-lane-entry)
+               'classicist-lane-page (get-text-property (point) 'classicist-lane-page)))))
     (goto-char (point-min))))
 
 (defun classicist-lane--position (place)
@@ -409,7 +433,8 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
   "Where the reader is, as `classicist-lane--before\=' keeps it."
   (list classicist-lane--shown (point)
         (let ((window (get-buffer-window)))
-          (and window (window-start window)))))
+          (and window (window-start window)))
+        classicist-lane--word))
 
 (defun classicist-lane--arrive (position &optional start)
   "Have point at POSITION, the window beginning at START or a little above."
@@ -437,8 +462,9 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
     (setq classicist-lane--after nil)
     (classicist-lane--arrive (classicist-lane--position place))))
 
-(defun classicist-lane--show (places)
-  "Show the first of PLACES, and name the rest."
+(defun classicist-lane--show (places &optional word)
+  "Show the first of PLACES, and name the rest.
+WORD is what was looked up, if it is a word whose analysis is to be shown."
   (let ((buffer (get-buffer-create "*Lane*"))
         (what (cons (car places) (take 8 (cdr places)))))
     (with-current-buffer buffer
@@ -446,13 +472,11 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
       (when classicist-lane--shown
         (push (classicist-lane--here) classicist-lane--before)
         (setq classicist-lane--after nil))
-      (classicist-lane--draw what))
-    (cond ((eq buffer (window-buffer)))
-          ((fboundp 'classicist-display-buffer)
-           (classicist-display-buffer buffer :kind 'dictionary))
-          (t (pop-to-buffer buffer)))
+      (classicist-lane--draw what word))
+    (classicist-glossga--display buffer)
     (with-current-buffer buffer
-      (classicist-lane--arrive (classicist-lane--position (car what))))
+      (let ((position (classicist-lane--position (car what))))
+        (classicist-lane--arrive position (and word position))))
     buffer))
 
 (defun classicist-lane--return (from to)
@@ -463,9 +487,10 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
                       "Nothing was shown before this"
                     "Nothing was gone back from")))
     (push (classicist-lane--here) (symbol-value to))
-    (pcase-let ((`(,shown ,position ,start) there))
-      (unless (equal shown classicist-lane--shown)
-        (classicist-lane--draw shown))
+    (pcase-let ((`(,shown ,position ,start ,word) there))
+      (unless (and (equal shown classicist-lane--shown)
+                   (equal word classicist-lane--word))
+        (classicist-lane--draw shown word))
       (classicist-lane--arrive position start))))
 
 ;;;; Commands
@@ -476,11 +501,11 @@ form, the article of another root.  \\<classicist-lane-mode-map>\
 Arabic letters, or Latin ones as `classicist-arabic-input\=' has them.  A root
 can be typed as letters apart."
   (interactive (list (classicist-arabic--read "Look up in Lane")))
-  (let ((places (classicist-lane--find (classicist-arabic-to-script typed)
-                                       (not (classicist-glossga--arabic-p typed)))))
-    (unless places
-      (user-error "Nothing in Lane for %s" (classicist-arabic-to-script typed)))
-    (classicist-lane--show places)))
+  (let* ((word (classicist-arabic-to-script typed))
+         (places (classicist-lane--find word (not (classicist-glossga--arabic-p typed)))))
+    (unless places (user-error "Nothing in Lane for %s" word))
+    ;; A ROOT, its letters apart, is no word to be parsed.
+    (classicist-lane--show places (and (not (string-search " " word)) word))))
 
 ;;;###autoload
 (defun classicist-lane-here ()

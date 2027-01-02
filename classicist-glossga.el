@@ -548,6 +548,26 @@ Words with one key are one group, under the spelling met first."
         (forward-line -2)
         (outline-flag-region (point) (point-max) nil)))))
 
+(declare-function classicist-display-buffer "classicist-windows" t t)
+
+(defun classicist-glossga--display (buffer)
+  "Show BUFFER, one of the Arabic dictionaries, where the last entry was.
+ONE WINDOW FOR ALL DICTIONARIES, the LSJ among them: `lookup\\=' is the role its
+entries have."
+  (cond ((eq buffer (window-buffer)))
+        ((fboundp 'classicist-display-buffer)
+         (classicist-display-buffer
+          buffer :kind 'lookup
+          ;; WITHOUT FRAMES, and where the reader has arranged nothing.
+          :fallback '((classicist-display-in-role-frame))))
+        (t (pop-to-buffer buffer))))
+
+(defvar classicist-role-modes)
+(with-eval-after-load 'classicist-windows
+  (dolist (mode '(classicist-glossga-mode classicist-lane-mode
+                  classicist-arabic-parse-mode))
+    (add-to-list 'classicist-role-modes (cons mode 'lookup))))
+
 (defun classicist-glossga--show (what &optional back)
   "Show the answer to WHAT, (KIND . ARGUMENTS).
 What was shown before is kept to go back to, unless this is going BACK."
@@ -566,7 +586,7 @@ What was shown before is kept to go back to, unless this is going BACK."
         (classicist-glossga--draw what rows))
       (if (eq buffer (current-buffer))
           (goto-char (point-min))
-        (pop-to-buffer buffer))
+        (classicist-glossga--display buffer))
       buffer)))
 
 ;;;; Commands

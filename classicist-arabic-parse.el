@@ -44,7 +44,6 @@
 (require 'classicist-arabic-search)
 (require 'classicist-lane)
 
-(declare-function classicist-display-buffer "classicist-windows" t t)
 (declare-function evil-set-initial-state "evil-core" (mode state))
 (declare-function transient-get-suffix "transient" t t)
 (declare-function transient-append-suffix "transient" t t)
@@ -540,23 +539,60 @@ LEMMA is a plist as `classicist-arabic--lemmas\\=' has it, without its number."
     (insert "\n")
     (put-text-property start (point) 'classicist-arabic-parse-lemma lemma)))
 
+(defun classicist-arabic-parse--heading (word place)
+  "The analysis of WORD as it stands over the entry PLACE of Lane, or nil.
+The lemma that has the entry is there with its forms, and the others, which are
+links to theirs, without."
+  (when-let* ((groups
+               ;; A FILE OF TEXTS without the grammar is no reason to show nothing.
+               (ignore-errors
+                 (classicist-arabic-parse--common
+                  (classicist-arabic-parse--lemmas
+                   (cdr (classicist-arabic-parse--analyse word)))))))
+    (let* ((places (mapcar (lambda (group)
+                             (cons group (car (classicist-lane--of-lemma (car group)))))
+                           groups))
+           (this (or (car (seq-find (lambda (pair) (equal place (cdr pair))) places))
+                     (car groups))))
+      (with-temp-buffer
+        (insert (propertize "Analysis of " 'face 'shadow)
+                (classicist-arabic-parse--arabic word) "\n")
+        (classicist-arabic-parse--insert this)
+        (delete-char -1)
+        (pcase-dolist (`(,group . ,there) places)
+          (unless (eq group this)
+            (let ((lemma (car group)))
+              (insert (propertize "or " 'face 'shadow))
+              (let ((from (point)))
+                (insert (classicist-arabic-parse--arabic (plist-get lemma :lemma)))
+                (when there (classicist-lane--link from (1- (point)) there)))
+              (insert "   " (classicist-arabic-parse--name
+                             (plist-get lemma :pos) classicist-arabic-parse--pos)
+                      (propertize (concat "   " (plist-get lemma :gloss))
+                                  'face 'italic)
+                      "\n"))))
+        (insert "\n")
+        (buffer-string)))))
+
+(defun classicist-arabic-parse--common (groups)
+  "GROUPS, lemmas with their readings, without the rare ones and the names.
+All of them where there are no others."
+  (let* ((common (seq-filter (lambda (group) (> (plist-get (car group) :likely) -99))
+                             groups))
+         (common (or (seq-remove (lambda (group)
+                                   (equal "noun_prop" (plist-get (car group) :pos)))
+                                 common)
+                     common)))
+    (or common groups)))
+
 (defun classicist-arabic-parse--draw ()
   "Write the analysis of this buffer's word."
   (pcase-let* ((inhibit-read-only t)
                (`(,agrees . ,readings)
                 (classicist-arabic-parse--analyse classicist-arabic-parse--word))
                (groups (classicist-arabic-parse--lemmas readings))
-               (common (seq-filter (lambda (group)
-                                     (> (plist-get (car group) :likely) -99))
-                                   groups))
-               ;; A NAME only where it can be nothing else.
-               (common (or (seq-remove (lambda (group)
-                                         (equal "noun_prop"
-                                                (plist-get (car group) :pos)))
-                                       common)
-                           common))
-               (shown (if (or classicist-arabic-parse--all (null common)) groups
-                        common))
+               (shown (if classicist-arabic-parse--all groups
+                        (classicist-arabic-parse--common groups)))
                (left (- (length groups) (length shown))))
     (erase-buffer)
     (insert (classicist-arabic-parse--arabic classicist-arabic-parse--word
@@ -593,10 +629,7 @@ Arabic letters, with or without vowel signs, or Latin ones as
             classicist-arabic-parse--all nil)
       (classicist-arabic-parse--draw)
       (setq place (point)))
-    (cond ((eq buffer (window-buffer)))
-          ((fboundp 'classicist-display-buffer)
-           (classicist-display-buffer buffer :kind 'dictionary))
-          (t (pop-to-buffer buffer)))
+    (classicist-glossga--display buffer)
     ;; A WINDOW THAT HAD IT BEFORE goes back to where it was, and that is gone.
     (with-current-buffer buffer (goto-char place))
     (when-let* ((window (get-buffer-window buffer)))
@@ -624,7 +657,8 @@ Arabic letters, with or without vowel signs, or Latin ones as
   (let ((lemma (classicist-arabic-parse--lemma-here)))
     (classicist-lane--show (or (classicist-lane--of-lemma lemma)
                                (user-error "Nothing in Lane for %s"
-                                           (plist-get lemma :lemma))))))
+                                           (plist-get lemma :lemma)))
+                           classicist-arabic-parse--word)))
 
 (defun classicist-arabic-parse-glossarium ()
   "Look the lemma at point up in the Glossarium Graeco-Arabicum."
