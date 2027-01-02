@@ -26,7 +26,10 @@
              (dolist (table '("text (id INTEGER PRIMARY KEY, name, work, language, kind, author, title, english, greek, arabic, translator, date, edition, source, licence)"
                               "block (text, n, kind, words)"
                               "greek (text, block, letters)"
-                              "arabic (text, block, words)"
+                              "word (id INTEGER PRIMARY KEY, spelled, key)"
+                              "place (word, text, block, n)"
+                              "lemma (id, lemma, key, pos, root, gloss, likely)"
+                              "form (lemma, word)"
                               "mark (text, block, at, kind, value, label)"))
                (sqlite-execute db (concat "CREATE TABLE " table)))
              (pcase-dolist (`(,id ,work ,language ,kind ,edition)
@@ -51,11 +54,16 @@
                (sqlite-execute db "INSERT INTO block VALUES (?,?,?,?)"
                                (list text n kind words))
                (unless (= text 1)
-                 (sqlite-execute db "INSERT INTO arabic VALUES (?,?,?)"
-                                 (list text n
-                                       (mapconcat #'classicist-arabic--key
-                                                  (classicist-arabic--words words)
-                                                  " "))))
+                 (seq-do-indexed
+                  (lambda (word at)
+                    ;; ONE ROW A PLACE: words are not made one here.
+                    (sqlite-execute db "INSERT INTO word (spelled, key) VALUES (?,?)"
+                                    (list (classicist-arabic--spelled word)
+                                          (classicist-arabic--key word)))
+                    (sqlite-execute
+                     db "INSERT INTO place VALUES ((SELECT max(id) FROM word),?,?,?)"
+                     (list text n at)))
+                  (classicist-arabic--words words)))
                (when (= text 1)
                  (sqlite-execute db "INSERT INTO greek VALUES (?,?,?)"
                                  (list text n
@@ -66,6 +74,20 @@
                              (2 0 0 "division" "1" "I")
                              (2 1 0 "division" "2" "II")))
                (sqlite-execute db "INSERT INTO mark VALUES (?,?,?,?,?,?)" mark))
+             (pcase-dolist (`(,id ,lemma ,pos ,root ,likely . ,forms)
+                            '((1 "عِلْم" "noun" "ع ل م" -8.0 "العلم")
+                              (2 "عَلَّم" "verb" "ع ل م" -10.0 "العلم")
+                              (3 "مَبْدَأ" "noun" "ب د أ" -9.0 "المبادئ")
+                              (4 "كِتَاب" "noun" "ك ت ب" -8.0 "كتاب")
+                              (5 "حِسّ" "noun" "ح س س" -9.0 "الحواس")
+                              (6 "عِلْمِيّ" "adj" "ع ل م" -9.0 "الناس")))
+               (sqlite-execute db "INSERT INTO lemma VALUES (?,?,?,?,?,'gloss',?)"
+                               (list id lemma (classicist-arabic--key lemma)
+                                     pos root likely))
+               (dolist (form forms)
+                 (sqlite-execute
+                  db "INSERT INTO form SELECT ?, id FROM word WHERE key = ?"
+                  (list id (classicist-arabic--key form)))))
              (sqlite-close db)
              (save-window-excursion ,@body))
          (when (sqlitep (cddr classicist-arabic--connection))
@@ -504,6 +526,77 @@ An accent, a comma or a word of another edition does not matter."
             (goto-char (point-min))
             (classicist-arabic-search-more)
             (should (= (funcall count) few))))))))
+
+(ert-deftest classicist-arabic-search-knows-lemmas ()
+  (should (classicist-arabic--may-be-p "علم" "عَلَّم"))
+  (should (classicist-arabic--may-be-p "عِلم" "عِلْم" t))
+  (should-not (classicist-arabic--may-be-p "عِلم" "عَلَّم"))
+  (should-not (classicist-arabic--may-be-p "علّم" "عِلْم"))
+  (should-not (classicist-arabic--may-be-p "عَلَم" "عَلَّم"))
+  ;; ALL VOWELS WRITTEN, as from Latin letters: `nafs\=' is not `nafas\='.
+  (should-not (classicist-arabic--may-be-p "نَفس" "نَفَس" t))
+  (should (classicist-arabic--may-be-p "نَفس" "نَفَس"))
+  (should-not (classicist-arabic--may-be-p "نَفَس" "نَفْس"))
+  (should (classicist-arabic--may-be-p "كِتاب" "كِتَاب" t))
+  (classicist-arabic-test--with
+    (cl-flet ((ids (word &optional full)
+                (mapcar (lambda (lemma) (plist-get lemma :id))
+                        (classicist-arabic--lemmas word full))))
+      (should (equal (ids "علم") '(1 2)))
+      (should (equal (ids "عَلَّم") '(2)))
+      (should (equal (ids "المبادئ") '(3)))
+      (should-not (ids "يشتاقون")))
+    (should (equal (classicist-arabic--root-of '("ع" "ل" "م")) "ع ل م"))
+    (should-not (classicist-arabic--root-of '("ع" "ل")))
+    (should (equal (classicist-arabic--search '("x") 'attached nil nil
+                                              '((lemma . 3)))
+                   '((2 (1 . 3)))))
+    (should (equal (classicist-arabic--search '("x") 'attached nil nil
+                                              '((root . "ع ل م")))
+                   '((2 (0 . 1) (0 . 4)))))
+    ;; A LEMMA AFTER A WORD, and one that is not after it.
+    (should (equal (classicist-arabic--search '("في" "x") 'attached nil nil
+                                              '(nil (lemma . 3)))
+                   '((2 (1 . 2)))))
+    (should-not (classicist-arabic--search '("الفصل" "x") 'attached nil nil
+                                           '(nil (lemma . 3))))))
+
+(ert-deftest classicist-arabic-search-goes-by-lemma-and-root ()
+  (classicist-arabic-test--with
+    (cl-letf (((symbol-function 'classicist-display-buffer)
+               (lambda (buffer &rest _) (pop-to-buffer-same-window buffer)))
+              (classicist-arabic-search-forms 'attached))
+      (unwind-protect
+          (cl-flet ((header () (classicist-arabic-search--header)))
+            (classicist-arabic-search "mabda'")
+            (set-buffer (window-buffer))
+            (should (string-search " 0 in 0 texts" (header)))
+            (classicist-arabic-search-by-lemma)
+            (should (string-search "1 in 1 text" (header)))
+            (should (string-search "gloss" (header)))
+            (should-error (classicist-arabic-search-toggle-exact) :type 'user-error)
+            (should-error (classicist-arabic-search-by-lemma) :type 'user-error)
+            (classicist-arabic-search-visit)
+            (should (looking-at-p "المبادئ"))
+            (set-buffer "*Arabic search*")
+            ;; ANOTHER SEARCH goes by lemma too; what has none by its letters.
+            (classicist-arabic-search "ya^stAqUn")
+            (set-buffer "*Arabic search*")
+            (should (string-search "1 in 1 text" (header)))
+            (should (string-search "no dictionary" (header)))
+            (classicist-arabic-search "`ilm")
+            (set-buffer "*Arabic search*")
+            (should (string-search "1 in 1 text" (header)))
+            (classicist-arabic-search-by-root)
+            (should (string-search "2 in 1 text" (header)))
+            (should (string-search "ع-ل-م" (header)))
+            (classicist-arabic-search "` l m")
+            (set-buffer "*Arabic search*")
+            (should (string-search "2 in 1 text" (header)))
+            (should (string-search "ع-ل-م" (header)))
+            (classicist-arabic-search-cycle-forms)
+            (should (string-search " 0 in 0 texts" (header))))
+        (kill-buffer "*Arabic search*")))))
 
 (provide 'classicist-arabic-test)
 ;;; classicist-arabic-test.el ends here

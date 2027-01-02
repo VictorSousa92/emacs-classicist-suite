@@ -152,6 +152,8 @@ In the results:
 | `N`, `P` | the next text, the one before |
 | `TAB` | all the places of a text, or the first twenty |
 | `f` | the word with particles and pronouns, the word alone, or any word that contains it |
+| `l` | all forms of its lemma, and again to choose another lemma |
+| `r` | all words of its root |
 | `e` | count the spelling, or pass over it |
 | `a` | one author, or all |
 | `x` | the word in the Glossarium |
@@ -162,6 +164,26 @@ has to be printed. Signs that were not typed do not matter. From Latin letters
 only the doubling sign and the endings in *-n* count, the short vowels serving
 to place the hamza.
 
+### Lemmas and roots
+
+`l` finds the forms of a word whatever their letters: the broken plural النفوس
+and لأنفسهم under نَفْس, the forms of a verb under its perfect. The word may be
+typed in its dictionary form or in any other. Where it can be of several lemmas
+the likeliest is taken, the header names it with its English, and a second `l`
+offers the others. Vowels that were typed decide between them, so that `nafs` is
+taken for نَفْس and `nafas` for نَفَس. In a search for several words, each is
+found by its lemma.
+
+`r` finds every word of the root. Typed as letters apart (`n f s`, or ن ف س), a
+root is searched for with `r` directly. `f` goes back to the letters of the word.
+With `classicist-arabic-search-forms` set to `lemma` or `root`, a search begins
+there.
+
+The lemmas come from [Camel Morph MSA][camel] (© 2024 New York University Abu
+Dhabi, CC BY 4.0), which `graeco-arabic-index.py` fetches (85 MB) and applies to
+each word once. Only the result is kept. The option `--morphology FILE` uses a
+copy fetched before, and `--morphology none` leaves the grammar out.
+
 `classicist-arabic-search-forms`, `classicist-arabic-search-shown` and
 `classicist-arabic-search-context` set what is found at first, how many places
 of a text are shown, and how much of each.
@@ -171,11 +193,16 @@ needs. `python3 graeco-arabic-index.py` makes it again.
 
 ## Limits
 
-- The search knows spellings and not grammar: the broken plural of a noun and
-  the other forms of a verb are searched for as words of their own. The
-  particles are recognised by their letters, so that a word which begins or
-  ends like one can be found as well.
-
+- A search by lemma finds what a word can be, without regard to its context.
+  Printed without vowels, كتب is found under كِتَاب and under كَتَب. Where an
+  edition prints a vowel, a doubling sign or a hamza, these are taken into
+  account.
+- The dictionary behind the lemmas is of modern standard Arabic. It recognises
+  98 in 100 of the words of these texts. It lacks many Greek names and some
+  technical terms, and its English gives modern senses. A word it does not have
+  is searched for by its letters, and the header says so.
+- A search by letters recognises the particles by their letters, so that a word
+  which begins or ends like one can be found as well.
 - One file of the corpus (a summary of Galen's *De temperamentis*) is not valid
   XML and is left out, which the script reports.
 - Few Arabic words in alif and bāʾ are included. These letters are covered by
@@ -191,6 +218,7 @@ for Graeco-Arabic Studies are under [CC BY-SA 4.0][sa], a few under CC BY 4.0.
 The suite does not include the data of either.
 
 [gga]: https://glossga.bbaw.de
+[camel]: https://github.com/CAMeL-Lab/camel_morph
 [beta]: https://github.com/PerseusDL/ArabicBetacode
 [dcgas]: https://www.graeco-arabic-studies.org
 [sa]: https://creativecommons.org/licenses/by-sa/4.0/

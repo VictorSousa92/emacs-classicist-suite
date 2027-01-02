@@ -32,6 +32,12 @@
 ;; editors differ on the hamza and on the two dots of a final ya.  None of these
 ;; counts unless the exact spelling is asked for.  What Arabic writes onto a
 ;; word, `and\=', `with\=', the article, `his\=', is allowed for too.
+;;
+;; THE GRAMMAR.  Every word of the texts was looked up once, by
+;; graeco-arabic-index.py, in Camel Morph, which says what lemmas it can be a form
+;; of.  A search by lemma or by root asks only for that, and finds broken plurals
+;; and the forms of a verb.  Printed bare, a word can be of several lemmas, and is
+;; found under each.
 
 ;;; Code:
 
@@ -62,10 +68,13 @@ The two are alike but for the long vowels and a few letters: `kitAb\=' and
   "Which words a search finds.
 `attached\=' is the word as it is and with what Arabic writes onto it: `and\=',
 `so\=', `with\=', `as\=' or `for\=', the article, and a pronoun after it.  `word\='
-is the word alone, and `part\=' any word that has it within."
+is the word alone, and `part\=' any word that has it within.  `lemma\=' is every
+form of the word it is, and `root\=' every word of the same root."
   :type '(choice (const :tag "With particles and pronouns" attached)
                  (const :tag "The word alone" word)
-                 (const :tag "Any word that contains it" part))
+                 (const :tag "Any word that contains it" part)
+                 (const :tag "All forms of its lemma" lemma)
+                 (const :tag "All words of its root" root))
   :group 'classicist-arabic)
 
 (defcustom classicist-arabic-search-shown 20
@@ -296,7 +305,7 @@ With EXACT it is for words as they are spelled, and else for folded ones."
                          (funcall lit "ا") "\\)" pronoun))
                 (t (concat (funcall lit core) pronoun)))))))))
 
-;;;; Searching
+;;;; Which words have it
 
 (defun classicist-arabic--probe-of (words forms)
   "The letters that are in every place where WORDS, folded, are.
@@ -309,60 +318,162 @@ FORMS as for `classicist-arabic--pattern\='."
                  word)))
     word))
 
-(defun classicist-arabic--search (words forms exact &optional texts)
+;;;; Lemmas
+
+(defconst classicist-arabic--vowels '(?\u064e ?\u064f ?\u0650)
+  "The signs of the short vowels.")
+
+(defun classicist-arabic--letters-of (word)
+  "WORD as a list of its letters, each followed by the signs it has."
+  (let ((out nil))
+    (seq-doseq (c (classicist-arabic--spelled word))
+      (if (and out (/= 0 (get-char-code-property c 'canonical-combining-class)))
+          (setcdr (car out) (cons c (cdar out)))
+        (push (list c) out)))
+    (nreverse out)))
+
+(defun classicist-arabic--may-be-p (typed lemma &optional full)
+  "Whether TYPED, with the signs it has, can be LEMMA, folded alike.
+The sign on the last letter is an ending and does not count.  FULL says that
+TYPED has all its vowels, so that a letter without one has none."
+  (let ((typed (classicist-arabic--letters-of typed))
+        (lemma (classicist-arabic--letters-of lemma)))
+    (or (/= (length typed) (length lemma))
+        (cl-loop
+         for ((_ . signs) . more) on typed
+         for (_ . said) in lemma
+         for vowel = (seq-intersection signs classicist-arabic--vowels)
+         for there = (seq-intersection said classicist-arabic--vowels)
+         always
+         (let ((double (memq ?\u0651 signs)) (doubled (memq ?\u0651 said)))
+           (if (null more)
+               (or (not double) doubled)
+             (and (or (not double) doubled)
+                  ;; WHO WRITES THE VOWEL writes the doubling sign too.
+                  (or (not vowel) double (not doubled))
+                  (if vowel
+                      (if there (seq-intersection vowel there)
+                        (not (memq ?\u0652 said)))
+                    (or (not full) (null there)
+                        ;; BEFORE A LONG VOWEL the short one goes unsaid.
+                        (memq (caar more) '(?ا ?و ?ي ?ى ?ة)))))))))))
+
+(defun classicist-arabic--lemma-name (lemma)
+  "The LEMMA, a plist, as a dictionary has it."
+  (replace-regexp-in-string "-.*" "" (plist-get lemma :lemma)))
+
+(defun classicist-arabic--lemmas (word &optional full)
+  "The lemmas that WORD, in Arabic letters, can be, the likeliest first.
+Those it is the dictionary form of come before those it is a form of.  FULL as
+for `classicist-arabic--may-be-p\='."
+  (let* ((key (classicist-arabic--key word))
+         (all (mapcar
+               (lambda (row)
+                 (cl-mapcan #'list '(:id :lemma :pos :root :gloss :likely :same)
+                            row))
+               (classicist-arabic--select
+                (concat "SELECT id, lemma, pos, root, gloss, likely, key = ?1"
+                        " FROM lemma WHERE key = ?1 OR id IN"
+                        " (SELECT f.lemma FROM word w JOIN form f ON f.word = w.id"
+                        " WHERE w.key = ?1) ORDER BY key = ?1 DESC, likely DESC,"
+                        " (SELECT count(*) FROM form f WHERE f.lemma = lemma.id)"
+                        " DESC, id")
+                key)))
+         (may (seq-filter
+               (lambda (lemma)
+                 (or (= 0 (plist-get lemma :same))
+                     (classicist-arabic--may-be-p
+                      word (classicist-arabic--lemma-name lemma) full)))
+               all)))
+    (or may all)))
+
+(defun classicist-arabic--root-of (words)
+  "The root that WORDS are the letters of, or nil."
+  (when (and (length> words 2)
+             (seq-every-p (lambda (word)
+                            (= 1 (length (classicist-arabic--spelled word))))
+                          words))
+    (let ((typed (mapcar #'classicist-arabic--key words)))
+      (seq-find (lambda (root)
+                  (equal typed (mapcar #'classicist-arabic--key
+                                       (split-string root))))
+                (mapcar #'car (classicist-arabic--select
+                               "SELECT DISTINCT root FROM lemma"))))))
+
+;;;; Searching
+
+(defun classicist-arabic--check-tables ()
+  "Complain where the file of texts is older than the search."
+  (unless (classicist-arabic--select
+           "SELECT 1 FROM sqlite_master WHERE name = 'place'")
+    (user-error
+     "The file of Arabic texts is older than the search; `python3 graeco-arabic-index.py' makes it again")))
+
+(defun classicist-arabic--word-ids (word forms exact)
+  "The numbers of the words in the texts that are WORD.
+FORMS and EXACT as for `classicist-arabic--pattern\='."
+  (let* ((whole (lambda (exact)
+                  (concat "\\`\\(?:" (classicist-arabic--pattern word forms exact)
+                          "\\)\\'")))
+         (pattern (funcall whole nil))
+         (spelled (and exact (funcall whole t)))
+         (case-fold-search nil))
+    (cl-loop for (id printed key)
+             in (classicist-arabic--select
+                 "SELECT id, spelled, key FROM word WHERE instr(key, ?) > 0"
+                 (classicist-arabic--probe-of
+                  (list (classicist-arabic--key word)) forms))
+             when (and (string-match-p pattern key)
+                       (or (not exact) (string-match-p spelled printed)))
+             collect id)))
+
+(defun classicist-arabic--search (words forms exact &optional texts lemmas)
   "Where WORDS, in Arabic letters, follow each other, in TEXTS or in all.
 An alist of (TEXT (BLOCK . NUMBER)...), the numbers of blocks and of the words
-in them.  FORMS and EXACT as for `classicist-arabic--pattern\='."
-  (unless (classicist-arabic--select
-           "SELECT 1 FROM sqlite_master WHERE name = 'arabic'")
-    (user-error
-     "The file of Arabic texts is older than the search; `python3 graeco-arabic-index.py' makes it again"))
-  (let* ((joined (lambda (exact)
-                   (mapconcat (lambda (word)
-                                (classicist-arabic--pattern word forms exact))
-                              words " ")))
-         (pattern (concat "\\(?:\\` *\\| \\)\\(" (funcall joined nil)
-                          "\\)\\(?: \\|\\'\\)"))
-         (spelled (and exact (concat "\\`\\(?:" (funcall joined t) "\\)\\'")))
-         (case-fold-search nil)
-         (found nil))
-    (pcase-dolist
-        (`(,text ,block ,folded ,original)
-         (apply #'classicist-arabic--select
-                (concat "SELECT a.text, a.block, a.words, "
-                        (if exact "b.words" "NULL")
-                        " FROM arabic a"
-                        (and exact " JOIN block b ON b.text = a.text AND b.n = a.block")
-                        " WHERE instr(a.words, ?) > 0"
-                        (and texts
-                             (format " AND a.text IN (%s)"
-                                     (mapconcat #'number-to-string texts ",")))
-                        " ORDER BY a.text, a.block")
-                (list (classicist-arabic--probe-of
-                       (mapcar #'classicist-arabic--key words) forms))))
-      (let ((at 0) (counted 0) (number 0) (hits nil) (printed nil))
-        (while (string-match pattern folded at)
-          (let ((start (match-beginning 1)))
-            (setq at (max (match-end 1) (1+ at)))
-            (setq number (+ number (cl-count ?\s folded :start counted :end start))
-                  counted start)
-            ;; THE SPELLING only of what is the word without it.
-            (when (or (not exact)
-                      (progn
-                        (unless printed
-                          (setq printed (vconcat (classicist-arabic--words original))))
-                        (string-match-p
-                         spelled
-                         (mapconcat #'classicist-arabic--spelled
-                                    (seq-subseq printed number
-                                                (+ number (length words)))
-                                    " "))))
-              (push (cons block number) hits))))
-        (when hits
-          (setf (alist-get text found)
-                (nconc hits (alist-get text found))))))
-    (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
-            (nreverse found))))
+in them.  FORMS and EXACT as for `classicist-arabic--pattern\='.  LEMMAS has for
+each of the WORDS nil, or what it is found by: (lemma . ID) or (root . ROOT)."
+  (classicist-arabic--check-tables)
+  (let ((found nil) (out nil))
+    (cl-loop
+     for word in words
+     for nth from 0
+     for (by . what) = (nth nth lemmas)
+     ;; A PLACE IS ONE NUMBER, that of where the first word would be, so that the
+     ;; places of several words are compared as such.
+     for places =
+     (mapcar
+      #'car
+      (apply
+       #'classicist-arabic--select
+       (concat
+        (format "SELECT DISTINCT (p.text << 40) | (p.block << 20) | (p.n - %d) AS at"
+                nth)
+        " FROM place p WHERE p.word IN ("
+        (pcase by
+          ('lemma "SELECT word FROM form WHERE lemma = ?")
+          ('root (concat "SELECT f.word FROM form f JOIN lemma l"
+                         " ON l.id = f.lemma WHERE l.root = ?"))
+          (_ (mapconcat #'number-to-string
+                        (classicist-arabic--word-ids word forms exact) ",")))
+        (format ") AND p.n >= %d" nth)
+        (and texts (format " AND p.text IN (%s)"
+                           (mapconcat #'number-to-string texts ",")))
+        " ORDER BY at")
+       (and by (list what))))
+     do (setq found
+              (if (= nth 0) places
+                (let ((here (make-hash-table :test #'eql)))
+                  (dolist (place places) (puthash place t here))
+                  (seq-filter (lambda (place) (gethash place here)) found))))
+     while found)
+    (dolist (place found)
+      (let ((text (ash place -40))
+            (hit (cons (logand (ash place -20) #xfffff) (logand place #xfffff))))
+        (if (eql text (caar out))
+            (push hit (cdar out))
+          (push (list text hit) out))))
+    (nreverse (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
+                      out))))
 
 (defun classicist-arabic--words (string)
   "The Arabic words in STRING."
@@ -446,6 +557,8 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
   "s" #'classicist-arabic-search
   "e" #'classicist-arabic-search-toggle-exact
   "f" #'classicist-arabic-search-cycle-forms
+  "l" #'classicist-arabic-search-by-lemma
+  "r" #'classicist-arabic-search-by-root
   "a" #'classicist-arabic-search-narrow
   "x" #'classicist-arabic-search-glossarium
   "?" #'describe-mode)
@@ -470,6 +583,8 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
   (pcase forms
     ('word "the word alone")
     ('part "within any word")
+    ('lemma "all forms")
+    ('root "the whole root")
     (_ "with particles and pronouns")))
 
 (defun classicist-arabic-search--header ()
@@ -478,7 +593,7 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
     (string-replace
      "%" "%%"
      (format " %s \u200e  %d in %d text%s%s   %s, %s"
-             (propertize (string-join (plist-get asked :words) " ") 'face 'bold)
+             (classicist-arabic-search--what)
              (apply #'+ (mapcar (lambda (g) (length (cdr g)))
                                 classicist-arabic-search--found))
              (length classicist-arabic-search--found)
@@ -486,10 +601,82 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
              (if-let* ((author (plist-get asked :author)))
                  (format " of %s" author) "")
              (classicist-arabic-search--forms-name (plist-get asked :forms))
-             (if (plist-get asked :exact) "exact spelling" "any spelling")))))
+             (cond ((not (classicist-arabic-search--grammar-p))
+                    (if (plist-get asked :exact) "exact spelling" "any spelling"))
+                   ((seq-some #'null (plist-get asked :lemmas))
+                    "what is in no dictionary by its letters")
+                   ((eq 'root (plist-get asked :forms)) "`l' lemma")
+                   (t "`l' other lemmas, `r' root"))))))
+
+(defun classicist-arabic-search--grammar-p ()
+  "Whether this buffer has what was found by lemma or by root."
+  (memq (plist-get classicist-arabic-search--asked :forms) '(lemma root)))
+
+(defun classicist-arabic-search--by (lemma)
+  "What the places of LEMMA, a plist or a root, are found by."
+  (cond ((null lemma) nil)
+        ((stringp lemma) (cons 'root lemma))
+        ((and (eq 'root (plist-get classicist-arabic-search--asked :forms))
+              (not (string-empty-p (plist-get lemma :root))))
+         (cons 'root (plist-get lemma :root)))
+        (t (cons 'lemma (plist-get lemma :id)))))
+
+(defun classicist-arabic-search--what ()
+  "What is searched for, as the header has it."
+  (let* ((asked classicist-arabic-search--asked)
+         (lemmas (and (classicist-arabic-search--grammar-p)
+                      (plist-get asked :lemmas)))
+         (only (and (length= lemmas 1) (car lemmas))))
+    (concat
+     (propertize
+      (mapconcat
+       (lambda (pair)
+         (pcase (classicist-arabic-search--by (cdr pair))
+           (`(root . ,root) (string-replace " " "-" root))
+           (`(lemma . ,_) (classicist-arabic--lemma-name (cdr pair)))
+           (_ (car pair))))
+       (if (stringp only) (list (cons nil only))
+         (seq-mapn #'cons (plist-get asked :words)
+                   (or lemmas (make-list (length (plist-get asked :words)) nil))))
+       " ")
+      'face 'bold)
+     (if (and only (eq 'lemma (car (classicist-arabic-search--by only))))
+         (format " \u200e(%s)" (truncate-string-to-width
+                               (plist-get only :gloss) 30 nil nil "…"))
+       ""))))
+
+(defun classicist-arabic-search--find-lemmas ()
+  "Have what is asked say which lemma each of its words is, if it has to."
+  (let ((asked classicist-arabic-search--asked))
+    (when (and (classicist-arabic-search--grammar-p)
+               (not (plist-get asked :lemmas)))
+      (classicist-arabic--check-tables)
+      (unless (classicist-arabic--select "SELECT 1 FROM form LIMIT 1")
+        (user-error "The file of Arabic texts was made without the grammar"))
+      (setq classicist-arabic-search--asked
+            (plist-put
+             asked :lemmas
+             (if-let* ((root (and (eq 'root (plist-get asked :forms))
+                                  (classicist-arabic--root-of
+                                   (plist-get asked :words)))))
+                 (list root)
+               (mapcar (lambda (word)
+                         (car (classicist-arabic--lemmas
+                               word (plist-get asked :latin))))
+                       (or (plist-get asked :voweled)
+                           (plist-get asked :words)))))))))
+
+(defun classicist-arabic-search--sought ()
+  "The words that are searched for; a root is one, whatever its letters."
+  (let ((words (plist-get classicist-arabic-search--asked :words)))
+    (if (and (classicist-arabic-search--grammar-p)
+             (stringp (car (plist-get classicist-arabic-search--asked :lemmas))))
+        (take 1 words)
+      words)))
 
 (defun classicist-arabic-search--run ()
   "Search again for what this buffer has, and show it."
+  (classicist-arabic-search--find-lemmas)
   (let* ((asked classicist-arabic-search--asked)
          (author (plist-get asked :author))
          (texts (classicist-arabic--texts "language = 'ar'"))
@@ -498,10 +685,14 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
                                   (equal author (plist-get text :author)))
                                 texts)
                   texts))
+         (grammar (classicist-arabic-search--grammar-p))
          (found (classicist-arabic--search
-                 (plist-get asked :words) (plist-get asked :forms)
-                 (plist-get asked :exact)
-                 (and author (mapcar (lambda (text) (plist-get text :id)) texts)))))
+                 (classicist-arabic-search--sought)
+                 (if grammar 'attached (plist-get asked :forms))
+                 (and (not grammar) (plist-get asked :exact))
+                 (and author (mapcar (lambda (text) (plist-get text :id)) texts))
+                 (and grammar (mapcar #'classicist-arabic-search--by
+                                      (plist-get asked :lemmas))))))
     (setq classicist-arabic-search--found
           (seq-sort-by
            (lambda (group)
@@ -520,7 +711,7 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
 (defun classicist-arabic-search--draw ()
   "Write what was found into this buffer."
   (let ((inhibit-read-only t)
-        (length (length (plist-get classicist-arabic-search--asked :words))))
+        (length (length (classicist-arabic-search--sought))))
     (erase-buffer)
     (pcase-dolist (`(,text . ,hits) classicist-arabic-search--found)
       (let* ((id (plist-get text :id))
@@ -546,7 +737,9 @@ START and END are in WORDS, the block\='s own, and LABEL is the division."
         (insert "\n")))
     (unless classicist-arabic-search--found
       (insert "Nothing found."
-              (if (eq 'part (plist-get classicist-arabic-search--asked :forms)) ""
+              (if (memq (plist-get classicist-arabic-search--asked :forms)
+                        '(part lemma root))
+                  ""
                 "  `f' looks within words too.")
               "\n"))))
 
@@ -627,6 +820,7 @@ whose texts alone are searched."
   (let* ((script (classicist-arabic-to-script typed))
          (latin (not (classicist-glossga--arabic-p typed)))
          (words (classicist-arabic--words script))
+         (voweled words)
          ;; FROM LATIN LETTERS the vowels are for the hamza\='s sake, and no text
          ;; could be expected to have them.
          (words (if latin
@@ -647,6 +841,7 @@ whose texts alone are searched."
         (classicist-arabic-search-mode))
       (setq classicist-arabic-search--asked
             (list :typed typed :words words :author author
+                  :voweled voweled :latin latin :lemmas nil
                   :forms (or (plist-get before :forms)
                              classicist-arabic-search-forms)
                   :exact (plist-get before :exact)))
@@ -679,6 +874,8 @@ whose texts alone are searched."
 Exact, the letters are as they were typed, and a sign that was typed has to be
 there."
   (interactive nil classicist-arabic-search-mode)
+  (when (classicist-arabic-search--grammar-p)
+    (user-error "A lemma is found in any spelling; `f' goes back to the word"))
   (classicist-arabic-search--set
    :exact (not (plist-get classicist-arabic-search--asked :exact))))
 
@@ -688,6 +885,68 @@ there."
   (classicist-arabic-search--set
    :forms (pcase (plist-get classicist-arabic-search--asked :forms)
             ('attached 'word) ('word 'part) (_ 'attached))))
+
+(defun classicist-arabic-search--ask-lemma ()
+  "Another lemma for one of the words searched for, asked for."
+  (let* ((asked classicist-arabic-search--asked)
+         (words (or (plist-get asked :voweled) (plist-get asked :words)))
+         (several
+          (seq-filter
+           (lambda (entry) (length> (cdr entry) 1))
+           (seq-map-indexed
+            (lambda (word nth)
+              (cons nth (classicist-arabic--lemmas word (plist-get asked :latin))))
+            words)))
+         (which
+          (cond ((null several) (user-error "It can be no other lemma"))
+                ((length= several 1) (car several))
+                (t (classicist-arabic--choose
+                    "Which word: "
+                    (mapcar (lambda (entry)
+                              (cons (nth (car entry) (plist-get asked :words))
+                                    entry))
+                            several)))))
+         (lemma (classicist-arabic--choose
+                 "Lemma: "
+                 (mapcar
+                  (lambda (lemma)
+                    (cons (format "%s \u200e %s, %s%s  [%d]"
+                                  (classicist-arabic--lemma-name lemma)
+                                  (string-replace "_" " " (plist-get lemma :pos))
+                                  (truncate-string-to-width
+                                   (plist-get lemma :gloss) 50 nil nil "…")
+                                  (if (string-empty-p (plist-get lemma :root)) ""
+                                    (concat ", " (string-replace
+                                                  " " "-" (plist-get lemma :root))
+                                            "\u200e"))
+                                  ;; IN HOW MANY PLACES it may be.
+                                  (caar (classicist-arabic--select
+                                         "SELECT count(*) FROM form f JOIN place p ON p.word = f.word WHERE f.lemma = ?"
+                                         (plist-get lemma :id))))
+                          lemma))
+                  (cdr which)))))
+    (seq-map-indexed (lambda (old nth) (if (= nth (car which)) lemma old))
+                     (plist-get asked :lemmas))))
+
+(defun classicist-arabic-search-by-lemma ()
+  "Find all forms of the word; where that is shown, choose another lemma.
+The lemma is the likeliest of those that what was typed can be."
+  (interactive nil classicist-arabic-search-mode)
+  (let ((asked classicist-arabic-search--asked))
+    (if (stringp (car (plist-get asked :lemmas)))
+        (user-error "Only a root was typed"))
+    (when (eq 'lemma (plist-get asked :forms))
+      (setq asked (plist-put asked :lemmas (classicist-arabic-search--ask-lemma))))
+    (classicist-arabic-search--set :forms 'lemma)))
+
+(defun classicist-arabic-search-by-root ()
+  "Find all words of the same root, or of the root whose letters were typed."
+  (interactive nil classicist-arabic-search-mode)
+  (when (classicist-arabic--root-of
+         (plist-get classicist-arabic-search--asked :words))
+    (setq classicist-arabic-search--asked
+          (plist-put classicist-arabic-search--asked :lemmas nil)))
+  (classicist-arabic-search--set :forms 'root))
 
 (defun classicist-arabic-search-narrow ()
   "Search one author alone, who is asked for, or all again."
