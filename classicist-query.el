@@ -1563,6 +1563,8 @@ same letter as ι: so taking the diacritics off a word took its iotas too --
             (clrhash classicist-query--fold-cache))
           (puthash key (funcall compute) classicist-query--fold-cache)))))
 
+(declare-function classicist-arabic--key "classicist-arabic-search" (word))
+
 (defun classicist-query--fold (word lang)
   "WORD as the check compares it, for a corpus in LANG.
 
@@ -1576,14 +1578,19 @@ REMEMBERED, in `classicist-query--fold-cache\\='."
    "fold" word lang
    (lambda ()
      (let ((w (downcase word)))
-       (if (equal lang "latin")
-           (replace-regexp-in-string "v" "u" (replace-regexp-in-string "j" "i" w))
+       (cond
+        ((equal lang "latin")
+         (replace-regexp-in-string "v" "u" (replace-regexp-in-string "j" "i" w)))
+        ;; ARABIC AS ITS SEARCH COMPARES IT, without signs and hamzas.
+        ((and (equal lang "arabic") (fboundp 'classicist-arabic--key))
+         (classicist-arabic--key word))
+        (t
          (let* ((d (ucs-normalize-NFD-string w))
                 (d (replace-regexp-in-string "\u0308" "" d))
                 (d (replace-regexp-in-string "\u0300" "\u0301" d))
                 (d (ucs-normalize-NFC-string d))
                 (d (replace-regexp-in-string "ς" "σ" d)))
-           (replace-regexp-in-string "[’᾽ʼ′]" "'" d)))))))
+           (replace-regexp-in-string "[’᾽ʼ′]" "'" d))))))))
 
 (defun classicist-query--strip (folded)
   "FOLDED with every accent and breathing taken off, as a loose pattern reads.

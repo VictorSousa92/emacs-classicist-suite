@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'classicist-arabic)
 (require 'classicist-arabic-search)
+(require 'classicist-arabic-tab)
 
 (defmacro classicist-arabic-test--with (&rest body)
   "Run BODY with the invented corpus as the database."
@@ -667,6 +668,67 @@ An accent, a comma or a word of another edition does not matter."
             (classicist-arabic-search-cycle-forms)
             (should (string-search " 0 in 0 texts" (header))))
         (kill-buffer "*Arabic search*")))))
+
+(ert-deftest classicist-arabic-tab-finds ()
+  (classicist-arabic-test--with
+    (cl-flet ((term (&rest row) (classicist-arabic-tab--term row nil)))
+      (should (equal (plist-get (term :kind 'word :value "fy") :value) "في"))
+      (should (equal (plist-get (term :kind 'lemma :value "المبادئ") :value)
+                     "مَبْدَأ"))
+      (should (equal (plist-get (term :kind 'root :value "`lm") :value) "ع ل م"))
+      (should-error (term :kind 'root :value "zzz") :type 'user-error)
+      (should-error (term :kind 'word :value "...") :type 'user-error)
+      (let ((knowledge (append (term :kind 'word :value "العلم") '(:element 0)))
+            (senses (append (term :kind 'word :value "الحواس") '(:element 1))))
+        (cl-flet ((found (within &rest more)
+                    (classicist-arabic-tab--passages
+                     2 (list knowledge (append senses more)) within)))
+          ;; THE FOURTH WORD AND THE TENTH.
+          (should (equal (found nil) '((0 (4 1 0) (10 1 1)))))
+          (should (found 6))
+          (should-not (found 5))
+          (should (found nil :within 6))
+          (should-not (found nil :within 5))
+          (should (found nil :relation 'after))
+          (should-not (found nil :relation 'before))
+          (should-not (found nil :negate t))
+          (should (equal (found 5 :negate t) '((0 (4 1 0))))))))))
+
+(ert-deftest classicist-arabic-tab-writes ()
+  (classicist-arabic-test--with
+    (let* ((classicist-arabic-tab-margin 2)
+           (text (car (classicist-arabic--texts "id = 2")))
+           (term (append (classicist-arabic-tab--term
+                          '(:kind root :value "`lm") nil)
+                         '(:element 0)))
+           (job (list :terms (list term) :texts (list text) :within 20
+                      :text nil :passages nil :block nil :string nil
+                      :words nil :marks nil)))
+      (with-temp-buffer
+        (while (classicist-arabic-tab--step job))
+        (should (string-search "Author, Work a (ed. A)\nI\n" (buffer-string)))
+        (should (string-search "\nكل الناس يشتاقون إلى العلم بالطبع والدليل …\n"
+                               (buffer-string)))
+        (should (equal (get-text-property 1 'classicist-search-tab-cite)
+                       "Author, Work a I"))
+        ;; AS THE TAB READS THEM.
+        (should (= 1 (length (classicist-search-tab--entries
+                              (point-min) (point-max)))))
+        (goto-char (text-property-any (point-min) (point-max) 'match t))
+        (should (looking-at "الناس"))
+        (should (equal (get-text-property (point) 'classicist-arabic-hit)
+                       (list text 0 3 8)))))))
+
+(ert-deftest classicist-arabic-tab-corpora ()
+  (classicist-arabic-test--with
+    (let ((classicist-features '(arabic)))
+      (should (classicist-arabic-tab--available "arabic"))
+      (should-not (classicist-arabic-tab--available "openiti"))
+      (should (equal (classicist-arabic-tab--authors "arabic")
+                     '(("Author" "Author"))))
+      (should (= 3 (length (classicist-arabic-tab--works "arabic" "Author")))))
+    (let ((classicist-features '(texts)))
+      (should-not (classicist-arabic-tab--available "arabic")))))
 
 (provide 'classicist-arabic-test)
 ;;; classicist-arabic-test.el ends here

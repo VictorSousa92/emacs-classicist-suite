@@ -152,6 +152,9 @@ Please set it to the root directory of your Diogenes installation!")))
 (require 'classicist-arabic-search) ; and a word searched for in them
 (require 'classicist-lane)         ; the Arabic lexicon
 (require 'classicist-arabic-parse) ; what an Arabic word can be
+;; THE ARABIC IN THE SEARCH TAB, once there is a search tab.
+(with-eval-after-load 'classicist-search-tab
+  (require 'classicist-arabic-tab))
 
 (defgroup diogenes nil
   "Interface to P. Heslin's Diogenes."

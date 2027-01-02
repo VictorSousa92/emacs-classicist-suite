@@ -101,7 +101,9 @@
                  (const :tag "The Christian inscriptions" "chr")
                  (const :tag "The Coptic texts" "cop")
                  (const :tag "The miscellaneous texts" "misc")
-                 (const :tag "Diorisis" "diorisis"))
+                 (const :tag "Diorisis" "diorisis")
+                 (const :tag "The Arabic translations" "arabic")
+                 (const :tag "The Arabic of OpenITI" "openiti"))
   :group 'classicist-search-tab)
 
 (defcustom classicist-search-tab-default-context "sentence"
@@ -188,19 +190,70 @@ frame can draw them, plain text in a terminal.")
   '((t :inherit bold))
   "A heading in the form or the forms panel.")
 
-(defconst classicist-search-tab--corpora
+(defvar classicist-search-tab--corpora
   '(("tlg" . "TLG") ("phi" . "PHI") ("ddp" . "Papyri")
     ("ins" . "Inscriptions") ("chr" . "Christian") ("cop" . "Coptic")
     ("misc" . "Misc") ("diorisis" . "Diorisis"))
   "The corpus row, as (TYPE . LABEL).
 The Diogenes types are `classicist-query\\='\\='s; `diorisis\\=' is the Diorisis
-database.")
+database.  Others are added by `classicist-search-tab-register\\='.")
+
+(defvar classicist-search-tab--engines nil
+  "What searches the corpora that neither Diogenes nor Diorisis has.
+An alist of (TYPE . PLIST); see `classicist-search-tab-register\\='.")
+
+(defun classicist-search-tab-register (type label &rest engine)
+  "Have the search tab offer the corpus TYPE as LABEL, searched by ENGINE.
+
+ENGINE is a plist.  A function in it is called in the form, if it is not said
+otherwise:
+
+  `:available\\='   whether the corpus is there to be searched
+  `:language\\='    a string; the corpora of one language share their terms
+  `:kinds\\='       the kinds of row it answers
+  `:contexts\\='    as `classicist-search-tab--contexts\\=', the first the default
+  `:placeholders\\=' what an empty field says, by kind
+  `:options\\='     draws the options of a ROW, the INDEX-th
+  `:candidates\\='  the lemmata for what is typed, as (GLOSS . LEMMA)
+  `:authors\\='     the authors, as ((NAME ID) ...), the ids strings
+  `:works\\='       the works of the author ID, the same
+  `:run\\='         searches for ROWS
+  `:stop\\='        whether it stopped a search that was running
+  `:resume\\='      goes on with it
+  `:open\\='        in the results, opens the passage at point
+  `:click\\='       in the concordance, looks up the word at point
+
+THE RESULTS ARE WRITTEN AS DIOGENES WRITES ITS OWN, so that the forms panel, the
+concordance and the rest read them: a header with the property `header\\=', the
+passage, its words found marked by `match\\=' and `classicist-query-element\\=',
+and a line of underscores."
+  (setf (alist-get type classicist-search-tab--engines nil nil #'equal) engine)
+  (setq classicist-search-tab--corpora
+        (append (assoc-delete-all type classicist-search-tab--corpora)
+                (list (cons type label)))))
+
+(defun classicist-search-tab--engine (key &optional corpus)
+  "KEY of the engine of CORPUS, or of this form\\='s; nil for Diogenes\\=' own."
+  (plist-get (cdr (assoc (or corpus (classicist-search-tab--get :corpus))
+                         classicist-search-tab--engines))
+             key))
+
+(defun classicist-search-tab--offered ()
+  "The corpora that can be searched, as `classicist-search-tab--corpora\\='."
+  (seq-filter (lambda (corpus)
+                (let ((available (classicist-search-tab--engine :available (car corpus))))
+                  (or (null available) (funcall available))))
+              classicist-search-tab--corpora))
 
 (defconst classicist-search-tab--contexts
   '(("one sentence" . "sentence") ("one clause" . "clause")
     ("one phrase" . "phrase") ("one paragraph" . "paragraph")
     ("so many lines" . lines))
   "What the whole query must fall within, for the Diogenes corpora.")
+
+(defun classicist-search-tab--contexts ()
+  "What a query of this form can be said to fall within."
+  (or (classicist-search-tab--engine :contexts) classicist-search-tab--contexts))
 
 (defconst classicist-search-tab--relations
   '(("either side of" . near) ("after" . after) ("before" . before))
@@ -318,6 +371,7 @@ In Greek letters or in beta code, as it was typed."
   "The language of CORPUS, or of this form\\='s corpus."
   (let ((corpus (or corpus (classicist-search-tab--get :corpus))))
     (cond ((equal corpus "diorisis") "greek")
+          ((classicist-search-tab--engine :language corpus))
           ((fboundp 'diogenes--probable-corpus-language)
            (or (ignore-errors (diogenes--probable-corpus-language corpus)) ""))
           ((equal corpus "phi") "latin")
@@ -328,11 +382,12 @@ In Greek letters or in beta code, as it was typed."
 A LEMMA WANTS A WORD LIST, and only Greek and Latin have one; a category
 alone wants every token analysed, which only Diorisis has."
   (let ((corpus (or corpus (classicist-search-tab--get :corpus))))
-    (append '(word)
-            (when (member (classicist-search-tab--language corpus)
-                          '("greek" "latin"))
-              '(lemma))
-            (when (equal corpus "diorisis") '(category)))))
+    (or (classicist-search-tab--engine :kinds corpus)
+        (append '(word)
+                (when (member (classicist-search-tab--language corpus)
+                              '("greek" "latin"))
+                  '(lemma))
+                (when (equal corpus "diorisis") '(category))))))
 
 (defun classicist-search-tab--sync ()
   "Read the editable fields of this drawing into the rows."
@@ -551,7 +606,7 @@ height."
 (defun classicist-search-tab--draw-corpora ()
   "The corpus row: a chip for each corpus, the one searched filled."
   (widget-insert (propertize " Corpus  " 'face 'shadow))
-  (dolist (corpus classicist-search-tab--corpora)
+  (dolist (corpus (classicist-search-tab--offered))
     ;; A SECOND ROW where the window has no room for the chip and its border.
     (when (> (+ (current-column) (string-width (cdr corpus)) 4)
              (let ((window (get-buffer-window (current-buffer) t)))
@@ -569,12 +624,13 @@ height."
 
 (defun classicist-search-tab--kind-label (kind)
   "The letter of KIND."
-  (pcase kind ('word "W") ('lemma "L") ('category "G")))
+  (pcase kind ('word "W") ('lemma "L") ('category "G") ('root "R")))
 
 (defconst classicist-search-tab--kind-help
   '((word . "a word, or a pattern")
     (lemma . "every form of a lemma")
-    (category . "a grammatical category, in Diorisis"))
+    (category . "a grammatical category, in Diorisis")
+    (root . "every word of a root"))
   "What each kind of row is, for its chip\\='s tooltip.")
 
 (defconst classicist-search-tab--placeholder
@@ -603,7 +659,7 @@ goes under its field."
       (widget-insert " "))
     ;; THE KIND: a chip for each, the chosen one filled, the ones the corpus
     ;; cannot answer greyed.
-    (dolist (one '(word lemma category))
+    (dolist (one (or (classicist-search-tab--engine :kinds) '(word lemma category)))
       (let ((label (classicist-search-tab--kind-label one)))
         (cond
          ((eq one kind)
@@ -651,13 +707,18 @@ goes under its field."
           :fields (cons (list field index :value)
                         (classicist-search-tab--get :fields)))
          (classicist-search-tab--put
-          :placeholders (cons (cons field (cdr (assq kind
-                                                     classicist-search-tab--placeholder)))
+          :placeholders (cons (cons field
+                                    (cdr (assq kind
+                                               (or (classicist-search-tab--engine
+                                                    :placeholders)
+                                                   classicist-search-tab--placeholder))))
                               (classicist-search-tab--get :placeholders))))
        (widget-insert " ")
-       (if (eq kind 'lemma)
-           (classicist-search-tab--draw-lemma-buttons row index)
-         (classicist-search-tab--draw-word-options row index))))
+       (cond ((classicist-search-tab--engine :options)
+              (funcall (classicist-search-tab--engine :options) row index))
+             ((eq kind 'lemma)
+              (classicist-search-tab--draw-lemma-buttons row index))
+             (t (classicist-search-tab--draw-word-options row index)))))
     (widget-insert "  ")
     (classicist-search-tab--button
      "×" (classicist-search-tab--redraw-after
@@ -834,20 +895,22 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
     (classicist-search-tab--button
      (concat
       (let ((context (or (classicist-search-tab--get :context) "sentence")))
-        (or (car (rassoc context classicist-search-tab--contexts))
+        (or (car (rassoc context (classicist-search-tab--contexts)))
             (if (string-match-p "\\`[0-9]+" context)
                 (format "%s" context) context)))
       " ▾")
      (classicist-search-tab--redraw-after
       (lambda (event)
-        (let ((chosen (widget-choose "Within" classicist-search-tab--contexts
+        (let ((chosen (widget-choose "Within" (classicist-search-tab--contexts)
                                      event)))
           (when chosen
             (classicist-search-tab--put
-             :context (if (eq chosen 'lines)
-                          (let ((n (read-number "How many lines: " 3)))
-                            (format "%d line%s" n (if (= n 1) "" "s")))
-                        chosen))))))
+             :context (pcase chosen
+                        ('lines (let ((n (read-number "How many lines: " 3)))
+                                  (format "%d line%s" n (if (= n 1) "" "s"))))
+                        ('words (let ((n (max 1 (read-number "How many words: " 20))))
+                                  (format "%d word%s" n (if (= n 1) "" "s"))))
+                        (_ chosen)))))))
      "What the whole query must fall within")
     (when (equal (classicist-search-tab--get :corpus) "tlg")
       (widget-insert (propertize "   Order " 'face 'shadow))
@@ -956,12 +1019,15 @@ with its own cross; `+ choose\\=' opens the authors pane on the right."
 For Diorisis, from its own catalogue of texts."
   (or (alist-get type classicist-search-tab--author-lists nil nil #'equal)
       (let ((list (ignore-errors
-                    (if (equal type "diorisis")
+                    (cond
+                     ((classicist-search-tab--engine :authors type)
+                      (funcall (classicist-search-tab--engine :authors type)))
+                     ((equal type "diorisis")
                         (mapcar (lambda (row) (list (or (nth 1 row) (nth 0 row))
                                                     (nth 0 row)))
                                 (diorisis--select "SELECT DISTINCT author_id, author\
- FROM texts ORDER BY author"))
-                      (diogenes--get-author-list (list :type type))))))
+ FROM texts ORDER BY author")))
+                     (t (diogenes--get-author-list (list :type type)))))))
         (when list
           (setf (alist-get type classicist-search-tab--author-lists nil nil #'equal)
                 list))
@@ -972,12 +1038,15 @@ For Diorisis, from its own catalogue of texts."
   (let ((key (concat type "/" num)))
     (or (gethash key classicist-search-tab--work-lists)
         (let ((list (ignore-errors
-                      (if (equal type "diorisis")
+                      (cond
+                       ((classicist-search-tab--engine :works type)
+                        (funcall (classicist-search-tab--engine :works type) num))
+                       ((equal type "diorisis")
                           (mapcar (lambda (row) (list (or (nth 0 row) (nth 1 row))
                                                       (nth 1 row)))
                                   (diorisis--select "SELECT work, work_id FROM texts\
- WHERE author_id = ? ORDER BY work_id" (list num)))
-                        (diogenes--get-works-list (list :type type) num)))))
+ WHERE author_id = ? ORDER BY work_id" (list num))))
+                       (t (diogenes--get-works-list (list :type type) num))))))
           (when list (puthash key list classicist-search-tab--work-lists))
           list))))
 
@@ -1232,7 +1301,7 @@ Hidden, it opens on the right when called for (`C-c C-a\\=')."
        "Clear" (lambda (_) (classicist-search-tab--pane-put form :pick nil))
        "Untick every author")
       ;; DIOGENES' SAVED CORPORA, which Diorisis has none of.
-      (unless (equal type "diorisis")
+      (unless (or (equal type "diorisis") (classicist-search-tab--engine :run type))
         (widget-insert " ")
         (classicist-search-tab--button
          "Load" (lambda (_) (classicist-search-tab--load-corpus form))
@@ -1556,7 +1625,9 @@ select_authors for the authors that meet every category chosen."
 From the header\\='s first line, `Plato Phil. (c. 5-4 B.C.), Sophista (0059:
 007)\\=' on an author\\='s first passage and `Plato Phil., Sophista\\=' on the
 others.  Returns (KEY AUTHOR WORK), or nil."
-  (save-excursion
+  (if-let* ((said (get-text-property start 'classicist-search-tab-work)))
+      said
+   (save-excursion
     (goto-char start)
     (skip-chars-forward " \t\n")
     (let ((line (buffer-substring-no-properties (point) (line-end-position))))
@@ -1565,7 +1636,7 @@ others.  Returns (KEY AUTHOR WORK), or nil."
              line)
         (let ((author (match-string 1 line))
               (work (match-string 2 line)))
-          (list (concat author "\0" work) author work))))))
+          (list (concat author "\0" work) author work)))))))
 
 (defun classicist-search-tab--draw-actions ()
   "Search, clear, save, load, and a new tab.
@@ -1958,6 +2029,7 @@ For `completion-at-point-functions\\=', and nil outside a lemma\\='s field."
       (require 'diogenes-complete nil t))
     (when (and field
                (eq (widget-get field :classicist-kind) 'lemma)
+               (not (classicist-search-tab--engine :candidates))
                (fboundp 'diogenes-complete--built))
       (let* ((lang (if (equal (classicist-search-tab--language) "latin")
                        "latin" "greek"))
@@ -1998,14 +2070,17 @@ For `completion-at-point-functions\\=', and nil outside a lemma\\='s field."
   "Write the lemma STRING, completed from START to point, as it is read.
 A CANDIDATE CARRIES HIDDEN TEXT, its Greek and its bare letters, and is beta
 code: what stays in the field is the lemma alone, in Greek for Greek."
-  (let ((beta (substring-no-properties
-               (if (fboundp 'diogenes-complete--candidate-beta)
-                   (diogenes-complete--candidate-beta string)
-                 string)))
+  (let ((lemma (if (consp string) (cdr string)
+                 (classicist-query--as-typed
+                  (substring-no-properties
+                   (if (fboundp 'diogenes-complete--candidate-beta)
+                       (diogenes-complete--candidate-beta string)
+                     string))
+                  lang)))
         (end (point)))
     (when (<= start end)
       (delete-region start end)
-      (insert (classicist-query--as-typed beta lang)))))
+      (insert lemma))))
 
 
 ;;;; Choosing a lemma under its field
@@ -2070,8 +2145,9 @@ keeps them, beta code first.")
 
 (defun classicist-search-tab--candidate-parts (candidate lang)
   "CANDIDATE as (BETA . SHOWN): its beta code, and what the chooser shows
-first, the Greek for Greek."
-  (let ((beta (substring-no-properties
+first, the Greek for Greek.  Those of an engine are that already."
+  (if (consp candidate) candidate
+   (let ((beta (substring-no-properties
                (if (fboundp 'diogenes-complete--candidate-beta)
                    (diogenes-complete--candidate-beta candidate)
                  candidate))))
@@ -2079,27 +2155,36 @@ first, the Greek for Greek."
           (or (and (equal lang "greek")
                    (fboundp 'diogenes-complete--greek-of)
                    (diogenes-complete--greek-of beta))
-              beta))))
+              beta)))))
+
+(defun classicist-search-tab--chooser-language ()
+  "The language of the lemmata the chooser has."
+  (let ((language (classicist-search-tab--language)))
+    (if (or (equal language "latin") (classicist-search-tab--engine :candidates))
+        language "greek")))
 
 (defun classicist-search-tab--chooser-update ()
   "Show under the lemma\\='s field at point the lemmata what is typed points at."
   (let ((field (widget-field-at (point))))
     (if (not (and field (eq (widget-get field :classicist-kind) 'lemma)))
         (classicist-search-tab-chooser-close)
-      (let* ((lang (if (equal (classicist-search-tab--language) "latin")
-                       "latin" "greek"))
+      (let* ((lang (classicist-search-tab--chooser-language))
              (input (string-trim
                      (buffer-substring-no-properties
                       (widget-field-start field)
                       (classicist-search-tab--field-text-end field))))
              (pairs (and (not (string-empty-p input))
+                         (not (classicist-search-tab--engine :candidates))
                          (fboundp 'diogenes-complete--filter)
                          (classicist-search-tab--lemma-pairs lang)))
              ;; SHORTEST FIRST, as the prompt has it: the simple verb before
              ;; its compounds.
-             (matches (and pairs
-                           (seq-sort-by #'length #'<
-                                        (diogenes-complete--filter input pairs)))))
+             (matches
+              (cond ((classicist-search-tab--engine :candidates)
+                     (and (not (string-empty-p input))
+                          (funcall (classicist-search-tab--engine :candidates) input)))
+                    (pairs (seq-sort-by #'length #'<
+                                        (diogenes-complete--filter input pairs))))))
         (if (null matches)
             (classicist-search-tab-chooser-close)
           (classicist-search-tab--chooser-draw
@@ -2177,7 +2262,7 @@ first, the Greek for Greek."
   (pcase-let ((`(,_overlay ,field ,index ,shown ,more) classicist-search-tab--chooser))
     (classicist-search-tab--chooser-draw
      field shown more (mod (+ index step) (length shown))
-     (if (equal (classicist-search-tab--language) "latin") "latin" "greek"))))
+     (classicist-search-tab--chooser-language))))
 
 (defun classicist-search-tab-chooser-next ()
   "The next lemma in the chooser."
@@ -2194,8 +2279,7 @@ first, the Greek for Greek."
   (interactive)
   (pcase-let ((`(,_overlay ,field ,current ,shown ,_more) classicist-search-tab--chooser))
     (let ((candidate (nth (or index current) shown))
-          (lang (if (equal (classicist-search-tab--language) "latin")
-                    "latin" "greek")))
+          (lang (classicist-search-tab--chooser-language)))
       (classicist-search-tab-chooser-close)
       (when (and candidate field)
         (goto-char (classicist-search-tab--field-text-end field))
@@ -2251,8 +2335,10 @@ left is kept, and the new language\\='s own query, if it had one, comes back."
       (let ((kept (alist-get new by-lang nil nil #'equal)))
         (classicist-search-tab--put
          :rows (or (car kept) (list (classicist-search-tab--row))))
-        (classicist-search-tab--put :context (or (cadr kept)
-                                                 classicist-search-tab-default-context)))
+        (classicist-search-tab--put
+         :context (or (cadr kept)
+                      (cdar (classicist-search-tab--engine :contexts corpus))
+                      classicist-search-tab-default-context)))
       (classicist-search-tab--put :by-lang by-lang))
     ;; THE AUTHORS ARE A CORPUS'S, and another corpus has other authors: the
     ;; choice and the pane's ticks and filters go with it.
@@ -2349,6 +2435,7 @@ left is kept, and the new language\\='s own query, if it had one, comes back."
 THE OLD RESULTS GO, and the empty results buffer takes their window until
 the new ones arrive.  THE OLD COUNTING STOPS too: every search has a number,
 and a count belonging to an earlier number does nothing."
+  (classicist-search-tab--put :job nil)
   (classicist-search-tab--put :generation
                               (1+ (or (classicist-search-tab--get :generation)
                                       0)))
@@ -2443,9 +2530,11 @@ and a count belonging to an earlier number does nothing."
                                 (seq-filter #'classicist-search-tab--results-p
                                             (buffer-list)))
     (cl-pushnew (current-buffer) classicist-search-tab--waiting)
-    (if (equal (classicist-search-tab--get :corpus) "diorisis")
-        (classicist-search-tab--run-diorisis rows)
-      (classicist-search-tab--run-diogenes rows))))
+    (cond ((classicist-search-tab--engine :run)
+           (funcall (classicist-search-tab--engine :run) rows))
+          ((equal (classicist-search-tab--get :corpus) "diorisis")
+           (classicist-search-tab--run-diorisis rows))
+          (t (classicist-search-tab--run-diogenes rows)))))
 
 (defun classicist-search-tab--asked ()
   "What this form asks, to tell whether it has changed since it was searched.
@@ -2631,6 +2720,10 @@ on to the reader\\='s own rules."
              (list #'classicist-search-tab--results-wanted-p
                    #'classicist-search-tab--display-results-here))
 
+(defvar-local classicist-search-tab--engine-results nil
+  "Whether this buffer has the results of an engine that was registered.")
+(put 'classicist-search-tab--engine-results 'permanent-local t)
+
 (defun classicist-search-tab--results-p (buffer)
   "Whether BUFFER holds a search\\='s results.
 
@@ -2640,6 +2733,7 @@ afterwards, so at the display -- where a tab must catch its results before
 pop-up frames give them a frame -- the mode says nothing yet."
   (with-current-buffer buffer
     (or (derived-mode-p 'diogenes-search-mode)
+        classicist-search-tab--engine-results
         (string-match-p "\\`\\*diogenes-search\\*\\(?:<[0-9]+>\\)?\\'"
                         (buffer-name buffer))
         (string-match-p "\\`\\*Diorisis\\*\\'" (buffer-name buffer)))))
@@ -2765,7 +2859,10 @@ counted again at once, from the top, and the works hidden stay so."
                                (with-current-buffer form
                                  (classicist-search-tab--get :generation)))))))
       (if (not process)
-          (classicist-search-tab--count form results t)
+          ;; AN ENGINE THAT WRITES IN STEPS counts for itself.
+          (unless (plist-get (buffer-local-value 'classicist-search-tab--state form)
+                             :job)
+            (classicist-search-tab--count form results t))
         ;; A CLOCK, once a second, so that the header says how long the
         ;; search has been running through the stretches in which Diogenes
         ;; reads and finds nothing, and the count therefore does not run.
@@ -3007,7 +3104,9 @@ elements, a result is a passage where they stand together, and this is nil."
   "Give RESULTS a header line: how many passages, how many shown, from whom.
 While the search runs as well, `so far' saying that it is not done."
   (when (and (buffer-live-p results)
-             (with-current-buffer results (derived-mode-p 'diogenes-search-mode)))
+             (with-current-buffer results
+               (or classicist-search-tab--engine-results
+                   (derived-mode-p 'diogenes-search-mode))))
     (let* ((state (buffer-local-value 'classicist-search-tab--state form))
            (passages (or (plist-get state :passages) 0))
            (hidden (or (plist-get state :hidden) 0))
@@ -3016,7 +3115,8 @@ While the search runs as well, `so far' saying that it is not done."
            (authors (with-current-buffer form
                       (classicist-search-tab--authors-said)))
            (context (or (plist-get state :context) "sentence"))
-           (within (or (car (rassoc context classicist-search-tab--contexts))
+           (within (or (car (rassoc context (with-current-buffer form
+                                              (classicist-search-tab--contexts))))
                        context)))
       (with-current-buffer results
         (setq-local header-line-format
@@ -3275,6 +3375,8 @@ goes: the TLG\\='s word index, or a reading of the texts."
          (row (nth (classicist-search-tab--row-at-point) rows)))
     (when (equal corpus "diorisis")
       (user-error "Diorisis is searched by its own analyses, and by no list of forms"))
+    (when (classicist-search-tab--engine :run)
+      (user-error "The forms panel has the forms, once the search has found them"))
     (when (null (classicist-search-tab--filled (list row)))
       (user-error "This term is empty"))
     (let* ((element (classicist-search-tab--element row lang))
@@ -3320,7 +3422,7 @@ goes: the TLG\\='s word index, or a reading of the texts."
   "Search another corpus from this form, chosen by name."
   (interactive)
   (let* ((choices (mapcar (lambda (c) (cons (cdr c) (car c)))
-                          classicist-search-tab--corpora))
+                          (classicist-search-tab--offered)))
          (chosen (completing-read "Corpus: " choices nil t)))
     (classicist-search-tab-switch (cdr (assoc chosen choices)))))
 
@@ -3600,7 +3702,9 @@ TLG\\='s name."
 
 (defun classicist-search-tab--entry-cite (start body)
   "The citation of the passage whose header runs from START to BODY."
-  (let* ((work (classicist-search-tab--entry-work start))
+  (or
+   (get-text-property start 'classicist-search-tab-cite)
+   (let* ((work (classicist-search-tab--entry-work start))
          (header (split-string (buffer-substring-no-properties start body)
                                "\n" t "[ \t]+"))
          (place (classicist-search-concordance--location
@@ -3609,7 +3713,7 @@ TLG\\='s name."
      (classicist-search-tab--results-corpus)
      (nth 1 work) (nth 2 work)
      (and work (classicist-search-tab--numbers-at start (car work)))
-     place)))
+     place))))
 
 (defun classicist-search-tab--entry-here ()
   "The passage at point, as (START . END), in results or the concordance."
@@ -4014,10 +4118,125 @@ the authors pane."
       (setq classicist-search-concordance--records
             (append classicist-search-concordance--records (nreverse new))))))
 
+(defun classicist-search-concordance--language ()
+  "The language of the concordance in this buffer."
+  (let ((language (bound-and-true-p diogenes--search-language)))
+    (if (member language '("latin" "arabic")) language "greek")))
+
+(defvar-local classicist-search-concordance--fitted nil
+  "What of each line in Arabic stands before the word found, once measured.")
+
+(defvar-local classicist-search-concordance--letter nil
+  "How wide a letter of a line in Arabic is as a rule, in pixels.")
+
+(defun classicist-search-concordance--fit (right width measure)
+  "RIGHT, what follows a word found, and the space that puts it beside the word.
+As (SHOWN . SPACE), no wider than WIDTH characters, by the function MEASURE."
+  (let* ((cut (lambda (text) (replace-regexp-in-string " [^ ]*\\'" "" text)))
+         ;; NO WORD CUT, its letters being joined.
+         (shown (if (<= (length right) width) right
+                  (funcall cut (substring right 0 width))))
+         (room (if (display-graphic-p) (* width (frame-char-width)) width))
+         (taken (funcall measure shown)))
+    (while (and (> taken room) (string-search " " shown))
+      (setq shown (funcall cut shown) taken (funcall measure shown)))
+    (cons shown (max 0 (- room taken)))))
+
+(defun classicist-search-concordance--estimate (text)
+  "About how many pixels TEXT takes, from how wide its letters are as a rule."
+  (round (* (or classicist-search-concordance--letter
+                (setq classicist-search-concordance--letter
+                      (/ (float (string-pixel-width text)) (max 1 (length text)))))
+            (length text))))
+
+(defun classicist-search-concordance--spaced (fitted)
+  "FITTED, of `classicist-search-concordance--fit\\=', as it is written."
+  (concat (if (display-graphic-p)
+              (propertize " " 'display `(space :width (,(cdr fitted))))
+            (make-string (cdr fitted) ?\s))
+          (car fitted)))
+
+(defun classicist-search-concordance--right-to-left (left hit right width)
+  "LEFT, HIT and RIGHT as a line of WIDTH, for a script written from the right.
+The word found is in one column, what comes before it on its right and what
+follows on its left.
+
+ON A SCREEN THAT HAS TO BE MEASURED, which takes longer than all the rest: an
+estimate puts the line about where it belongs, and it is measured when it is
+seen; see `classicist-search-concordance--measure-shown\\='."
+  (let* ((table (or classicist-search-concordance--fitted
+                    (setq classicist-search-concordance--fitted
+                          (make-hash-table :test #'equal))))
+         (known (or (gethash right table)
+                    (unless (display-graphic-p)
+                      (puthash right (classicist-search-concordance--fit
+                                      right width #'string-width)
+                               table))))
+         (after (classicist-search-concordance--spaced
+                 (or known (classicist-search-concordance--fit
+                            right width #'classicist-search-concordance--estimate))))
+         (left (if (<= (length left) width) left
+                 (replace-regexp-in-string
+                  "\\`[^ ]* " "" (substring left (- (length left) width)))))
+         (mark "\u200e"))
+    (concat mark
+            (if known after
+              (propertize after 'classicist-concordance-fit (cons right width)))
+            " " mark (propertize hit 'face 'match) mark " " left mark "\n")))
+
+(defun classicist-search-concordance--measure-shown (buffer)
+  "Put the lines in Arabic that are on screen of concordance BUFFER in place."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (dolist (window (get-buffer-window-list buffer nil 'visible))
+        (let* ((inhibit-read-only t) (at (window-start window))
+               (end (copy-marker (min (point-max) (window-end window t)))))
+          (save-excursion
+            (while (and (setq at (text-property-not-all
+                                  at end 'classicist-concordance-fit nil))
+                        (< at end))
+              (pcase-let* ((`(,right . ,width)
+                            (get-text-property at 'classicist-concordance-fit))
+                           (stop (next-single-property-change
+                                  at 'classicist-concordance-fit nil (point-max)))
+                           (kept (cl-loop for (key value) on (text-properties-at at)
+                                          by #'cddr
+                                          unless (memq key '(classicist-concordance-fit
+                                                             display))
+                                          append (list key value)))
+                           (fitted (or (gethash right classicist-search-concordance--fitted)
+                                       (puthash right
+                                                (classicist-search-concordance--fit
+                                                 right width #'string-pixel-width)
+                                                classicist-search-concordance--fitted))))
+                (goto-char at)
+                (delete-region at stop)
+                (insert (classicist-search-concordance--spaced fitted))
+                (add-text-properties at (point) kept)
+                (setq at (point)))))
+          (set-marker end nil))))))
+
+(defun classicist-search-concordance--scrolled (window &rest _)
+  "Measure what has come on screen in WINDOW, once it is there."
+  (let ((buffer (window-buffer window)))
+    (classicist-search-tab--when-idle
+     (list 'measure buffer)
+     (lambda () (classicist-search-concordance--measure-shown buffer)))))
+
+(defun classicist-search-concordance--cite-in (cite width)
+  "CITE in WIDTH columns; where it is cut, the place at its end is kept."
+  (let ((place (get-text-property 0 'classicist-search-tab-place cite)))
+    (if (or (null place) (<= (string-width cite) width)
+            (> (+ 8 (string-width place)) width))
+        (truncate-string-to-width cite width nil ?\s "…")
+      (let ((before (truncate-string-to-width
+                     (string-remove-suffix place cite)
+                     (- width (string-width place) 1) nil nil "…")))
+        (truncate-string-to-width (concat before " " place) width nil ?\s)))))
+
 (defun classicist-search-concordance--key (record)
   "The sort key of RECORD in the concordance\\='s order, folded."
-  (let ((lang (if (equal (bound-and-true-p diogenes--search-language) "latin")
-                  "latin" "greek")))
+  (let ((lang (classicist-search-concordance--language)))
     (classicist-query--fold
      (pcase classicist-search-concordance--order
        ('after (or (car (split-string (nth 4 record) "[ \t]+" t)) ""))
@@ -4036,12 +4255,13 @@ the authors pane."
   "The author\\='s date in the header beginning at START, as the TLG gives it.
 Only an author\\='s first passage has it, `Homerus Epic. (c. 8 B.C.), Ilias\\=';
 nil elsewhere."
-  (save-excursion
+  (unless (get-text-property start 'classicist-search-tab-work)
+   (save-excursion
     (goto-char start)
     (skip-chars-forward " \t\n")
     (let ((line (buffer-substring-no-properties (point) (line-end-position))))
       (and (string-match "\\`.*? (\\([^()]*\\)), " line)
-           (match-string 1 line)))))
+           (match-string 1 line))))))
 
 (defun classicist-search-concordance--epithet (author)
   "AUTHOR\\='s epithet in the TLG\\='s canon, `Epic.\\=' in `Homerus Epic.\\=';
@@ -4102,8 +4322,7 @@ CONTEXT is `classicist-search-concordance--analysis-context\\='."
   "RECORDS in groups, as ((LABEL . RECORDS) ...): each in the order of its
 first record, a form\\='s group under its first spelling, the folded form
 deciding which records are one form."
-  (let ((lang (if (equal (bound-and-true-p diogenes--search-language) "latin")
-                  "latin" "greek"))
+  (let ((lang (classicist-search-concordance--language))
         (context (and (eq classicist-search-concordance--group 'analysis)
                       (classicist-search-concordance--analysis-context)))
         (groups nil) (index (make-hash-table :test #'equal)))
@@ -4230,11 +4449,13 @@ Again, back in the order of their first lines."
        (dolist (record (cdr group))
         (pcase-let ((`(,marker ,cite ,left ,hit ,right) record))
           (let ((start (point))
+                (rtl (equal "arabic" (classicist-search-concordance--language)))
+                (all (list left hit right width))
                 (left (if (> (length left) width)
                           (substring left (- (length left) width)) left))
                 (right (if (> (length right) width) (substring right 0 width) right)))
-            (insert (propertize (truncate-string-to-width
-                                 cite classicist-search-concordance-margin nil ?\s "…")
+            (insert (propertize (classicist-search-concordance--cite-in
+                                 cite classicist-search-concordance-margin)
                                 'face 'classicist-search-concordance-cite
                                 'mouse-face (if (facep 'classicist-search-header-hover)
                                                 'classicist-search-header-hover
@@ -4242,15 +4463,22 @@ Again, back in the order of their first lines."
                                 'help-echo "mouse-1 or RET: open this passage"
                                 'classicist-concordance-cite t)
                     "  "
-                    (make-string (max 0 (- width (string-width left))) ?\s)
-                    left " "
-                    (propertize hit 'face 'match)
-                    " " right "\n")
+                    (if rtl
+                        (apply #'classicist-search-concordance--right-to-left all)
+                      (concat
+                       (make-string (max 0 (- width (string-width left))) ?\s)
+                       left " "
+                       (propertize hit 'face 'match)
+                       " " right "\n")))
             (put-text-property start (point) 'classicist-concordance-entry marker)
             (when (car group)
               (put-text-property start (point) 'invisible
                                  (classicist-search-concordance--group-symbol (car group)))))))))
       (setq classicist-search-concordance--drawn (float-time))
+      (when (and window (equal "arabic" (classicist-search-concordance--language)))
+        (add-hook 'window-scroll-functions
+                  #'classicist-search-concordance--scrolled nil t)
+        (classicist-search-concordance--scrolled window))
       (setq header-line-format
             (propertize
              (format " Concordance · %d hit%s · %s%s%s%s   s order · G group · n by size · p %s · TAB fold · w cite · x export · RET open · C-c C-v results"
@@ -4344,9 +4572,12 @@ WHOLE where what is hidden has changed."
       (user-error "No passage on this line"))
     (with-current-buffer (marker-buffer marker)
       (goto-char marker)
-      (call-interactively (if (fboundp 'classicist-search-browse-passage)
-                              #'classicist-search-browse-passage
-                            #'diogenes-search-browse-passage))))))
+      (let ((open (classicist-search-tab--engine
+                   :open (classicist-search-tab--results-corpus))))
+        (cond (open (funcall open))
+              ((fboundp 'classicist-search-browse-passage)
+               (call-interactively #'classicist-search-browse-passage))
+              (t (call-interactively #'diogenes-search-browse-passage))))))))
 
 (defun classicist-search-concordance-click (event)
   "Open the passage on a click on a citation; look a word up on a click on it."
@@ -4354,6 +4585,10 @@ WHOLE where what is hidden has changed."
   (mouse-set-point event)
   (cond ((get-text-property (point) 'classicist-concordance-cite)
          (classicist-search-concordance-open))
+        ((equal "arabic" (classicist-search-concordance--language))
+         (when-let* ((click (classicist-search-tab--engine
+                             :click (classicist-search-tab--results-corpus))))
+           (funcall click)))
         ((and (thing-at-point 'word) (fboundp 'classicist-lookup-at-point))
          (classicist-lookup-at-point))))
 
@@ -4982,6 +5217,7 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
           (erase-buffer)
           (remove-overlays)
           (setq classicist-search-tab--form form)
+          (setq-local bidi-paragraph-direction 'left-to-right)
           (setq-local header-line-format
                       (propertize (format " Forms · %d passage%s%s%s"
                                           passages (if (= passages 1) "" "s")
@@ -4999,7 +5235,8 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                              "\n No forms marked.\n")
                            'face 'shadow))
             (widget-insert "\n")
-            (classicist-search-tab--draw-panel-controls form state lang)
+            (unless (classicist-search-tab--engine :run (plist-get state :corpus))
+              (classicist-search-tab--draw-panel-controls form state lang))
             (cl-loop
              for index in positive
              for element from 0
@@ -5015,7 +5252,7 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                  (classicist-search-tab--draw-groups form index row forms lang)
              (dolist (form-entry (classicist-search-tab--panel-shown forms state))
                (pcase-let ((`(,key ,shown ,count) form-entry))
-                 (if (eq (plist-get row :kind) 'lemma)
+                 (if (memq (plist-get row :kind) '(lemma root))
                      (progn
                        (insert " ")
                        (classicist-search-tab--panel-box
@@ -5027,7 +5264,7 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                    (widget-insert "  "))
                  (widget-insert
                   (format " %s%5d %s\n"
-                          (let ((shown (truncate-string-to-width
+                          (let* ((shown (truncate-string-to-width
                                         (concat shown
                                                 ;; ONLY A FORM THAT HAS OCCURRED is
                                                 ;; looked up for another lemma: at
@@ -5038,7 +5275,14 @@ A lemma\\='s forms can be unticked, for `Search again\\='."
                                                          (classicist-search-tab--row-others
                                                           row key lang))
                                                     "‡" ""))
-                                        10 nil ?\s)))
+                                        10 nil ?\s))
+                                (shown (if (not (equal lang "arabic")) shown
+                                         ;; FROM THE LEFT again, in a column that
+                                         ;; letters of any width leave straight.
+                                         (concat (string-trim-right shown) "\u200e"
+                                                 (propertize
+                                                  " " 'display
+                                                  '(space :align-to 14))))))
                             ;; GREY WHERE UNTICKED, OR NOT FOUND YET.
                             (if (or (member key (plist-get row :exclude))
                                     (= count 0))
@@ -5386,15 +5630,16 @@ tell a noun from an adjective."
 
 (defun classicist-search-tab--row-others (row key lang)
   "The other lemmata the form KEY of lemma ROW is also a form of, or nil."
-  (when (eq (plist-get row :kind) 'lemma)
+  (when (and (eq (plist-get row :kind) 'lemma) (member lang '("greek" "latin")))
     (let* ((data (classicist-search-tab--lemma-analyses (plist-get row :value) lang))
            (entry (gethash key (car data))))
       (and entry (classicist-search-tab--other-lemmata (car entry) (cdr data) lang)))))
 
 (defun classicist-search-tab--group-dims (state)
   "The features STATE\\='s panel groups by, or nil for forms."
-  (cdr (assoc (or (plist-get state :group) classicist-search-tab-panel-group)
-              classicist-search-tab--groupings)))
+  (unless (classicist-search-tab--engine :run (plist-get state :corpus))
+    (cdr (assoc (or (plist-get state :group) classicist-search-tab-panel-group)
+                classicist-search-tab--groupings))))
 
 (defun classicist-search-tab--set-forms (form index keys on)
   "In FORM, show row INDEX\\='s forms KEYS again if ON, hide their passages if not;
@@ -5812,7 +6057,13 @@ reached.  Discard results stops it too, and throws the results away."
          (results (plist-get results :results))
          (process (and (buffer-live-p results) (get-buffer-process results))))
     (if (not (and process (process-live-p process)))
-        (message "No search is running in this tab")
+        (let ((stop (with-current-buffer form (classicist-search-tab--engine :stop))))
+          (if (and stop (with-current-buffer form (funcall stop)))
+              (with-current-buffer form
+                (classicist-search-tab--sync)
+                (classicist-search-tab--render)
+                (message "Search stopped; what it found is kept"))
+            (message "No search is running in this tab")))
       (with-current-buffer form
         (classicist-search-tab--put :stopped t)
         ;; HOW LONG IT RAN, for the time shown to go on from if resumed.
@@ -5892,6 +6143,9 @@ the index passes over it."
         (classicist-search-tab--sync)
         (unless (equal (classicist-search-tab--asked) (classicist-search-tab--get :asked))
           (user-error "The form has changed since this search: press Search for a new one"))
+        (if (classicist-search-tab--engine :resume)
+            (progn (funcall (classicist-search-tab--engine :resume))
+                   (classicist-search-tab--render))
         (pcase-let ((`(,end ,done ,known) (classicist-search-tab--resume-split results)))
           (let* ((pick (or (classicist-search-tab--corpus->pick
                             (classicist-search-tab--get :searched-authors))
@@ -5915,7 +6169,7 @@ the index passes over it."
             (let ((classicist-query--continue (cons results known)))
               (classicist-search-tab--run-diogenes
                (classicist-search-tab--filled (classicist-search-tab--get :rows))))
-            (classicist-search-tab--watch form results t)))))))
+            (classicist-search-tab--watch form results t))))))))
 
 (defun classicist-search-tab-discard ()
   "Discard this tab\\='s results: stop the search, empty the results window, the
@@ -5993,7 +6247,8 @@ search: `classicist-search-tab\\=' opens a place for it again."
   (let* ((corpus (classicist-search-tab--get :corpus))
          (rows (classicist-search-tab--get :rows))
          (lang (classicist-search-tab--language))
-         (elements (unless (equal corpus "diorisis")
+         (elements (unless (or (equal corpus "diorisis")
+                               (classicist-search-tab--engine :run))
                      (ignore-errors
                        (mapcar (lambda (row)
                                  (classicist-search-tab--element row lang))
@@ -6069,8 +6324,12 @@ search: `classicist-search-tab\\=' opens a place for it again."
   "Put SPEC into this form, and draw it."
   (classicist-search-tab--put :corpus (or (plist-get spec :corpus) "tlg"))
   ;; AS DIOGENES TAKES IT, an older query having `sent' or a bare number.
-  (classicist-search-tab--put :context (classicist-query--engine-context
-                                        (or (plist-get spec :context) "sentence")))
+  (classicist-search-tab--put
+   :context (if (classicist-search-tab--engine :run)
+                (or (plist-get spec :context)
+                    (cdar (classicist-search-tab--engine :contexts)))
+              (classicist-query--engine-context
+               (or (plist-get spec :context) "sentence"))))
   (classicist-search-tab--put :count (or (plist-get spec :count) 'words))
   (classicist-search-tab--put :order (or (plist-get spec :order)
                                          classicist-search-tab-default-order))

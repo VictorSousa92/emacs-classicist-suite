@@ -252,6 +252,40 @@ of a text are shown, and how much of each.
 A copy of the texts fetched before this search was added lacks the words it
 needs. `python3 graeco-arabic-index.py` makes it again.
 
+### In the search tab
+
+The corpus row of the [search tab](searching.md) has two more corpora once the
+Arabic texts are there, *Graeco-Arabic* (the translations) and *OpenITI* (the
+philosophers). The terms stay when one is changed for the other. The feature
+`arabic` has to be among `classicist-features`.
+
+A row is a word (`W`), a lemma (`L`) or a root (`R`), typed in Arabic or Latin
+letters. Lemmas are offered under the field as they are typed. When the search
+starts, the field shows in Arabic letters what is searched for. For a word, one
+button chooses between the word with its particles and pronouns, the word alone,
+and any word that contains it, and another whether the spelling has to be exact.
+
+The texts do not mark sentences reliably, so terms are sought within a number of
+words (20 at first) or within a paragraph. A row can be set before, after or near
+the first, or excluded, as in the Greek corpora.
+
+The forms panel, the authors, the concordance, citations, export, and stopping and
+resuming work as they do for Greek. In the concordance the word found stands in
+one column, with what comes before it on the right. The forms have no analyses
+there.
+
+| In the results | |
+|---|---|
+| `RET`, or a click on a title | opens the passage, with the Greek beside it where there is one |
+| a click on a word | looks it up, as in the texts |
+| `n` / `p` | the next or previous word found |
+| `m` / `L` | the word at point parsed, or looked up in Lane |
+| `C-c C-v` | the concordance |
+| `w` / `x` | copies the citation, or exports |
+
+`classicist-arabic-tab-margin` sets how many words are shown on either side of
+what was found (15).
+
 ## Parsing a word
 
 | From | Key | |

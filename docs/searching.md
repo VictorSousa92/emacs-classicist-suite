@@ -17,7 +17,8 @@ whether they are shown at first. The keys are read from the tab's keymaps
 when the form is drawn, so the list cannot name a key the tab does not have.
 
 Below them come the corpus (the TLG, the PHI, the papyri, the inscriptions,
-the Christian, Coptic and miscellaneous texts, or the Diorisis corpus), the
+the Christian, Coptic and miscellaneous texts, the Diorisis corpus, or the
+[Arabic texts](arabic.md) where they are installed), the
 terms of the query, how near the terms must stand, the order in which the
 corpus is searched (by the TLG's chronology or by author number) and the
 authors.
