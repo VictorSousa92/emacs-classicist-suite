@@ -345,16 +345,17 @@ TYPED has all its vowels, so that a letter without one has none."
          for vowel = (seq-intersection signs classicist-arabic--vowels)
          for there = (seq-intersection said classicist-arabic--vowels)
          always
-         (let ((double (memq ?\u0651 signs)) (doubled (memq ?\u0651 said)))
+         (let ((double (memq ?\u0651 signs)) (doubled (memq ?\u0651 said))
+               (none (memq ?\u0652 signs)))
            (if (null more)
                (or (not double) doubled)
              (and (or (not double) doubled)
                   ;; WHO WRITES THE VOWEL writes the doubling sign too.
-                  (or (not vowel) double (not doubled))
+                  (or (not (or vowel none full)) double (not doubled))
                   (if vowel
                       (if there (seq-intersection vowel there)
                         (not (memq ?\u0652 said)))
-                    (or (not full) (null there)
+                    (or (not (or full none)) (null there)
                         ;; BEFORE A LONG VOWEL the short one goes unsaid.
                         (memq (caar more) '(?ا ?و ?ي ?ى ?ة)))))))))))
 

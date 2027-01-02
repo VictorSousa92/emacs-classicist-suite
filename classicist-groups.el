@@ -84,8 +84,8 @@ does.
   `arabic\='        what the mediaeval Arabic translators put for a Greek
                   word, from the Glossarium Graeco-Arabicum, and their
                   translations beside the Greek.  Wants its data, which
-                  `glossga-index.py\=' and `graeco-arabic-index.py\='
-                  fetch once
+                  `glossga-index.py\=', `graeco-arabic-index.py\='
+                  and, for Lane\='s lexicon, `lane-index.py\=' fetch once
 
 TEXTS AND LEXICA BY DEFAULT, because that is what Diogenes itself does: a
 reader who installs this and reads no further gets a browser and a dictionary,

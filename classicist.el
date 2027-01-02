@@ -150,6 +150,7 @@ Please set it to the root directory of your Diogenes installation!")))
 (require 'classicist-glossga)      ; what the Arabic translators put for a word
 (require 'classicist-arabic)       ; their translations beside the Greek
 (require 'classicist-arabic-search) ; and a word searched for in them
+(require 'classicist-lane)         ; the Arabic lexicon
 
 (defgroup diogenes nil
   "Interface to P. Heslin's Diogenes."

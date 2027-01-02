@@ -1,0 +1,156 @@
+;;; classicist-lane-test.el --- tests of Lane\='s lexicon  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; AN INVENTED LEXICON of three roots, made by `lane-index.py\=' itself, so that
+;; what the one writes is what the other reads.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'classicist-lane)
+
+(defconst classicist-lane-test--script
+  (expand-file-name "../lane-index.py"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The script that makes the lexicon.")
+
+(defconst classicist-lane-test--text
+  (cl-flet ((entry (form word rest)
+              (format "<entryFree><form>%s<orth orig=\"\" lang=\"ar\">%s</orth></form> %s</entryFree>"
+                      (if form (format "<itype>%s</itype> " form) "") word rest))
+            (root (name &rest entries)
+              (format "<div2 type=\"root\"><head><foreign lang=\"ar\">%s</foreign></head>%s</div2>"
+                      name (string-join entries))))
+    (concat "<TEI.2>"
+            (root "نفس"
+                  (entry "1" "نَفُسَ" "<hi rend=\"ital\">It was precious.</hi>")
+                  (entry "2" "نفّسهُ" "see <orth type=\"arrow\" lang=\"ar\">نَفَسٌ</orth>.")
+                  (entry nil "نَفْسٌ" "<hi rend=\"ital\">The soul.</hi>")
+                  (entry nil "نَفَسٌ" "<hi rend=\"ital\">Breath.</hi> <pb n=\"7\"/>"))
+            (root "قوى"
+                  (entry "1" "قَوِىَ" "strong")
+                  (entry nil "فُوَّةٌ" "<hi rend=\"ital\">Strength.</hi>"))
+            (root "عب" (entry "1" "عَبَّ" "drank; see <foreign lang=\"ar\">نَفْسٌ</foreign>"))
+            "</TEI.2>"))
+  "The text of the invented lexicon.")
+
+(defmacro classicist-lane-test--with (&rest body)
+  "Run BODY with the invented lexicon, and no Arabic texts."
+  (declare (indent 0))
+  `(progn
+     (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)
+                       (executable-find "python3")))
+     (let* ((directory (make-temp-file "lane" t))
+            (classicist-lane-directory directory)
+            (classicist-lane--connection nil)
+            (classicist-arabic-database (expand-file-name "none.db" directory))
+            (classicist-arabic--connection nil)
+            (text (expand-file-name "text.xml" directory)))
+       (unwind-protect
+           (progn
+             (let ((coding-system-for-write 'utf-8))
+               (write-region classicist-lane-test--text nil text nil 'silent))
+             (should
+              (eq 0 (call-process
+                     "python3" nil nil nil "-c"
+                     "import importlib.util as u, sys, xml.etree.ElementTree as E
+s = u.spec_from_file_location('lane', sys.argv[1]); m = u.module_from_spec(s)
+sys.dont_write_bytecode = True; s.loader.exec_module(m)
+m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
+                     classicist-lane-test--script text
+                     (expand-file-name "lane.db" directory))))
+             (save-window-excursion
+               (cl-letf (((symbol-function 'classicist-display-buffer)
+                          (lambda (buffer &rest _)
+                            (pop-to-buffer-same-window buffer))))
+                 ,@body)))
+         (when (sqlitep (cddr classicist-lane--connection))
+           (sqlite-close (cddr classicist-lane--connection)))
+         (when (get-buffer "*Lane*") (kill-buffer "*Lane*"))
+         (delete-directory directory t)))))
+
+(defun classicist-lane-test--labels (word &optional full)
+  "What the places of WORD, with FULL vowels or not, are called."
+  (mapcar #'classicist-lane--label (classicist-lane--find word full)))
+
+(ert-deftest classicist-lane-finds-words-and-roots ()
+  (classicist-lane-test--with
+    (should (equal (classicist-lane-test--labels "نَفس" t) '("نَفْسٌ")))
+    (should (equal (classicist-lane-test--labels "نَفَس" t) '("نَفَسٌ")))
+    (should (= 4 (length (classicist-lane-test--labels "نفس"))))
+    (should (equal (classicist-lane-test--labels "والنفس")
+                   (classicist-lane-test--labels "نفس")))
+    (should (equal (classicist-lane-test--labels "ن ف س") '("نفس")))
+    ;; A SECOND LETTER DOUBLED, and a weak one that is another.
+    (should (equal (classicist-lane-test--labels "ع ب ب") '("عب")))
+    (should (equal (classicist-lane-test--labels "ق و ي") '("قوى")))
+    (should-not (classicist-lane-test--labels "كتاب"))))
+
+(ert-deftest classicist-lane-goes-by-the-lemma ()
+  (classicist-lane-test--with
+    (cl-flet ((labels-of (lemma root pos)
+                (mapcar #'classicist-lane--label
+                        (classicist-lane--of-lemma
+                         (list :lemma lemma :root root :pos pos)))))
+      (should (equal (labels-of "نَفْس" "ن ف س" "noun") '("نَفْسٌ")))
+      (should (equal (car (labels-of "نَفُس-ُ" "ن ف س" "verb")) "نَفُسَ"))
+      ;; A HEADWORD MISREAD, and a word that has none.
+      (should (equal (labels-of "قُوَّة" "ق و ي" "noun") '("فُوَّةٌ")))
+      (should (equal (labels-of "تَقْوِيَة" "ق و ي" "noun") '("قوى"))))
+    (cl-letf (((symbol-function 'classicist-arabic--lemmas)
+               (lambda (&rest _)
+                 '((:lemma "نَفْس" :root "ن ف س" :pos "noun" :same 0)))))
+      (should (equal (classicist-lane-test--labels "لأنفسهم") '("نَفْسٌ"))))))
+
+(ert-deftest classicist-lane-shows-an-article ()
+  (classicist-lane-test--with
+    (classicist-lane-lookup "nafs")
+    (with-current-buffer "*Lane*"
+      (should (looking-at-p "نَفْسٌ"))
+      (should (string-search "Lane, p. 1" (buffer-string)))
+      (should (eq 'italic (save-excursion (search-forward "The soul")
+                                          (get-text-property (1- (point)) 'face))))
+      (classicist-lane-next)
+      (should (looking-at-p "نَفَسٌ"))
+      (should-error (classicist-lane-next) :type 'user-error)
+      (classicist-lane-previous)
+      (classicist-lane-previous)
+      (should (looking-at-p "2 نفّسهُ"))
+      ;; WHAT IT SENDS TO, in the same article.
+      (forward-button 1)
+      (push-button)
+      (should (looking-at-p "نَفَسٌ"))
+      (classicist-lane-next-root)
+      (should (string-search "Lane, p. 7" (buffer-string)))
+      (classicist-lane-next-root)
+      (should-error (classicist-lane-next-root) :type 'user-error)
+      ;; AND IN ANOTHER.
+      (goto-char (point-min))
+      (search-forward "see ")
+      (classicist-lane-follow)
+      (should (looking-at-p "نَفْسٌ"))
+      (classicist-lane-back)
+      (should (string-prefix-p "عب" (buffer-string)))
+      (should-error (classicist-lane-lookup "ktb") :type 'user-error))))
+
+(ert-deftest classicist-lane-is-asked-from-the-arabic ()
+  (classicist-lane-test--with
+    (with-temp-buffer
+      (insert "قال والنفس هي")
+      (goto-char 7)
+      (classicist-lane-here)
+      (should (equal "*Lane*" (buffer-name (window-buffer)))))
+    (with-temp-buffer
+      (insert "no Arabic")
+      (should-error (classicist-lane-here) :type 'user-error))
+    (let ((classicist-lane-directory "/nonexistent/"))
+      (should-error (classicist-lane-lookup "nafs") :type 'user-error))
+    (dolist (map (list classicist-arabic-text-mode-map
+                       classicist-arabic-search-mode-map
+                       classicist-glossga-mode-map))
+      (should (eq #'classicist-lane-here (keymap-lookup map "L"))))))
+
+(provide 'classicist-lane-test)
+;;; classicist-lane-test.el ends here

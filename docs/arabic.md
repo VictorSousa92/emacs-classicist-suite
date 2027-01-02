@@ -6,7 +6,8 @@ Arabic between the eighth and the tenth century. The
 stands for which Greek one in about sixty of these translations.
 [A Digital Corpus for Graeco-Arabic Studies][dcgas] publishes more than a
 hundred of the Arabic texts, and the Greek of some forty. The suite searches the
-first and reads the second from copies kept on the computer.
+first and reads the second from copies kept on the computer, and has Lane's
+*Arabic-English Lexicon* for the words.
 
 ## Installing it
 
@@ -21,14 +22,29 @@ directory of the suite:
 
     python3 glossga-index.py
     python3 graeco-arabic-index.py
+    python3 lane-index.py
 
 The first takes some fifteen minutes, since the server answers in pages of a
-hundred pairs, and the second some three. Either can be left out. An interrupted
+hundred pairs, the second some three, and the third one or two. Any of them can
+be left out. An interrupted
 download continues where it stopped when the command is given again. The results
 are `glossga.db` and `graeco-arabic.db` in `~/.local/share/classicist/`, which
 every Emacs of the same user reads. Another place can be given to each script as
 an argument, and to Emacs in `classicist-glossga-database` and
 `classicist-arabic-database`.
+
+Lane's lexicon is a folder, `Lane` in the same place, with the text as XML
+(55 MB) and the file `lane.db` (50 MB) made of it. To keep it among other lexica,
+the folder is given to the script and to Emacs:
+
+    python3 lane-index.py "/path/to/Lexica/Lane"
+
+```elisp
+(setq classicist-lane-directory "/path/to/Lexica/Lane")
+```
+
+The text is still being corrected against the print. The option `--fetch` after
+the folder fetches it again.
 
 ## Asking about a word
 
@@ -83,6 +99,7 @@ In the texts:
 | `n`, `p` | the next division, the one before |
 | `j` | a division or a page of an edition, by its name |
 | `RET` | the word at point: Arabic in the Glossarium, Greek in the LSJ |
+| `L` | the Arabic word at point in Lane |
 | `i` | the edition, the translator and the licence |
 | `t` | another text |
 | `q` | close this text and go to the other, which takes the room of both |
@@ -157,6 +174,7 @@ In the results:
 | `e` | count the spelling, or pass over it |
 | `a` | one author, or all |
 | `x` | the word in the Glossarium |
+| `L` | the word in Lane |
 | `s` | another search |
 
 With the spelling counted, the letters are as typed and a sign that was typed
@@ -191,6 +209,41 @@ of a text are shown, and how much of each.
 A copy of the texts fetched before this search was added lacks the words it
 needs. `python3 graeco-arabic-index.py` makes it again.
 
+## Lane's lexicon
+
+| From | Key | What it shows |
+|---|---|---|
+| an Arabic text | `L` | the word at point |
+| the results of a search | `L` | the word searched for, or its lemma |
+| the Glossarium | `L` | the Arabic of the translation at point |
+| anywhere | `M-x classicist-lane-lookup`, or `ln` in the menu | a word that is typed, as for a search, or a root as letters apart (`n f s`) |
+
+Lane arranges words by root. The whole article of the root is shown, with point
+at the entry of the word. An inflected word is brought to its lemma first, with
+the grammar the search uses, so that لأنفسهم opens the article نفس at نَفْسٌ. A
+word without an entry opens the article of its root. Where a word can be of
+several lemmas, the others are named at the top as buttons.
+
+In an article:
+
+| Key | |
+|---|---|
+| `RET` | the entry of the Arabic word at point |
+| `n`, `p` | the next entry, the one before |
+| `N`, `P` | the next root, the one before |
+| `j` | an entry of the article, chosen from a list |
+| `TAB` | the next word that has an entry of its own (Lane's ↓) |
+| `S` | search the Arabic translations for the headword, by lemma |
+| `x` | the headword in the Glossarium |
+| `s` | another word |
+| `l` | back to the previous article |
+
+The text is that of the Perseus Digital Library (provided with funding from the
+U.S. Department of Education), as [corrected by Naveed ul Islam][lane], under
+CC BY-SA 3.0. The first page of each article is given, and the others where they
+begin in the text. Lane finished the letters up to qāf, and the rest was published
+from his notes, in part as a supplement, so that the last articles are short.
+
 ## Limits
 
 - A search by lemma finds what a word can be, without regard to its context.
@@ -201,6 +254,9 @@ needs. `python3 graeco-arabic-index.py` makes it again.
   98 in 100 of the words of these texts. It lacks many Greek names and some
   technical terms, and its English gives modern senses. A word it does not have
   is searched for by its letters, and the header says so.
+- The text of Lane has misprints of its own, among them headwords with a letter
+  misread and some Greek and Hebrew words that were lost. A headword that differs
+  from the word sought only in its dots is found.
 - A search by letters recognises the particles by their letters, so that a word
   which begins or ends like one can be found as well.
 - One file of the corpus (a summary of Galen's *De temperamentis*) is not valid
@@ -218,6 +274,7 @@ for Graeco-Arabic Studies are under [CC BY-SA 4.0][sa], a few under CC BY 4.0.
 The suite does not include the data of either.
 
 [gga]: https://glossga.bbaw.de
+[lane]: https://github.com/naveedulislam/lan
 [camel]: https://github.com/CAMeL-Lab/camel_morph
 [beta]: https://github.com/PerseusDL/ArabicBetacode
 [dcgas]: https://www.graeco-arabic-studies.org
