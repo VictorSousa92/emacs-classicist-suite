@@ -9,6 +9,7 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'classicist-browser)
 (require 'classicist-lane)
 (require 'classicist-arabic-parse)
 
@@ -303,6 +304,21 @@ m.write(sys.argv[3], [E.parse(sys.argv[2]).getroot()])"
       (should (string-search (symbol-name command)
                              (format "%S" (transient-get-suffix
                                            'diogenes key)))))))
+
+(ert-deftest classicist-lane-small-words ()
+  (cl-flet ((entry (word &optional full)
+              (when-let* ((small (classicist-lane--small-word word full)))
+                (or (cadr small) 'none))))
+    (should (equal (entry "الذي") 'none))
+    (should (equal (entry "والذي") 'none))
+    (should (equal (entry "huwa") nil))
+    (should (equal (entry "هُوَ" t) 'none))
+    (should (equal (entry "هذه") "ذَا"))
+    (should (equal (entry "ولم") "لَمْ"))
+    (should (equal (entry "وقد") "قَدْ"))
+    ;; WITH ITS VOWELS it is another word.
+    (should-not (entry "فَقَدَ" t))
+    (should-not (entry "كتاب"))))
 
 (provide 'classicist-lane-test)
 ;;; classicist-lane-test.el ends here

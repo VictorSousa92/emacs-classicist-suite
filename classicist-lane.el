@@ -195,8 +195,71 @@ The text has a few headwords with a letter misread, fa for qaf above all."
   (let ((places (apply #'append places)))
     (append (seq-filter #'cdr places) (seq-remove #'cdr places))))
 
+(declare-function classicist-arabic-parse "classicist-arabic-parse" (typed))
+(declare-function classicist-arabic-parse--readings "classicist-arabic-parse")
+
+(defconst classicist-lane--small-words
+  (mapcan
+   (pcase-lambda (`(,entry ,root . ,words))
+     (mapcar (lambda (word) (list word entry root)) words))
+   '(("ذَا" "ذا" "هٰذَا" "هٰذِهِ" "هٰذَانِ" "هٰكَذَا")
+     ("لَا" "l" "لَا")
+     ("ل" "l" "لَهُ" "لَهَا" "لَهُمْ" "لَهُمَا" "لَكَ" "لَنَا")
+     ("ب" "b" "بِهِ" "بِهَا" "بِهِمْ" "بِهِمَا")
+     ("كَ" "ك" "كَمَا") ("فِى" nil "فِي" "فِيمَا") ("قَدْ" nil "قَدْ")
+     ("لَمْ" nil "لَمْ") ("إِلَى" nil "إِلَى") ("قَطْ" nil "فَقَطْ")
+     ("رُبَّ" nil "رُبَّمَا") ("حِينٌ" nil "حِينَئِذٍ") ("مَعَ" nil "مَعًا")
+     ("أَوَّلُ" nil "أَوَّلًا") ("كَثِيرٌ" nil "كَثِيرًا")
+     (nil nil "هُوَ" "هِيَ" "هُمْ" "هُمَا" "هُنَّ" "نَحْنُ"
+          "الَّذِي" "الَّتِي" "الَّذِينَ" "اللَّذَانِ" "اللَّذَيْنِ"
+          "اللَّتَانِ" "اللَّتَيْنِ" "اللَّاتِي" "اللَّوَاتِي"
+          "هُنَا" "هُنَاكَ" "هُنَالِكَ" "هَاهُنَا")))
+  "The small words, as (WORD ENTRY ROOT): where Lane has each of them.
+ENTRY is nil for those it has no entry for.  Their letters are those of other
+words too, and a search by these went to the other ones.")
+
+(defun classicist-lane--small-word (word &optional full)
+  "What `classicist-lane--small-words\=' has for WORD, `wa-\=' or `fa-\=' before it.
+FULL as for `classicist-arabic--may-be-p\='."
+  (seq-some
+   (lambda (word)
+     (let ((key (classicist-arabic--key word)))
+       (seq-find (lambda (small)
+                   (and (equal key (classicist-arabic--key (car small)))
+                        ;; FAQADA is not QAD with FA before it.
+                        (not (and (string-suffix-p "\u0652" (car small))
+                                  (string-match-p "[\u064e-\u0650]\\'" word)))
+                        (classicist-arabic--may-be-p word (car small) full)))
+                 classicist-lane--small-words)))
+   (cons word
+         (and (string-match "\\`[وف][\u064e]?\\(.\\{2,\\}\\)" word)
+              (list (match-string 1 word))))))
+
+(defun classicist-lane--small-places (small)
+  "Where the entry of SMALL is, one of `classicist-lane--small-words\='."
+  (pcase-let* ((`(,_ ,entry ,root) small)
+               (ids (and root (mapcar #'car (classicist-lane--select
+                                             "SELECT id FROM root WHERE root = ?"
+                                             root)))))
+    (when entry
+      (mapcar (lambda (row) (cons (cadr row) (car row)))
+              (seq-filter
+               (lambda (row) (or (null root) (memq (cadr row) ids)))
+               (classicist-lane--select
+                "SELECT id, root FROM entry WHERE word = ? ORDER BY length(text) DESC"
+                entry))))))
+
 (defun classicist-lane--find (word &optional full)
   "Where WORD, in Arabic letters, is in the lexicon, the likeliest first.
+FULL as for `classicist-arabic--may-be-p\='.  Nil for a small word it lacks."
+  (let ((small (and (not (string-search " " (string-trim word)))
+                    (classicist-lane--small-word word full))))
+    (unless (and small (null (cadr small)))
+      (seq-uniq (append (and small (take 1 (classicist-lane--small-places small)))
+                        (classicist-lane--find-word word full))))))
+
+(defun classicist-lane--find-word (word &optional full)
+  "Where WORD is by its lemma, its letters or its root, the likeliest first.
 FULL as for `classicist-arabic--may-be-p\='."
   (let* ((letters (split-string word))
          (lemmas (and (length= letters 1)
@@ -503,9 +566,16 @@ can be typed as letters apart."
   (interactive (list (classicist-arabic--read "Look up in Lane")))
   (let* ((word (classicist-arabic-to-script typed))
          (places (classicist-lane--find word (not (classicist-glossga--arabic-p typed)))))
-    (unless places (user-error "Nothing in Lane for %s" word))
-    ;; A ROOT, its letters apart, is no word to be parsed.
-    (classicist-lane--show places (and (not (string-search " " word)) word))))
+    (cond
+     ;; A ROOT, its letters apart, is no word to be parsed.
+     (places
+      (classicist-lane--show places (and (not (string-search " " word)) word)))
+     ;; WHAT THE GRAMMAR KNOWS, its English with it, where Lane has nothing.
+     ((and (fboundp 'classicist-arabic-parse--readings)
+           (ignore-errors (classicist-arabic-parse--readings word)))
+      (classicist-arabic-parse word)
+      (message "Lane has no entry for %s; this is its analysis" word))
+     (t (user-error "Nothing in Lane for %s" word)))))
 
 ;;;###autoload
 (defun classicist-lane-here ()

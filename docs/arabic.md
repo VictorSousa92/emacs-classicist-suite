@@ -342,6 +342,9 @@ from his notes, in part as a supplement, so that the last articles are short.
   98 in 100 of the words of these texts. It lacks many Greek names and some
   technical terms, and its English gives modern senses. A word it does not have
   is searched for by its letters, and the header says so.
+- Lane has no entry for some of the commonest small words, among them الذي, التي,
+  هو and هي (several fall in articles the supplement never reached). Looking one
+  up shows its analysis, with the English of the grammar.
 - The text of Lane has misprints of its own, among them headwords with a letter
   misread and some Greek and Hebrew words that were lost. A headword that differs
   from the word sought only in its dots is found.
